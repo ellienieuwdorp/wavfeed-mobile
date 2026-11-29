@@ -36,8 +36,10 @@ export function sizedImageUrl(url: string, pixels: number): string {
   return `${match[1]}_${id}.jpg`;
 }
 
+/** Lowercase initials: the first and last words' first letters, or one letter for one word (DESIGN-UI section 11). */
 export function fanInitials(name: string): string {
-  const letters = name.replace(/[^a-z0-9]/gi, '').slice(0, 2);
+  const [first = '', ...rest] = name.split(/\s+/).map((word) => word.replace(/[^a-z0-9]/gi, '')).filter((word) => word !== '');
+  const letters = first.slice(0, 1) + (rest.at(-1) ?? '').slice(0, 1);
   return letters === '' ? '?' : letters.toLowerCase();
 }
 
