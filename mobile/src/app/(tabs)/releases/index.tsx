@@ -6,7 +6,7 @@
  * 2026-10-15), and its art plays the Release from the newest Track it let out. The filter narrows the shelf and the weeks; with nothing chosen the line under the title counts the view,
  * while a filter is active the "Filtered by" pill stands there, and a filter that keeps nothing says so with "Clear
  * filters". The filter button floats over the list (see Dock). A link to
- * `/releases?people=1` turns the people filter on at 1+ and keeps the tags.
+ * `/releases?people=1` turns the people filter on at 1+ and `?people=0` turns it off, each keeping the tags.
  */
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
