@@ -27,8 +27,8 @@ import { useHiddenWhileSwiped, useTakenBySwipe, WishlistSwipe } from './Wishlist
 const ios = Platform.OS === 'ios';
 const ART = 56;
 const GAP = ios ? 12 : 16;
-/** The 56 art with 4pt above and below it on iOS, 6dp on Android; a row with the day line or a larger text grows. */
-const MIN_HEIGHT = ios ? 64 : 68;
+/** The 56 art with 6pt above and below it on iOS, 8dp on Android; a row with the day line or a larger text grows. */
+const MIN_HEIGHT = ios ? 68 : 72;
 const TRAILING = 16;
 /** A row's faces: 24pt discs, three then "+N" (the author's request of 2026-10-15). */
 const FACE = 24;
@@ -142,7 +142,7 @@ const ART_COLUMN: ViewStyle = { alignSelf: 'stretch', justifyContent: 'center' }
 
 const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center', gap: 1, paddingVertical: 6 };
 const TEXT_AND_FACES: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 8 };
-const TEXT: ViewStyle = { flex: 1, minWidth: 0, gap: 1 };
+const TEXT: ViewStyle = { flex: 1, minWidth: 0, gap: 2 };
 
 /**
  * The row in the transport, lit in the track tone with no hairline under it; on iOS it also covers the hairline of the
