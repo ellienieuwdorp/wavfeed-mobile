@@ -9,16 +9,17 @@
  */
 import { router } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { FlatList, Platform, PlatformColor, Text, View } from 'react-native';
+import { FlatList, Platform, PlatformColor, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { SearchField, SheetPress, Stepper, TAG_MARK, TagMark } from '@/components/filter/Controls';
 import { useArmWhileOpen } from '@/components/filter/FilterEase';
+import { Type } from '@/components/Type';
 import { copy } from '@/copy';
 import { clampMinimum, filterNewReleases, PEOPLE_MAX, PEOPLE_MIN, shownTags, type TagCount } from '@/domain/releaseFilter';
-import { NOTHING_CHOSEN, toReleaseFilter, withTag } from '@/state/filterSettings';
+import { isActive, NOTHING_CHOSEN, toReleaseFilter, withTag } from '@/state/filterSettings';
 import { useReleaseFilter } from '@/state/releaseFilter';
 import { useTokens } from '@/theme/tokens';
 
@@ -27,6 +28,8 @@ const ios = Platform.OS === 'ios';
 const FIRST_TAGS = ios ? 9 : 8;
 /** The counts' column, so the minimum's count and the tags' share one right edge. */
 const COUNT_WIDTH = 34;
+/** Where an iOS row's text starts, past the row's padding, the mark and the gap; the group's hairlines start here. */
+const TEXT_COLUMN = 16 + TAG_MARK + 10;
 const NO_TAGS: readonly TagCount[] = [];
 
 export default function Filters() {
@@ -40,6 +43,8 @@ export default function Filters() {
   const [query, setQuery] = useState('');
   const [all, setAll] = useState(false);
   const settings = saved ?? NOTHING_CHOSEN;
+  // Clear goes back to NOTHING_CHOSEN, so a minimum held away from its 2 is something to clear, the switch off or on.
+  const clearable = isActive(settings) || settings.people.min !== NOTHING_CHOSEN.people.min;
   // Each change applies to the settings held when it lands, so two taps inside one render both count: a tap on a tag
   // flips what is held, not what the last render drew.
   const toggleTag = useCallback((name: string) => change((held) => withTag(held, name, !held.tags.includes(name))), [change]);
@@ -62,7 +67,7 @@ export default function Filters() {
 
   const cell = ios ? PlatformColor('secondarySystemGroupedBackground') : undefined;
   const group = ios ? { backgroundColor: cell, borderRadius: 12, borderCurve: 'continuous' as const, overflow: 'hidden' as const } : {};
-  const rule = (inset: number) => (ios ? <View style={{ height: 0.5, marginLeft: inset, backgroundColor: c.border }} /> : null);
+  const rule = (inset: number) => (ios ? <View style={{ height: StyleSheet.hairlineWidth, marginLeft: inset, backgroundColor: c.border }} /> : null);
 
   const setPeople = (on: boolean) => change((held) => ({ people: { ...held.people, on }, tags: held.tags }));
 
@@ -72,11 +77,17 @@ export default function Filters() {
     <>
       {ios ? (
         <View collapsable={false} style={{ height: 62, paddingTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16 }}>
-          <View accessible accessibilityRole="header" style={{ position: 'absolute', left: 0, right: 0, alignItems: 'center' }}>
-            <Text style={{ fontSize: 17, fontWeight: '600', color: c.ink }}>{copy.filter.title}</Text>
-            <Text style={{ fontSize: 12, lineHeight: 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Text>
+          {/* Below the bar's top padding, as Clear and Done are, and never the target of a tap meant for them. */}
+          <View
+            accessible
+            accessibilityRole="header"
+            pointerEvents="none"
+            style={{ position: 'absolute', top: 10, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Type scale="head" style={{ fontSize: 17, fontWeight: '600', color: c.ink }}>{copy.filter.title}</Type>
+            <Type scale="head" style={{ fontSize: 12, lineHeight: 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Type>
           </View>
-          <BarButton label={copy.filter.clearAll} onPress={() => change(NOTHING_CHOSEN)} />
+          <BarButton label={copy.filter.clearAll} disabled={!clearable} onPress={() => change(NOTHING_CHOSEN)} />
           <BarButton label={copy.filter.done} bold onPress={() => router.back()} />
         </View>
       ) : (
@@ -84,10 +95,10 @@ export default function Filters() {
           <View style={{ alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: c.sub, opacity: 0.5, marginTop: 22 }} />
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 10, paddingLeft: 24, paddingRight: 12 }}>
             <View accessible accessibilityRole="header" style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 12 }}>
-              <Text style={{ fontSize: 24, lineHeight: 32, color: c.ink }}>{copy.filter.title}</Text>
-              <Text style={{ fontSize: 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Text>
+              <Type scale="head" style={{ fontSize: 24, lineHeight: 32, color: c.ink }}>{copy.filter.title}</Type>
+              <Type scale="head" style={{ fontSize: 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Type>
             </View>
-            <TextButton label={copy.filter.clearAll} onPress={() => change(NOTHING_CHOSEN)} />
+            <TextButton label={copy.filter.clearAll} disabled={!clearable} onPress={() => change(NOTHING_CHOSEN)} />
           </View>
         </View>
       )}
@@ -105,40 +116,40 @@ export default function Filters() {
           <>
             <View style={group}>
               <Row onPress={() => change((held) => ({ people: { ...held.people, on: !held.people.on }, tags: held.tags }))} role="switch" checked={settings.people.on} ownsFocus={ios}>
-                <Glyph name="people" size={24} colour={c.accent} weight="regular" />
-                <Text style={{ flex: 1, fontSize: ios ? 15 : 16, color: c.ink }}>{copy.filter.people}</Text>
+                <Glyph name="people" size={ios ? TAG_MARK : 24} colour={c.accent} weight="regular" />
+                <Type style={{ flex: 1, fontSize: ios ? 17 : 16, color: c.ink }}>{copy.filter.people}</Type>
                 <NativeSwitch value={settings.people.on} onChange={setPeople} label={copy.filter.people} />
               </Row>
-              {rule(16)}
+              {rule(TEXT_COLUMN)}
               <View
                 accessible={false}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: ios ? 16 : 8, opacity: settings.people.on ? 1 : 0.45 }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: ios ? 6 : 8, paddingHorizontal: ios ? 16 : 8, opacity: settings.people.on ? 1 : 0.6 }}
               >
-                <Text style={{ fontSize: ios ? 15 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
+                <Type style={{ fontSize: ios ? 17 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
                   {copy.filter.atLeast}
-                </Text>
+                </Type>
                 <Stepper value={min} min={PEOPLE_MIN} max={PEOPLE_MAX} spoken={copy.filter.minimum} onStep={(by) => change((held) => ({ people: { on: true, min: clampMinimum(held.people.min + by) }, tags: held.tags }))} />
-                <Text style={{ flex: 1, fontSize: ios ? 15 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
+                <Type style={{ flex: 1, fontSize: ios ? 17 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
                   {copy.filter.peopleWord(min)}
-                </Text>
-                <Text style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 15 : 14, color: c.sub, fontVariant: ['tabular-nums'] }} accessibilityLabel={copy.filter.count(byMinimum)}>
+                </Type>
+                <Type style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 17 : 14, color: c.sub, fontVariant: ['tabular-nums'] }} accessibilityLabel={copy.filter.count(byMinimum)}>
                   {byMinimum}
-                </Text>
+                </Type>
               </View>
             </View>
             {ios ? null : <View style={{ height: 1, backgroundColor: c.border, margin: 8 }} />}
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: ios ? 16 : 8, paddingTop: ios ? 22 : 12, paddingBottom: ios ? 7 : 8 }}>
-              <Text accessibilityRole="header" style={ios ? { fontSize: 13, color: c.sub, textTransform: 'uppercase' } : { fontSize: 14, fontWeight: '500', color: c.sub }}>
+              <Type scale="head" accessibilityRole="header" style={ios ? { fontSize: 13, color: c.sub, textTransform: 'uppercase' } : { fontSize: 14, fontWeight: '500', color: c.sub }}>
                 {copy.filter.tags}
-              </Text>
-              <Text style={{ fontSize: ios ? 13 : 14, color: c.sub }}>{copy.filter.anyOf}</Text>
+              </Type>
+              <Type scale="head" style={{ fontSize: ios ? 13 : 14, color: c.sub }}>{copy.filter.anyOf}</Type>
             </View>
-            <View style={{ marginBottom: 16, marginHorizontal: ios ? 0 : 8 }}>
+            <View style={{ marginBottom: ios ? 12 : 16, marginHorizontal: ios ? 0 : 8 }}>
               <SearchField value={query} onChange={setQuery} placeholder={copy.filter.search(tags.length)} />
             </View>
             {shown.length === 0 && tags.length > 0 ? (
               <View style={group}>
-                <Text style={{ fontSize: ios ? 15 : 16, color: c.sub, paddingHorizontal: ios ? 16 : 8, paddingVertical: 12 }}>{copy.filter.noTags}</Text>
+                <Type style={{ fontSize: ios ? 17 : 16, color: c.sub, paddingHorizontal: ios ? 16 : 8, paddingVertical: 12 }}>{copy.filter.noTags}</Type>
               </View>
             ) : null}
           </>
@@ -146,13 +157,13 @@ export default function Filters() {
         ListFooterComponent={
           more ? (
             <View style={ios ? { ...group, borderTopLeftRadius: 0, borderTopRightRadius: 0 } : undefined}>
-              {rule(16)}
+              {rule(TEXT_COLUMN)}
               <SheetPress
                 onPress={() => setAll(true)}
                 accessibilityRole="button"
                 style={{ minHeight: ios ? 44 : 40, justifyContent: 'center', paddingHorizontal: ios ? 16 : 8 }}
               >
-                <Text style={ios ? { fontSize: 15, color: c.accent } : { fontSize: 14, fontWeight: '500', color: c.accentText }}>{copy.filter.showAll(tags.length)}</Text>
+                <Type style={ios ? { fontSize: 17, color: c.accent } : { fontSize: 14, fontWeight: '500', color: c.accentText }}>{copy.filter.showAll(tags.length)}</Type>
               </SheetPress>
             </View>
           ) : undefined
@@ -162,22 +173,40 @@ export default function Filters() {
   );
 }
 
-function BarButton({ label, bold = false, onPress }: { label: string; bold?: boolean; onPress: () => void }) {
+/** A bar button; disabled, its label is tertiaryLabel, the light grey UIKit draws a disabled bar button in. */
+function BarButton({ label, bold = false, disabled = false, onPress }: { label: string; bold?: boolean; disabled?: boolean; onPress: () => void }) {
   const { c } = useTokens();
   return (
-    <SheetPress feedback="dim" onPress={onPress} accessibilityRole="button" hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }} style={{ paddingVertical: 6 }}>
-      <Text style={{ fontSize: 17, fontWeight: bold ? '600' : '400', color: c.accent }}>{label}</Text>
+    <SheetPress
+      feedback="dim"
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      style={{ paddingVertical: 6 }}
+    >
+      <Type scale="head" style={{ fontSize: 17, fontWeight: bold ? '600' : '400', color: disabled ? PlatformColor('tertiaryLabel') : c.accent }}>{label}</Type>
     </SheetPress>
   );
 }
 
-/** Material 3's text button, the label in the accent, its ripple a pill the 48 height of its target. */
-function TextButton({ label, onPress }: { label: string; onPress: () => void }) {
+/**
+ * Material 3's text button, the label in the accent, its ripple a pill the 48 height of its target; disabled, the label
+ * is the on-surface ink at Material's 38%.
+ */
+function TextButton({ label, disabled = false, onPress }: { label: string; disabled?: boolean; onPress: () => void }) {
   const { c } = useTokens();
   return (
     <View style={{ borderRadius: 24, overflow: 'hidden' }}>
-      <SheetPress onPress={onPress} accessibilityRole="button" style={{ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' }}>
-        <Text style={{ fontSize: 14, lineHeight: 20, fontWeight: '500', letterSpacing: 0.1, color: c.accentText }}>{label}</Text>
+      <SheetPress
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityState={{ disabled }}
+        style={{ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center' }}
+      >
+        <Type scale="head" style={{ fontSize: 14, lineHeight: 20, fontWeight: '500', letterSpacing: 0.1, color: disabled ? c.ink : c.accentText, opacity: disabled ? 0.38 : 1 }}>{label}</Type>
       </SheetPress>
     </View>
   );
@@ -192,7 +221,8 @@ const renderTag = ({ item }: { item: TagItem }) => (
 
 /**
  * A tag's row, memoised on what it draws, so a tap renders the row it ticks. On iOS each row is its slice of the
- * grouped cell, rounded at the group's top and bottom.
+ * grouped cell, rounded at the group's top and bottom, and a row after the first draws its hairline over its own top
+ * edge, above the press flash, so every slice is exactly the row's height.
  */
 const TagRow = memo(function TagRow({
   name,
@@ -226,14 +256,16 @@ const TagRow = memo(function TagRow({
     : undefined;
   return (
     <View style={slice}>
-      {first || !ios ? null : <View style={{ height: 0.5, marginLeft: 16 + TAG_MARK + 10, backgroundColor: c.border }} />}
       <Row onPress={toggle} role="checkbox" checked={on} minHeight={ios ? 44 : 48} label={`${name}, ${copy.filter.count(count)}`}>
         <TagMark on={on} onChange={toggle} />
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: ios ? 15 : 16, color: c.ink }}>
+        <Type numberOfLines={1} style={{ flex: 1, fontSize: ios ? 17 : 16, color: c.ink }}>
           {name}
-        </Text>
-        <Text style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 15 : 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Text>
+        </Type>
+        <Type style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 17 : 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Type>
       </Row>
+      {first || !ios ? null : (
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: TEXT_COLUMN, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />
+      )}
     </View>
   );
 });

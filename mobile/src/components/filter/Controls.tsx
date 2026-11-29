@@ -54,7 +54,7 @@ export function Stepper({ value, min, max, onStep, spoken }: { value: number; mi
       accessible={false}
       importantForAccessibility="no"
       hitSlop={{ top: 6, bottom: 6 }}
-      style={{ width: 38, height: 32, alignItems: 'center', justifyContent: 'center', opacity: enabled ? 1 : 0.45 }}
+      style={{ width: 44, height: 32, alignItems: 'center', justifyContent: 'center', opacity: enabled ? 1 : 0.45 }}
     >
       <Glyph name={glyph} size={18} colour={enabled ? c.ink : c.faint} weight="medium" />
     </SheetPress>
@@ -71,13 +71,22 @@ export function Stepper({ value, min, max, onStep, spoken }: { value: number; mi
         const by = event.nativeEvent.actionName === 'increment' ? 1 : event.nativeEvent.actionName === 'decrement' ? -1 : 0;
         if (by !== 0 && value + by >= min && value + by <= max) onStep(by);
       }}
-      style={{ flexDirection: 'row', alignItems: 'center', height: 32, borderRadius: 8, borderCurve: 'continuous', backgroundColor: fill, overflow: 'hidden', flexShrink: 0 }}
+      style={{ flexDirection: 'row', alignItems: 'center', height: 32, borderRadius: 8, borderCurve: 'continuous', backgroundColor: fill, flexShrink: 0 }}
     >
       {step(-1, value > min, 'minus')}
       <Text
         importantForAccessibility="no"
         maxFontSizeMultiplier={1.3}
-        style={{ minWidth: 32, height: 20, lineHeight: 20, textAlign: 'center', fontSize: 15, fontWeight: '600', fontVariant: ['tabular-nums'], color: c.ink, borderLeftWidth: 1, borderRightWidth: 1, borderColor: rule }}
+        style={{
+          ...(ios ? { minWidth: 34, height: 22, lineHeight: 22, fontSize: 17 } : { minWidth: 32, height: 20, lineHeight: 20, fontSize: 15 }),
+          textAlign: 'center',
+          fontWeight: '600',
+          fontVariant: ['tabular-nums'],
+          color: c.ink,
+          borderLeftWidth: StyleSheet.hairlineWidth,
+          borderRightWidth: StyleSheet.hairlineWidth,
+          borderColor: rule,
+        }}
       >
         {value}
       </Text>
@@ -94,7 +103,7 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
       value={value}
       onChangeText={onChange}
       placeholder={placeholder}
-      placeholderTextColor={ios ? PlatformColor('placeholderText') : c.sub}
+      placeholderTextColor={ios ? PlatformColor('secondaryLabel') : c.sub}
       accessibilityLabel={placeholder}
       autoCapitalize="none"
       autoCorrect={false}
@@ -109,7 +118,8 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
   if (ios) {
     return (
       <View style={{ height: 36, borderRadius: 10, borderCurve: 'continuous', backgroundColor: fill, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8 }}>
-        <Glyph name="search" size={18} colour={c.faint} weight="medium" />
+        {/* secondaryLabel composited on the search fill, light and dark, as UISearchBar draws its magnifier and placeholder. */}
+        <Glyph name="search" size={18} colour={dark ? '#9b9ba2' : '#7f7f85'} weight="medium" />
         {input}
       </View>
     );
