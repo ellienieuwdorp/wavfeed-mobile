@@ -4,21 +4,21 @@
  * on it: the day, "13 OCT" or "TODAY", top left, the faces
  * of who bought it top right, two at most, a button opening the Bought by sheet, and a partial Release's "1/4" bottom
  * left. Under the art in the same control come the title and the credit line, each the card's full width. At a larger
- * text size the title holds two lines, so the credit lines sit level across the shelf (review VIS-1), while the marks
+ * text size a title may take two lines, and the credit lines sit level across the shelf (CaptionLevel), while the marks
  * keep their size. No heart; a long press opens the row menu, where the wishlist item is. "View
  * more" pushes the full list.
  */
 import type { Href } from 'expo-router';
 import { memo } from 'react';
-import { FlatList, Platform, useWindowDimensions, View } from 'react-native';
+import { FlatList, Platform, View } from 'react-native';
 
 import { copy, creditText, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import type { FanRef } from '@/domain/views';
-import { captionTitle } from '@/theme/textSize';
 import { ON_ART, rowText, useTokens } from '@/theme/tokens';
 import { useMembership } from '@/wishlist/state';
 
 import { AvatarStack } from './AvatarStack';
+import { CaptionLevel, useLevelCaption } from './CaptionLevel';
 import { FilterEaseCardCell } from './filter/FilterEase';
 import { ModuleHead } from './Curated';
 import { PlayArt } from './PlayArt';
@@ -66,8 +66,7 @@ export type ShelfCard = {
  */
 const Card = memo(function Card({ card }: { card: ShelfCard }) {
   const { c } = useTokens();
-  const { fontScale } = useWindowDimensions();
-  const title = captionTitle(fontScale, rowText.cardTitle);
+  const title = useLevelCaption(card.key, 'title', rowText.cardTitle);
   const credit = creditOf(card.release);
   const badge = tracksOutBadge(card.tracksOut, card.numTracks);
   const membership = useMembership(card.release.itemType, card.release.itemId);
@@ -89,7 +88,7 @@ const Card = memo(function Card({ card }: { card: ShelfCard }) {
             style={{ width: CARD }}
           >
             <View style={{ gap: 2, marginTop: 10 }}>
-              <Type numberOfLines={title.numberOfLines} allowFontScaling={title.allowFontScaling} style={[rowText.cardTitle, { color: c.ink }, title.style]}>{card.release.title}</Type>
+              <Type {...title} style={[rowText.cardTitle, { color: c.ink }, title.style]}>{card.release.title}</Type>
               <Type numberOfLines={1} style={[rowText.credit, { color: c.sub }]}>{creditText(credit)}</Type>
             </View>
           </PlayArt>
@@ -112,18 +111,20 @@ export function UpcomingShelf({ cards, more }: { cards: readonly ShelfCard[]; mo
   return (
     <View style={{ paddingTop: ios ? 0 : 8, paddingBottom: UNDER_SHELF }}>
       <ModuleHead title={copy.upcoming.title} more={more} />
-      <FlatList
-        horizontal
-        data={cards}
-        keyExtractor={keyOf}
-        renderItem={renderCard}
-        ItemSeparatorComponent={Gap}
-        CellRendererComponent={FilterEaseCardCell}
-        {...ROW_LIST}
-        initialNumToRender={4}
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: type.gutter }}
-      />
+      <CaptionLevel tiles={cards.map(keyOf)}>
+        <FlatList
+          horizontal
+          data={cards}
+          keyExtractor={keyOf}
+          renderItem={renderCard}
+          ItemSeparatorComponent={Gap}
+          CellRendererComponent={FilterEaseCardCell}
+          {...ROW_LIST}
+          initialNumToRender={4}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: type.gutter }}
+        />
+      </CaptionLevel>
     </View>
   );
 }

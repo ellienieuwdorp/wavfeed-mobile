@@ -22,19 +22,18 @@ export type CaptionText = { readonly fontSize: number; readonly lineHeight: numb
 export type Caption = {
   numberOfLines: 1 | 2;
   allowFontScaling: boolean;
-  style: { fontSize: number; lineHeight: number; minHeight: number; includeFontPadding: false } | null;
+  style: { fontSize: number; lineHeight: number; includeFontPadding: false } | null;
 };
 
 /**
- * The title of a cover or card caption: one line at the default size, and above it two lines whose height is held so
- * the lines under it sit level across a shelf (VIS-1). Android 14's nonlinear scaling grows a line past the row cap, so
- * above the default the caption sets size and line already scaled to the cap, with font scaling and font padding off.
+ * The title of a cover or card caption: one line at the default size and up to two above it, whose height the strip
+ * holds level (CaptionLevel.tsx, VIS-1). Android 14's nonlinear scaling grows a line past the row cap, so above the
+ * default the caption sets size and line already scaled to the cap, with font scaling and font padding off.
  */
 export function captionTitle(fontScale: number, text: CaptionText = CAPTION): Caption {
   if (fontScale <= 1) return { numberOfLines: 1, allowFontScaling: true, style: null };
   const at = (size: number) => scaledSize(size, fontScale, 'row');
-  const lineHeight = at(text.lineHeight);
-  return { numberOfLines: 2, allowFontScaling: false, style: { fontSize: at(text.fontSize), lineHeight, minHeight: 2 * lineHeight, includeFontPadding: false } };
+  return { numberOfLines: 2, allowFontScaling: false, style: { fontSize: at(text.fontSize), lineHeight: at(text.lineHeight), includeFontPadding: false } };
 }
 
 /** Apple's large title points per content size category, against React Native's multiplier for it (RCTAccessibilityManager). */

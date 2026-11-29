@@ -1,7 +1,7 @@
 /**
  * The iOS large title's size for each text size (review VIS-1): Apple's large title points per content size category,
  * reached through React Native's multiplier for that category, and capped at AX1's 44pt like every head. A caption
- * title under a cover or card holds the height of two lines once the text is larger, wrapped or not.
+ * title under a cover or card may take two lines once the text is larger.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -24,9 +24,9 @@ test('a multiplier between categories takes the smaller category’s size', () =
   assert.equal(largeTitleSize(1.2), 36);
 });
 
-test('a caption title is one line at the default size and holds two lines above it, sized to the row cap', () => {
+test('a caption title is one line at the default size and up to two above it, sized to the row cap', () => {
   assert.deepEqual(captionTitle(1), { numberOfLines: 1, allowFontScaling: true, style: null });
   const unscaled = { numberOfLines: 2, allowFontScaling: false } as const;
-  assert.deepEqual(captionTitle(1.2), { ...unscaled, style: { fontSize: 18, lineHeight: 24, minHeight: 48, includeFontPadding: false } });
-  assert.deepEqual(captionTitle(2.643), { ...unscaled, style: { fontSize: 24, lineHeight: 32, minHeight: 64, includeFontPadding: false } });
+  assert.deepEqual(captionTitle(1.2), { ...unscaled, style: { fontSize: 18, lineHeight: 24, includeFontPadding: false } });
+  assert.deepEqual(captionTitle(2.643), { ...unscaled, style: { fontSize: 24, lineHeight: 32, includeFontPadding: false } });
 });
