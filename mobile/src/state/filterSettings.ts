@@ -37,14 +37,16 @@ export function withTag(settings: FilterSettings, tag: string, on: boolean): Fil
 }
 
 /**
- * Feed's "Bought by people you follow" link: New releases with the people filter on at the link's minimum,
- * 1+ from Feed, keeping the tags the Fan chose. A `people` value that is no number leaves the settings as they were.
+ * Feed's "View more" links: New releases with the people filter on at the link's minimum, 1+ from "Bought by people
+ * you follow", or off at 0 from "New from pages you follow" with the saved minimum, keeping the tags the Fan chose either
+ * way. A `people` value that is no number leaves the settings as they were.
  */
 export function withPeopleLink(saved: FilterSettings | null, people: string | string[] | undefined): FilterSettings | null {
   const raw = Array.isArray(people) ? people[0] : people;
   if (raw === undefined || raw.trim() === '') return saved;
   const min = Number(raw);
   if (!Number.isFinite(min)) return saved;
+  if (min <= 0) return { people: { on: false, min: saved?.people.min ?? NOTHING_CHOSEN.people.min }, tags: saved?.tags ?? [] };
   return { people: { on: true, min: clampMinimum(min) }, tags: saved?.tags ?? [] };
 }
 

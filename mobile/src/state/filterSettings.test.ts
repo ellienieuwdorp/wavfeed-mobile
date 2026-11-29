@@ -78,6 +78,11 @@ test("Feed's link turns the people filter on at 1+ and keeps the tags; no number
   assert.equal(withPeopleLink(null, ''), null);
 });
 
+test("Feed's link at 0 turns the people filter off and keeps the saved minimum and the tags", () => {
+  assert.deepEqual(withPeopleLink(SAVED, '0'), { people: { on: false, min: 3 }, tags: ['ambient', 'dub'] });
+  assert.deepEqual(withPeopleLink(null, '0'), NOTHING_CHOSEN);
+});
+
 test('the pill and the empty state name the minimum with the switch on and the chosen tags as the view spells them', () => {
   const tags = [{ normName: 'dub', name: 'Dub', count: 4 }];
   assert.deepEqual(namedFilter(SAVED, tags), { min: 3, tags: ['ambient', 'Dub'] });
