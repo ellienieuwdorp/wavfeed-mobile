@@ -72,9 +72,9 @@ export function quietWeeksPhrase(weeks: number): string {
   return `${NUMBER_WORDS[weeks] ?? weeks} quiet weeks`;
 }
 
-/** A quiet run between New releases' weeks: its dates, its length and that your pages were quiet. */
+/** A quiet run between New releases' weeks: its dates and its length. */
 export function gapLabel(start: Date, end: Date, weeks: number, now: Date): string {
-  return `${formatDateRange(start, end, now)}${sep}${quietWeeksPhrase(weeks)}, nothing from your pages`;
+  return `${formatDateRange(start, end, now)}${sep}${quietWeeksPhrase(weeks)}`;
 }
 
 function weekOf(start: Date, now: Date): string {
