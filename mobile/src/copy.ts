@@ -6,6 +6,7 @@ import { Platform } from 'react-native';
 
 import type { FanRef } from '@/domain/views';
 import type { CreditLine } from '@/domain/credit';
+import { CURATED_WINDOW_DAYS } from '@/domain/curate';
 import type { GatherPhase } from '@/fetcher/sink';
 import {
   calendarDaysBetween,
@@ -23,7 +24,8 @@ const thisDevice = ios ? 'this iPhone' : 'this phone';
 const ThisDevice = ios ? 'This iPhone' : 'This phone';
 const store = ios ? 'TestFlight' : 'Google Play';
 
-export const sep = ' · ';
+/** A no-break space before the dot, so a wrapped line never starts with it; a screen reader reads it as a space. */
+export const sep = '\u00a0· ';
 
 /** A line that carries the sharing code, as the words before it and after it, so the code can draw on its own. */
 export type CodeLine = readonly [before: string, after: string];
@@ -40,6 +42,11 @@ const LONG_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 
 function joinMiddot(parts: readonly (string | null | undefined)[]): string {
   return parts.filter((part): part is string => Boolean(part)).join(sep);
+}
+
+/** No-break spaces, so a wrapping line keeps the words whole; a screen reader reads each as a space. */
+function unbroken(text: string): string {
+  return text.replace(/ /g, '\u00a0');
 }
 
 function elapsedMs(value: string | Date | number, now: Date): number {
@@ -194,7 +201,9 @@ export const SELF_RELEASED = 'self-released';
 
 // The Curated Feed (web curatedCopy.ts).
 
-export function purchaseWindowPhrase(value: string | Date, now: Date): string {
+/** A window that starts further back than its 14 days, on data not gathered lately, is named by its first day. */
+export function purchaseWindowPhrase(value: string | Date, since: string | Date, now: Date): string {
+  if (calendarDaysBetween(since, now) > CURATED_WINDOW_DAYS) return `since ${unbroken(humanDayPhrase(since, now))}`;
   const days = calendarDaysBetween(value, now);
   if (days <= 0) return 'today';
   const day = toDate(value).getDay();
@@ -216,8 +225,8 @@ export function buyersPhrase(fans: readonly FanRef[]): string {
   return `${fanName(first)} and ${fanName(second)}`;
 }
 
-export function boughtThisPhrase(value: string | Date, now: Date): string {
-  return ` bought this ${purchaseWindowPhrase(value, now)}`;
+export function boughtThisPhrase(value: string | Date, since: string | Date, now: Date): string {
+  return ` bought this ${purchaseWindowPhrase(value, since, now)}`;
 }
 
 function absoluteDayPhrase(then: Date, now: Date): string {
@@ -240,16 +249,17 @@ function upcomingDayPhrase(then: Date, now: Date): string {
   return absoluteDayPhrase(then, now);
 }
 
-/** "released Wed 19 Aug", or "releases Fri 18 Sep" for one not out yet. */
+/** "released Wed 19 Aug", or "releases Fri 18 Sep" for one not out yet; a wrap falls only before the day. */
 export function releasedOnPhrase(releaseDate: string | Date | null, announcedOn: string | Date, now: Date): string {
-  if (releaseDate === null) return `released ${humanDayPhrase(announcedOn, now)}`;
+  if (releaseDate === null) return `released ${unbroken(humanDayPhrase(announcedOn, now))}`;
   const then = toDate(releaseDate);
-  if (calendarDaysBetween(then, now) < 0) return `releases ${upcomingDayPhrase(then, now)}`;
-  return `released ${humanDayPhrase(then, now)}`;
+  if (calendarDaysBetween(then, now) < 0) return `releases ${unbroken(upcomingDayPhrase(then, now))}`;
+  return `released ${unbroken(humanDayPhrase(then, now))}`;
 }
 
+/** "bought Thu 24 Sep" kept whole, so a wrapping quote line moves it as one. */
 export function boughtOnPhrase(value: string | Date, now: Date): string {
-  return `bought ${humanDayPhrase(value, now)}`;
+  return unbroken(`bought ${humanDayPhrase(value, now)}`);
 }
 
 export function quotedReview(text: string): string {
@@ -358,6 +368,8 @@ export const copy = {
     boughtByFollowed: 'Bought by people you follow',
     ownWords: 'In their own words',
     viewMore: 'View more',
+    /** "View more, New from pages you follow": the link as a screen reader names it. */
+    viewMoreOf: (module: string) => `View more, ${module}`,
     quoteOn: ' on ',
     quoted: quotedReview,
   },

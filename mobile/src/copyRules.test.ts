@@ -99,8 +99,8 @@ test('the first screen and Settings keep the facts that matter for trust, in the
 
 test('a feedback mail carries the build and the code only when there is one', () => {
   const s = copy.settings;
-  assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'iOS 26', code: null }), '\n\nVersion 1.0.0 (37) · iOS 26');
-  assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'Android 16', code: CODE }), '\n\nVersion 1.0.0 (37) · Android 16 · code 3b9f0c');
+  assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'iOS 26', code: null }), '\n\nVersion 1.0.0 (37)\u00a0· iOS 26');
+  assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'Android 16', code: CODE }), '\n\nVersion 1.0.0 (37)\u00a0· Android 16\u00a0· code 3b9f0c');
 });
 
 test('the failure screens speak without machine words, and the store mail names its code, cause and build', () => {
@@ -113,9 +113,9 @@ test('the failure screens speak without machine words, and the store mail names 
   // A failure that repeats on every open is not helped by a restart (review REL-4).
   assert.doesNotMatch(f.storeBody, /restart|usually helps/i);
   const facts = { version: '1.0.0', build: '37', os: 'Android 16', code: null };
-  assert.equal(f.reportBody(facts, null), '\n\nstore_open_failed · Version 1.0.0 (37) · Android 16');
+  assert.equal(f.reportBody(facts, null), '\n\nstore_open_failed\u00a0· Version 1.0.0 (37)\u00a0· Android 16');
   assert.equal(
     f.reportBody(facts, { name: 'Error', message: 'no such column: <str>' }),
-    '\n\nstore_open_failed · Error: no such column: <str> · Version 1.0.0 (37) · Android 16',
+    '\n\nstore_open_failed\u00a0· Error: no such column: <str>\u00a0· Version 1.0.0 (37)\u00a0· Android 16',
   );
 });

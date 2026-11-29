@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { backTo, catchUpHeader, copy, countedHeader, onDayPhrase, outOnPhrase, sheetSubtitle, soFar, tracksOutPhrase, tracksOutBadge } from './copy';
+import { backTo, boughtThisPhrase, catchUpHeader, copy, countedHeader, onDayPhrase, outOnPhrase, releasedOnPhrase, sheetSubtitle, soFar, tracksOutPhrase, tracksOutBadge } from './copy';
 
 const at = (iso: string): number => Date.parse(iso) / 1000;
 
@@ -52,7 +52,7 @@ test('the player names the Release under the Track only when the title line does
   assert.equal(sheetSubtitle('Meridian Radio', 'Sun Signals Low', 'Sun Signals Low'), 'Meridian Radio');
   assert.equal(sheetSubtitle('Meridian Radio', 'Sun Signals Low', 'sun signals low '), 'Meridian Radio');
   assert.equal(sheetSubtitle('Meridian Radio', 'Sun Signals Low', null), 'Meridian Radio');
-  assert.equal(sheetSubtitle('Meridian Radio', 'Sun Signals Low', 'Tidewater'), 'Meridian Radio · Sun Signals Low');
+  assert.equal(sheetSubtitle('Meridian Radio', 'Sun Signals Low', 'Tidewater'), 'Meridian Radio\u00a0· Sun Signals Low');
 });
 
 test("a Drop out this month still names the month under the last month's week (finding VIS-6)", () => {
@@ -63,11 +63,11 @@ test("a Drop out this month still names the month under the last month's week (f
 });
 
 test("New releases' header counts the view, and the filter's lines name only what is chosen", () => {
-  assert.equal(countedHeader(310, 'Updated 12 min ago'), '310 releases · updated 12 min ago');
+  assert.equal(countedHeader(310, 'Updated 12 min ago'), '310 releases\u00a0· updated 12 min ago');
   assert.equal(countedHeader(1, null), '1 release');
-  assert.equal(countedHeader(1204, 'Updated just now'), '1,204 releases · updated just now');
+  assert.equal(countedHeader(1204, 'Updated just now'), '1,204 releases\u00a0· updated just now');
   const f = copy.filter;
-  assert.equal(f.filteredBy(2, ['ambient', 'dub']), 'Filtered by 2+ you follow · ambient, dub');
+  assert.equal(f.filteredBy(2, ['ambient', 'dub']), 'Filtered by 2+ you follow\u00a0· ambient, dub');
   assert.equal(f.filteredBy(1, []), 'Filtered by 1+ you follow');
   assert.equal(f.filteredBy(null, ['dub']), 'Filtered by dub');
   assert.equal(f.count(14), '14 releases');
@@ -80,4 +80,21 @@ test("New releases' header counts the view, and the filter's lines name only wha
   assert.equal(f.nothingNamed(5, ['idm', 'piano']), 'Nothing tagged idm or piano that 5 people you follow bought.');
   assert.equal(f.nothingNamed(1, []), 'Nothing that someone you follow bought.');
   assert.equal(f.nothingNamed(null, ['ambient', 'dub', 'idm']), 'Nothing tagged ambient, dub or idm.');
+});
+
+test("a card's sentence says how recent the purchases are, and names the window's first day when the data is stale", () => {
+  const now = new Date(2026, 10, 24, 12);
+  const fresh = new Date(2026, 10, 10, 9);
+  assert.equal(boughtThisPhrase(new Date(2026, 10, 24, 8), fresh, now), ' bought this today');
+  assert.equal(boughtThisPhrase(new Date(2026, 10, 20), fresh, now), ' bought this in the past week');
+  assert.equal(boughtThisPhrase(new Date(2026, 10, 14), fresh, now), ' bought this in the past two weeks');
+  // Nothing gathered since the 23rd: the window starts 15 days back, which "the past two weeks" would overstate.
+  assert.equal(boughtThisPhrase(new Date(2026, 10, 23), new Date(2026, 10, 9, 9), now), ' bought this since Mon\u00a09\u00a0Nov');
+});
+
+test('a cover\'s date line wraps only before the day', () => {
+  const now = new Date(2026, 10, 24, 12);
+  assert.equal(releasedOnPhrase(new Date(2026, 8, 26), now, now), 'released Sat\u00a026\u00a0Sep');
+  assert.equal(releasedOnPhrase(new Date(2026, 11, 18), now, now), 'releases Fri\u00a018\u00a0Dec');
+  assert.equal(releasedOnPhrase(null, new Date(2026, 10, 23), now), 'released yesterday');
 });

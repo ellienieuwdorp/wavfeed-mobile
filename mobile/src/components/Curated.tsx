@@ -1,31 +1,42 @@
 /**
- * The Curated Feed's three modules (DESIGN-UI section 5, the v2 client canvas): the cover strip of new Releases from
- * pages you follow, the one-up Bought-by cards with their heart, and the review quotes, each under a module head whose
- * "View more" switches to the tab holding the full view. The art plays everywhere (PlayArt, DESIGN-UI section 11): a
- * cover's captions share its control, a card's and a quote's art is the only press that plays. At a larger text size a
- * cover's title holds two lines, so the captions sit level along the strip (review VIS-1). A long press on a
- * cover, a card or a quote opens the row menu, and a card's faces open the Bought by sheet. Android takes the canvas's
+ * The Curated Feed's three modules (DESIGN-UI section 5): the cover strip of new Releases from pages you follow, the
+ * Bought-by cards with their heart, and the review quotes, each under a head whose "View more" opens the full view. The
+ * art plays (PlayArt, DESIGN-UI section 11), a cover's captions inside its control, and a card's or a quote's body
+ * plays around the faces, the heart and the fan's name, which keep their own presses. The art's label says a card's
+ * and a quote's words, so a screen reader skips the lines. A long press opens the row menu. Android takes the canvas's
  * Expressive shapes: 12dp covers, 16dp cards.
  */
+import { openURL } from 'expo-linking';
 import { router, type Href } from 'expo-router';
-import { Platform, Pressable, useWindowDimensions, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
 
-import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, fanName, releasedOnPhrase, sep, tracksOutPhrase, tracksOutBadge } from '@/copy';
+import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, creditText, fanName, releasedOnPhrase, sep, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
+import { isDemoFan } from '@/demo/fan';
 import type { CuratedQuote, FeedItem } from '@/domain/views';
 import { notOutYet } from '@/domain/newReleases';
-import { captionTitle } from '@/theme/textSize';
+import { fanPageUrl } from '@/lib/format';
+import { useAppState } from '@/state/appState';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 import { releaseHeart } from '@/wishlist/target';
 
 import { AvatarStack } from './AvatarStack';
+import { useLevelCaption } from './CaptionLevel';
 import { Heart } from './Heart';
 import { PlayArt } from './PlayArt';
-import { playableItemType } from './playable';
+import { artistOf, creditOf, playableItemType, usePlay } from './playable';
 import { RowMenu, RowSurface } from './RowMenu';
 import { Type } from './Type';
 
 const ios = Platform.OS === 'ios';
 const COVER = ios ? 132 : 136;
+const COVER_DATE = { fontSize: 13, lineHeight: 18 } as const;
+
+/** Lines a screen reader skips, since the art's label says them. */
+const UNSPOKEN = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
+
+export function releaseKey(item: Pick<FeedItem, 'itemType' | 'itemId'>): string {
+  return `${item.itemType}:${item.itemId}`;
+}
 
 /** The title and "View more" share a row; when the larger text sizes leave no room, "View more" wraps under the title (review VIS-1). */
 export function ModuleHead({ title, more }: { title: string; more?: Href }) {
@@ -34,7 +45,7 @@ export function ModuleHead({ title, more }: { title: string; more?: Href }) {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingHorizontal: type.gutter, marginBottom: 12 }}>
       <Type scale="head" accessibilityRole="header" style={{ flexShrink: 1, fontSize: type.moduleHead, fontWeight: ios ? '700' : '600', color: c.ink }}>{title}</Type>
       {more ? (
-        <Pressable accessibilityRole="link" hitSlop={{ top: 14, bottom: 14, left: 12, right: 12 }} android_ripple={ripple(c.track, 40)} onPress={() => router.navigate(more)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
+        <Pressable accessibilityRole="link" accessibilityLabel={copy.feed.viewMoreOf(title)} hitSlop={{ top: 14, bottom: 14, left: 12, right: 12 }} android_ripple={ripple(c.track, 40)} onPress={() => router.navigate(more)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
           <Type style={{ fontSize: ios ? 15 : 14, fontWeight: '500', color: c.accentText }}>{copy.feed.viewMore}</Type>
         </Pressable>
       ) : null}
@@ -52,16 +63,18 @@ function partial(item: FeedItem, now: Date): { badge: string | null; spoken: str
 
 export function CoverTile({ item, now }: { item: FeedItem; now: Date }) {
   const { c } = useTokens();
-  const { fontScale } = useWindowDimensions();
-  const title = captionTitle(fontScale);
+  const title = useLevelCaption(releaseKey(item), 'title');
+  const date = useLevelCaption(releaseKey(item), 'date', COVER_DATE);
+  const released = releasedOnPhrase(item.releaseDate, item.latestStoryDate, now);
+  const { badge, spoken } = partial(item, now);
   return (
     <RowMenu release={item}>
       {(openMenu) => (
-        <PlayArt release={item} size={COVER} radius={ios ? 6 : 12} onLongPress={openMenu} {...partial(item, now)} style={{ width: COVER }}>
+        <PlayArt release={item} size={COVER} radius={ios ? 6 : 12} onLongPress={openMenu} badge={badge} spoken={spokenFacts([item.pageName, released, spoken])} style={{ width: COVER }}>
           <View style={{ gap: 2, marginTop: 8 }}>
-            <Type numberOfLines={title.numberOfLines} allowFontScaling={title.allowFontScaling} style={[{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.ink }, title.style]}>{item.title}</Type>
+            <Type {...title} style={[{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.ink }, title.style]}>{item.title}</Type>
             <Type numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{item.pageName}</Type>
-            <Type numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{releasedOnPhrase(item.releaseDate, item.latestStoryDate, now)}</Type>
+            <Type {...date} style={[{ fontSize: COVER_DATE.fontSize, color: c.sub }, date.style]}>{released}</Type>
           </View>
         </PlayArt>
       )}
@@ -74,31 +87,42 @@ function heartFor(release: FeedItem) {
   return { item: releaseHeart({ itemType: playableItemType(release.itemType), itemId: release.itemId, title: release.title }), surface: 'row' as const };
 }
 
-/** The heart's drawn icon sits on the card's padding line; its 44pt or 48dp target reaches into the padding (DESIGN-UI section 12). */
+/** The heart's icon sits on the card's padding line; its 44pt or 48dp target reaches into the padding and the row gap (DESIGN-UI section 12). */
 const HEART_REACH = ios ? -12 : -13;
 
-export function OverlapPanel({ item, now }: { item: FeedItem; now: Date }) {
+/** The 20pt faces press 2pt above, off the credit line, and down to the sentence: 44pt on iOS, 48dp on Android (VIS-13, DESIGN-UI section 11). */
+const FACES_SLOP = { top: 2, bottom: ios ? 22 : 26, left: 8, right: 8 };
+
+const SENTENCE = ios ? { fontSize: 13, lineHeight: 18 } : { fontSize: 14, lineHeight: 20 };
+const CARD_RADIUS = ios ? 14 : 16;
+
+export function OverlapPanel({ item, since, now }: { item: FeedItem; since: string; now: Date }) {
   const { c } = useTokens();
+  const play = usePlay();
+  const credit = creditOf(item);
+  const { badge, spoken: count } = partial(item, now);
+  const buyers = buyersPhrase(item.buyers);
+  const bought = boughtThisPhrase(item.latestStoryDate, since, now);
   return (
-    <RowMenu release={item}>
+    <RowMenu release={item} boughtBy={item.buyers}>
       {(openMenu) => (
-        <RowSurface open={openMenu} style={{ backgroundColor: c.surface, borderRadius: ios ? 14 : 16, padding: 14, gap: 10 }}>
+        <RowSurface open={openMenu} onPress={() => play(item)} radius={CARD_RADIUS} style={{ backgroundColor: c.surface, borderRadius: CARD_RADIUS, borderCurve: ios ? 'continuous' : undefined, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderLight, padding: 14, gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <PlayArt release={item} size={88} radius={ios ? 8 : 12} onLongPress={openMenu} {...partial(item, now)} />
-            <View style={{ flex: 1, gap: 4 }}>
-              <Type numberOfLines={1} style={{ fontSize: 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{item.title}</Type>
-              <Type numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{[item.pageName, item.label].filter(Boolean).join(sep)}</Type>
+            <PlayArt release={item} size={88} radius={ios ? 8 : 12} onLongPress={openMenu} badge={badge} named={copy.titleBy(item.title, credit.artist)} spoken={spokenFacts([credit.extra, count, buyers + bought])} />
+            <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Type {...UNSPOKEN} numberOfLines={1} style={{ fontSize: 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{item.title}</Type>
+              <Type {...UNSPOKEN} numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{creditText(credit)}</Type>
               <View style={{ flexDirection: 'row' }}>
-                <AvatarStack fans={item.buyers} ring={c.surface} opens />
+                <AvatarStack fans={item.buyers} ring={c.surface} opens hitSlop={FACES_SLOP} />
               </View>
             </View>
-            <View style={{ marginRight: HEART_REACH }}>
+            <View style={{ marginHorizontal: HEART_REACH }}>
               <Heart {...heartFor(item)} />
             </View>
           </View>
-          <Type style={{ fontSize: 14, color: c.sub }}>
-            <Type style={{ fontWeight: '700', color: c.ink }}>{buyersPhrase(item.buyers)}</Type>
-            {boughtThisPhrase(item.latestStoryDate, now)}
+          <Type {...UNSPOKEN} lineBreakStrategyIOS="push-out" style={[SENTENCE, { color: c.sub }]}>
+            <Type style={{ fontWeight: '600', color: c.ink }}>{buyers}</Type>
+            {bought}
           </Type>
         </RowSurface>
       )}
@@ -106,19 +130,43 @@ export function OverlapPanel({ item, now }: { item: FeedItem; now: Date }) {
   );
 }
 
+/** The fan's name opens their Bandcamp page as the Bought by sheet does, not in the Demo; its line is a spoken link. */
+function useFanLink(quote: CuratedQuote) {
+  const linked = !isDemoFan(useAppState().gather.identity?.fanId);
+  const open = () => void openURL(fanPageUrl(quote.fan)).catch(() => undefined);
+  if (!linked) return { open: undefined, line: UNSPOKEN };
+  const line = {
+    accessible: true,
+    accessibilityRole: 'link',
+    accessibilityLabel: copy.boughtBy.fanPage(quote.fan.username),
+    accessibilityActions: [{ name: 'activate' }],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === 'activate') open();
+    },
+  } as const;
+  return { open, line };
+}
+
 export function QuoteLine({ quote, now }: { quote: CuratedQuote; now: Date }) {
   const { c, type } = useTokens();
+  const play = usePlay();
+  const fan = useFanLink(quote);
+  const said = copy.feed.quoted(quote.text);
   return (
     <RowMenu release={quote.item}>
       {(openMenu) => (
-        <RowSurface open={openMenu} style={{ flexDirection: 'row', gap: 12, paddingHorizontal: type.gutter, paddingVertical: 12 }}>
-          <PlayArt release={quote.item} size={56} radius={ios ? 4 : 8} onLongPress={openMenu} />
+        <RowSurface open={openMenu} onPress={() => play(quote.item)} style={{ flexDirection: 'row', gap: 12, paddingHorizontal: type.gutter, paddingVertical: 12 }}>
+          <PlayArt release={quote.item} size={56} radius={ios ? 6 : 8} onLongPress={openMenu} named={copy.titleBy(quote.item.title, artistOf(quote.item))} spoken={spokenFacts([fanName(quote.fan), said])} />
           <View style={{ flex: 1, gap: 4 }}>
-            <Type style={{ fontSize: 13, color: c.sub }}>
-              <Type style={{ fontWeight: '600', color: c.ink }}>{fanName(quote.fan)}</Type>
-              {copy.feed.quoteOn + [quote.item.title, quote.item.pageName, boughtOnPhrase(quote.date, now)].join(sep)}
-            </Type>
-            <Type style={{ fontSize: 15, fontStyle: 'italic', color: c.ink }}>{copy.feed.quoted(quote.text)}</Type>
+            <View {...fan.line}>
+              <Type lineBreakStrategyIOS="push-out" style={{ fontSize: 13, lineHeight: ios ? 18 : 20, color: c.sub }}>
+                <Type onPress={fan.open} onLongPress={fan.open === undefined ? undefined : openMenu} accessibilityRole={fan.open === undefined ? undefined : 'link'} style={{ fontWeight: '600', color: c.ink }}>{fanName(quote.fan)}</Type>
+                {copy.feed.quoteOn}
+                <Type style={{ fontWeight: '400', color: c.ink }}>{quote.item.title}</Type>
+                {sep + [artistOf(quote.item), boughtOnPhrase(quote.date, now)].join(sep)}
+              </Type>
+            </View>
+            <Type {...UNSPOKEN} lineBreakStrategyIOS="push-out" style={{ fontSize: 15, lineHeight: ios ? 20 : 22, fontStyle: 'italic', color: c.ink }}>{said}</Type>
           </View>
         </RowSurface>
       )}

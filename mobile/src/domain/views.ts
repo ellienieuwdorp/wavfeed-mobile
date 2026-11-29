@@ -105,6 +105,8 @@ export type CuratedQuote = {
 
 export type CuratedFeed = {
   readonly boughtByFollowed: readonly FeedItem[];
+  /** Where Bought by's window starts, 14 days before the newest Story held, as ISO. */
+  readonly boughtSince: string;
   readonly newFromPages: readonly FeedItem[];
   readonly inTheirOwnWords: readonly CuratedQuote[];
 };

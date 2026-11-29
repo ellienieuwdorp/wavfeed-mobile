@@ -13,12 +13,14 @@ import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
 import { ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { webUrl } from '@/lib/format';
+import { usePressMotion } from '@/player/motion';
 import { useSharing } from '@/tally/Sharing';
-import { useTokens } from '@/theme/tokens';
+import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import type { WishlistTarget } from '@/wishlist/exchange';
 import { useMembership, useWishlistPress } from '@/wishlist/state';
 
@@ -117,12 +119,27 @@ function AnchoredMenu({ actions, children }: { actions: readonly RowAction[]; ch
 }
 
 /**
- * The surface of a row that holds buttons of its own (a card, a quote), taking the long press between them and leaving
- * the screen reader its buttons. Its buttons pass `open` to their own `onLongPress`.
+ * The surface of a row that holds buttons of its own (a card, a quote), taking the press and the long press between
+ * them and leaving the screen reader its buttons, which pass `open` to their `onLongPress`. A press lights it as a
+ * row's body does (ReleaseRow).
  */
-export function RowSurface({ open, style, children }: { open: OpenMenu; style: StyleProp<ViewStyle>; children: ReactNode }) {
+export function RowSurface({ open, onPress, radius, style, children }: { open: OpenMenu; onPress?: () => void; radius?: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
+  const { c } = useTokens();
+  const { progress, onPressIn, onPressOut } = usePressMotion();
+  const lit = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) }));
+  const lights = ios && onPress !== undefined;
   return (
-    <Pressable onLongPress={open} accessible={false} style={style}>
+    <Pressable
+      onPress={onPress}
+      onLongPress={open}
+      onPressIn={lights ? onPressIn : undefined}
+      onPressOut={lights ? onPressOut : undefined}
+      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      android_ripple={onPress === undefined ? undefined : ripple(c.track)}
+      accessible={false}
+      style={style}
+    >
+      {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track }, lit]} /> : null}
       {children}
     </Pressable>
   );
