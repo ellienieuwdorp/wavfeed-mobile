@@ -14,10 +14,10 @@ const POINTS = 24;
 const SCALES = [1, 2, 3];
 const OUT = new URL('../assets/tabs/', import.meta.url);
 
-const CRESTS = 'M2 12 C3.7 12 3.6 9.3 5.3 9.3 C7 9.3 7 14.7 8.7 14.7 C10.4 14.7 10.3 9.3 12 9.3 C13.7 9.3 13.7 14.7 15.3 14.7 C17 14.7 17 9.3 18.7 9.3 C20.4 9.3 20.3 12 22 12';
-const RECT = 'x="4.5" y="6" width="15" height="13.5" rx="3.25"';
-const TABS = 'M9 4 V8 M15 4 V8';
-const DOT = 'cx="14.5" cy="15.25" r="1.75"';
+const CRESTS = 'M2 12 C3.7 12 3.6 8 5.3 8 C7 8 7 16 8.7 16 C10.4 16 10.3 8 12 8 C13.7 8 13.7 16 15.3 16 C17 16 17 8 18.7 8 C20.4 8 20.3 12 22 12';
+const RECT = 'x="3" y="5" width="18" height="16" rx="3.75"';
+const TABS = 'M8.5 3 V7 M15.5 3 V7';
+const DOT = 'cx="15.75" cy="16" r="2"';
 const stroke = (width = 2, fill = 'none') => `fill="${fill}" stroke="#000" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"`;
 
 const GLYPHS = {
