@@ -134,7 +134,7 @@ export default function Filters() {
                   {copy.filter.atLeast}
                 </Type>
                 <Stepper value={min} min={PEOPLE_MIN} max={PEOPLE_MAX} spoken={copy.filter.minimum} onStep={(by) => change((held) => ({ people: { on: true, min: clampMinimum(held.people.min + by) }, tags: held.tags }))} />
-                <Type style={{ flex: 1, fontSize: ios ? 17 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
+                <Type numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8} style={{ flex: 1, fontSize: ios ? 17 : 16, lineHeight: 22, color: c.ink }} importantForAccessibility="no" accessibilityElementsHidden>
                   {copy.filter.peopleWord(min)}
                 </Type>
                 <Type style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 17 : 14, color: c.sub, fontVariant: ['tabular-nums'] }} accessibilityLabel={copy.filter.count(byMinimum)}>
