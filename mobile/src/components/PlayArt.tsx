@@ -33,6 +33,8 @@ const LARGE_ART = 80;
 function artInset(size: number): number {
   return size >= LARGE_ART ? 6 : 3;
 }
+/** A row's badge, a point over ON_ART.small, which the on-art "+N" keeps; its backing grows with the line. */
+const SMALL_BADGE = { ...ON_ART.small, fontSize: 11, lineHeight: 14 };
 const SHADE = '#000000';
 const SCRIM = 'rgba(0,0,0,0.38)';
 
@@ -71,8 +73,8 @@ function Badge({ text, size, corner }: { text: string; size: number; corner: 'bo
   const inset = artInset(size);
   const at = corner === 'bottomLeft' ? { left: inset, bottom: inset } : { left: inset, top: inset };
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', ...at, borderRadius: large ? 6 : 4, borderCurve: 'continuous', paddingHorizontal: large ? 5 : 3, height: large ? ON_ART.mark : undefined, justifyContent: 'center', backgroundColor: ON_ART.ground }}>
-      <Text allowFontScaling={false} style={[large ? ON_ART.text : ON_ART.small, { color: ON_ART.ink, textTransform: 'uppercase' }]}>
+    <View pointerEvents="none" style={{ position: 'absolute', ...at, borderRadius: large ? 6 : 4, borderCurve: 'continuous', paddingHorizontal: large ? 5 : 4, height: large ? ON_ART.mark : undefined, justifyContent: 'center', backgroundColor: ON_ART.ground }}>
+      <Text allowFontScaling={false} style={[large ? ON_ART.text : SMALL_BADGE, { color: ON_ART.ink, textTransform: 'uppercase' }]}>
         {text}
       </Text>
     </View>
