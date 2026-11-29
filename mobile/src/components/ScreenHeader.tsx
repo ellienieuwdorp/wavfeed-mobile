@@ -59,7 +59,7 @@ function HeaderLines({ quiet, count, filteredBy, filterable }: Required<Lines>) 
       );
     }
     if (quietLine === null) return quiet ? null : <View style={{ height: 8 }} />;
-    return <View style={{ paddingHorizontal: type.gutter, paddingBottom: 12 }}>{quietLine}</View>;
+    return <View style={{ marginTop: PILL_TOP, paddingHorizontal: type.gutter, paddingBottom: UNDER_LINE }}>{quietLine}</View>;
   }
   const note = header;
   const text = catchUpHeader(line.primary, line.secondary);
@@ -73,7 +73,7 @@ function HeaderLines({ quiet, count, filteredBy, filterable }: Required<Lines>) 
   if (android) return <AppBarTitle subtitle={text} below={below} a11y={a11y} pill={pill} filterable={filterable} />;
   return (
     <>
-      <View {...a11y} style={{ gap: 6, paddingHorizontal: type.gutter, paddingBottom: 12 }}>
+      <View {...a11y} style={{ gap: 6, marginTop: filterable ? 0 : PILL_TOP, paddingHorizontal: type.gutter, paddingBottom: filterable ? 12 : UNDER_LINE }}>
         <Type style={{ fontSize: type.sub, color: c.sub, fontVariant: ['tabular-nums'] }}>{text}</Type>
         {below}
       </View>
@@ -86,8 +86,10 @@ function HeaderLines({ quiet, count, filteredBy, filterable }: Required<Lines>) 
   );
 }
 
-/** The list starts 16 under the native large title's glyphs; this pulls the pill up to 14 below them. */
+/** The list starts 16 under the native large title's glyphs; this pulls the pill or the line up to 14 below them. */
 const PILL_TOP = -2;
+/** Under the line, quiet or the catch-up, on a view without the pill's place the first head starts about 25 below (DESIGN-UI section 5). */
+const UNDER_LINE = 16;
 /**
  * Under the pill's place, the first thing in the list, a week's band or the Upcoming shelf, starts 14 below the pill and
  * so about 23 below the count line centred in that place (DESIGN-UI section 3).

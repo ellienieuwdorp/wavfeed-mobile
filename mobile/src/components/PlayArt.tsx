@@ -3,8 +3,8 @@
  * row menu, and the art shrinks to PRESS_SCALE under a shade on the UI thread (src/player/motion.ts). Only the art of
  * the Release in the transport draws a state, pause while it plays or loads, else play, and only it reads usePlayer
  * (useArtState), so other art re-renders only when another Release plays. `badge`, `day` and `faces` sit on its corners
- * at a fixed size. Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe), and nothing
- * above it may be a Pressable (RowSurface). A screen reader finds the row menu's items as its actions (VIS-9, FLOW-13).
+ * at a fixed size. Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe); a surface
+ * above it (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9, FLOW-13).
  */
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';

@@ -5,8 +5,9 @@
  */
 import { RefreshControl, ScrollView, View } from 'react-native';
 
-import { CoverTile, ModuleHead, OverlapPanel, QuoteLine } from '@/components/Curated';
+import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
+import { CaptionLevel } from '@/components/CaptionLevel';
 import { EmptyState } from '@/components/EmptyState';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -40,12 +41,15 @@ export default function Feed() {
         <View style={{ gap: 24, paddingTop: 4 }}>
           {curated.newFromPages.length > 0 ? (
             <View>
-              <ModuleHead title={copy.feed.fromPages} more="/releases" />
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: type.gutter }}>
-                {curated.newFromPages.map((item) => (
-                  <CoverTile key={`${item.itemType}:${item.itemId}`} item={item} now={now} />
-                ))}
-              </ScrollView>
+              {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
+              <ModuleHead title={copy.feed.fromPages} more="/releases?people=0" />
+              <CaptionLevel tiles={curated.newFromPages.map(releaseKey)}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: type.gutter }}>
+                  {curated.newFromPages.map((item) => (
+                    <CoverTile key={releaseKey(item)} item={item} now={now} />
+                  ))}
+                </ScrollView>
+              </CaptionLevel>
             </View>
           ) : null}
           {curated.boughtByFollowed.length > 0 ? (
@@ -54,7 +58,7 @@ export default function Feed() {
               <ModuleHead title={copy.feed.boughtByFollowed} more="/releases?people=1" />
               <View style={{ gap: 12, paddingHorizontal: type.gutter }}>
                 {curated.boughtByFollowed.map((item) => (
-                  <OverlapPanel key={`${item.itemType}:${item.itemId}`} item={item} now={now} />
+                  <OverlapPanel key={releaseKey(item)} item={item} since={curated.boughtSince} now={now} />
                 ))}
               </View>
             </View>
@@ -62,9 +66,12 @@ export default function Feed() {
           {curated.inTheirOwnWords.length > 0 ? (
             <View>
               <ModuleHead title={copy.feed.ownWords} />
-              {curated.inTheirOwnWords.map((q) => (
-                <QuoteLine key={`${q.fan.fanId}:${q.item.itemType}:${q.item.itemId}`} quote={q} now={now} />
-              ))}
+              {/* A quote's own 12pt padding sits in the head's 12pt margin, so the first art starts 12 under the head and its press area stays whole. */}
+              <View style={{ marginTop: -12 }}>
+                {curated.inTheirOwnWords.map((q) => (
+                  <QuoteLine key={`${q.fan.fanId}:${q.item.itemType}:${q.item.itemId}`} quote={q} now={now} />
+                ))}
+              </View>
             </View>
           ) : null}
         </View>

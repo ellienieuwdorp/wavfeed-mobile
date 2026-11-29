@@ -8,7 +8,7 @@ import type { FeedStoryRow } from './rows';
 
 export const CURATED_WINDOW_DAYS = 14;
 export const CURATED_MIN_BUYERS = 2;
-export const CURATED_BOUGHT_MAX = 8;
+export const CURATED_BOUGHT_MAX = 5;
 export const CURATED_NEW_MAX = 5;
 export const CURATED_QUOTES_MAX = 6;
 
@@ -48,9 +48,8 @@ function latestWindowedPurchase(itemRows: readonly FeedStoryRow[], since: number
   return latest;
 }
 
-/** The count, avatars and time phrase are narrowed to the window the module's sentence claims. */
-function boughtByFollowed(rows: readonly FeedStoryRow[]): readonly FeedItem[] {
-  const since = newestStoryTime(rows) - CURATED_WINDOW_DAYS * DAY_MS;
+/** The count, avatars and time phrase are narrowed to the window, from `since`, that the module's sentence claims. */
+function boughtByFollowed(rows: readonly FeedStoryRow[], since: number): readonly FeedItem[] {
   const candidates: BoughtCandidate[] = [];
   for (const itemRows of groupByItem(rows).values()) {
     const buyers = windowedBuyers(itemRows, since);
@@ -119,8 +118,10 @@ function inTheirOwnWords(rows: readonly FeedStoryRow[]): readonly CuratedQuote[]
 }
 
 export function buildCurated(rows: readonly FeedStoryRow[]): CuratedFeed {
+  const since = newestStoryTime(rows) - CURATED_WINDOW_DAYS * DAY_MS;
   return {
-    boughtByFollowed: boughtByFollowed(rows),
+    boughtByFollowed: boughtByFollowed(rows, since),
+    boughtSince: new Date(since).toISOString(),
     newFromPages: newFromPages(rows),
     inTheirOwnWords: inTheirOwnWords(rows),
   };

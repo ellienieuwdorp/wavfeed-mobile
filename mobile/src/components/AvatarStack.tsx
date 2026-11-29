@@ -11,7 +11,7 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { PixelRatio, Pressable, Text, View, type Insets } from 'react-native';
 
-import { copy } from '@/copy';
+import { copy, describeFans } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { fanAvatarInitials, fanAvatarUrl, sizedImageUrl } from '@/lib/format';
 import { ON_ART, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
@@ -68,7 +68,8 @@ export function AvatarStack({ fans, ring, opens = false, onArt = false, cap = AV
   const taken = useTakenBySwipe();
   const shown = fans.slice(0, cap);
   const more = fans.length - shown.length;
-  const names = fans.map((fan) => fan.username).join(', ');
+  // "ana and 1 other", "15 you follow": a long stack is never read out name by name.
+  const names = describeFans(fans) ?? '';
   // The ring is a tenth of the disc and the overlap three tenths, 2 and 6 on a 20pt disc.
   const edge = PixelRatio.roundToNearestPixel(size / 10);
   const overlap = PixelRatio.roundToNearestPixel(size * 0.3);
