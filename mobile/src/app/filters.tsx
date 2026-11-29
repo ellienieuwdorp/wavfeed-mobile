@@ -9,7 +9,7 @@
  */
 import { router } from 'expo-router';
 import { memo, useCallback, useMemo, useState } from 'react';
-import { FlatList, Platform, PlatformColor, StyleSheet, View } from 'react-native';
+import { FlatList, Platform, PlatformColor, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph } from '@/components/Glyph';
@@ -28,6 +28,11 @@ const ios = Platform.OS === 'ios';
 const FIRST_TAGS = ios ? 9 : 8;
 /** The counts' column, so the minimum's count and the tags' share one right edge. */
 const COUNT_WIDTH = 34;
+/**
+ * The sheet's rules: 0.5pt, not a hairline, since the medium detent draws the sheet a little under full size, where a
+ * one-pixel line can round away to nothing.
+ */
+const RULE = 0.5;
 /** Where an iOS row's text starts, past the row's padding, the mark and the gap; the group's hairlines start here. */
 const TEXT_COLUMN = 16 + TAG_MARK + 10;
 const NO_TAGS: readonly TagCount[] = [];
@@ -67,7 +72,7 @@ export default function Filters() {
 
   const cell = ios ? PlatformColor('secondarySystemGroupedBackground') : undefined;
   const group = ios ? { backgroundColor: cell, borderRadius: 12, borderCurve: 'continuous' as const, overflow: 'hidden' as const } : {};
-  const rule = (inset: number) => (ios ? <View style={{ height: StyleSheet.hairlineWidth, marginLeft: inset, backgroundColor: c.border }} /> : null);
+  const rule = (inset: number) => (ios ? <View style={{ height: RULE, marginLeft: inset, backgroundColor: c.border }} /> : null);
 
   const setPeople = (on: boolean) => change((held) => ({ people: { ...held.people, on }, tags: held.tags }));
 
@@ -264,7 +269,7 @@ const TagRow = memo(function TagRow({
         <Type style={{ minWidth: COUNT_WIDTH, textAlign: 'right', fontSize: ios ? 17 : 14, color: c.sub, fontVariant: ['tabular-nums'] }}>{count}</Type>
       </Row>
       {first || !ios ? null : (
-        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: TEXT_COLUMN, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />
+        <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: TEXT_COLUMN, right: 0, height: RULE, backgroundColor: c.border }} />
       )}
     </View>
   );
