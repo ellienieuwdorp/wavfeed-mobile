@@ -40,8 +40,8 @@ const FILL_TO = FILL_STEPS.map((at) => 1 - (1 - at) ** 2);
 const NO_BAND = 1e6;
 /** Taller than any bar; the fill is this high and slid up so its bottom edge meets the bar's. */
 const FILL_SPAN = 400;
-/** The room a week's first and last rows add beside its bands, so the 4 a row leaves round its art grows to 12. */
-const WEEK_AIR = 8;
+/** The room a week's first and last rows add beside its bands, so the 6 a row leaves round its art grows to 12. */
+const WEEK_AIR = 6;
 
 export function WeekHead({ week, range }: { week: string; range?: string }) {
   const { c, type } = useTokens();
