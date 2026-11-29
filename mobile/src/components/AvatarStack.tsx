@@ -50,7 +50,7 @@ export function FanFace({ fan, size }: { fan: FanRef; size: number }) {
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
       {url === null ? (
-        <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.36), fontWeight: '600', color: c.avatarInk }}>{fanAvatarInitials(fan)}</Text>
+        <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.36), fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{fanAvatarInitials(fan)}</Text>
       ) : (
         <Image source={{ uri: url }} style={{ width: size, height: size }} />
       )}
@@ -94,7 +94,7 @@ export function AvatarStack({ fans, ring, opens = false, onArt = false, cap = AV
             }}
           >
             {url === null ? (
-              <Text allowFontScaling={false} style={{ fontSize: Math.round(size / 2), fontWeight: '600', color: c.avatarInk }}>{fanAvatarInitials(fan).slice(0, 1)}</Text>
+              <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.46), fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{fanAvatarInitials(fan).slice(0, 1)}</Text>
             ) : (
               <Image source={{ uri: url }} style={{ width: face, height: face, borderRadius: face / 2 }} />
             )}
@@ -108,7 +108,7 @@ export function AvatarStack({ fans, ring, opens = false, onArt = false, cap = AV
           </Text>
         </View>
       ) : (
-        <Type style={{ marginLeft: 4, fontSize: size > DISC ? 12 : 11, color: c.faint }}>{copy.more(more)}</Type>
+        <Type style={{ marginLeft: 4, fontSize: size > DISC ? 12 : 11, color: c.faint, fontVariant: ['tabular-nums'] }}>{copy.more(more)}</Type>
       )}
     </View>
   );
