@@ -26,6 +26,7 @@ import Animated, { Easing, useAnimatedStyle, useSharedValue, withTiming } from '
 import { Glyph } from '@/components/Glyph';
 import { copy } from '@/copy';
 import { usePressTone, useReduceMotion } from '@/player/motion';
+import { SCALE_CAP } from '@/theme/textSize';
 import { PRESS_DIM, PRESS_FLASH, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
@@ -78,7 +79,7 @@ export function Stepper({ value, min, max, onStep, spoken }: { value: number; mi
         importantForAccessibility="no"
         maxFontSizeMultiplier={1.3}
         style={{
-          ...(ios ? { minWidth: 34, height: 22, lineHeight: 22, fontSize: 17 } : { minWidth: 32, height: 20, lineHeight: 20, fontSize: 15 }),
+          ...(ios ? { minWidth: 34, lineHeight: 22, fontSize: 17 } : { minWidth: 32, lineHeight: 20, fontSize: 15 }),
           textAlign: 'center',
           fontWeight: '600',
           fontVariant: ['tabular-nums'],
@@ -103,6 +104,7 @@ export function SearchField({ value, onChange, placeholder }: { value: string; o
       value={value}
       onChangeText={onChange}
       placeholder={placeholder}
+      maxFontSizeMultiplier={SCALE_CAP.head}
       placeholderTextColor={ios ? PlatformColor('secondaryLabel') : c.sub}
       accessibilityLabel={placeholder}
       autoCapitalize="none"
