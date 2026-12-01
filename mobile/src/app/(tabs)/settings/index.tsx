@@ -22,7 +22,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
 import { ButtonRow, Cell, Group, GroupFoot, GroupHead, ListButton } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
-import { copy, FEEDBACK_ADDRESS, PRIVACY_URL } from '@/copy';
+import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
 import { fanInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
@@ -309,6 +309,11 @@ export default function Settings() {
           title={s.privacy}
           trailing={<Glyph name="external" size={ios ? 15 : 20} weight="regular" colour={c.faint} />}
           onPress={() => void openURL(PRIVACY_URL).catch(() => undefined)}
+        />
+        <Cell
+          title={s.terms}
+          trailing={<Glyph name="external" size={ios ? 15 : 20} weight="regular" colour={c.faint} />}
+          onPress={() => void openURL(TERMS_URL).catch(() => undefined)}
         />
       </Group>
       <GroupFoot text={s.version(version.version, version.build)} />
