@@ -37,7 +37,7 @@ export function withTag(settings: FilterSettings, tag: string, on: boolean): Fil
 }
 
 /**
- * Feed's "View more" links: New releases with the people filter on at the link's minimum, 1+ from "Bought by people
+ * What Feed's "View more" links show for one visit (state/releaseFilter.ts): the people filter on at the link's minimum, 1+ from "Bought by people
  * you follow", or off at 0 from "New from pages you follow" with the saved minimum, keeping the tags the Fan chose either
  * way. A `people` value that is no number leaves the settings as they were.
  */
