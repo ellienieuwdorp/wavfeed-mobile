@@ -1,8 +1,10 @@
 /**
  * Every request the phone makes to Bandcamp. A credentialed call is a plain `fetch` with `credentials: 'include'` and no
  * `Cookie` header, so the jar the sign-in WebView shares attaches the session and nothing here can read it
- * (ADR-0018); public calls pass `credentials: 'omit'`. One request at a time, 500 to 1000 ms apart (ADR-0001).
- * Nothing throws or logs: a failure leaves as an answer kind and a status (ADR-0003).
+ * (ADR-0018); public calls pass `credentials: 'omit'`. One request on the wire at a time, and a request waits 500 to
+ * 1000 ms after the last one ended (ADR-0001), except a press: a request a Fan's own tap asks for now, which goes ahead
+ * of every waiting request without the gap. A request whose signal aborts before it goes out is never sent, and one on
+ * the wire is aborted through `fetch`. Nothing throws or logs: a failure leaves as an answer kind and a status (ADR-0003).
  */
 import {
   BAND_DETAILS_ENDPOINT,
@@ -132,6 +134,12 @@ export type ReleasePage =
   | { readonly kind: 'unparsable' }
   | { readonly kind: 'refused' };
 
+/** Its signal aborted before the answer arrived: never sent, or cut on the wire. */
+export type Aborted = { readonly kind: 'aborted' };
+
+/** `press` goes ahead of every waiting request without the gap; `signal` withdraws the request. */
+export type SendRequest = { readonly press?: boolean; readonly signal?: AbortSignal };
+
 /**
  * A crumb page read: `crumbs` is null when the page carried no readable `#js-crumbs-data` map, and `onBandcamp` says
  * the page was served from a host the jar sends the session to, the only kind whose map speaks for it.
@@ -162,8 +170,17 @@ type SendSpec = {
   readonly userAgent?: string;
 };
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+type Ticket = {
+  readonly url: string;
+  readonly spec: SendSpec;
+  readonly press: boolean;
+  readonly signal: AbortSignal | undefined;
+  readonly settle: (sent: Wire | null | 'aborted') => void;
+  readonly withdraw: () => void;
+};
+
+function pacingGap(): number {
+  return PACING_MIN_MS + Math.floor(Math.random() * (PACING_MAX_MS - PACING_MIN_MS));
 }
 
 function nowIso(): string {
@@ -211,8 +228,11 @@ function extractFollowingBands(html: string): Record<string, unknown> | null {
 export class BandcampSession {
   private readonly baseUrl: string;
   private readonly baseOrigin: string;
-  private tail: Promise<unknown> = Promise.resolve();
-  private lastDoneAt: number | null = null;
+  private readonly waiting: Ticket[] = [];
+  private pumping = false;
+  /** When a request that is not a press may next go out; `wake` ends a wait for it early. */
+  private readyAt = 0;
+  private wake: (() => void) | null = null;
   /**
    * The wishlist paths' crumbs as the last page read or `invalid_crumb` answer gave them, for the app's life: never
    * stored, logged or put in a Raw Document, and cleared on sign-out (ADR-0003, ADR-0016 amendment 2026-09-28).
@@ -224,25 +244,73 @@ export class BandcampSession {
     this.baseOrigin = originOf(this.baseUrl) ?? DEFAULT_BANDCAMP_BASE_URL;
   }
 
-  /** Queued behind whatever is on the wire, so a heart press during a turn waits. */
-  private send(url: string, spec: SendSpec): Promise<Wire | null> {
-    const run = (): Promise<Wire | null> => this.sendNow(url, spec);
-    const next = this.tail.then(run, run);
-    this.tail = next;
-    return next;
+  private send(url: string, spec: SendSpec): Promise<Wire | null>;
+  private send(url: string, spec: SendSpec, request: SendRequest): Promise<Wire | null | 'aborted'>;
+  private send(url: string, spec: SendSpec, request: SendRequest = {}): Promise<Wire | null | 'aborted'> {
+    const { signal } = request;
+    if (signal?.aborted === true) return Promise.resolve('aborted');
+    return new Promise((resolve) => {
+      const ticket: Ticket = {
+        url,
+        spec,
+        press: request.press === true,
+        signal,
+        settle: resolve,
+        withdraw: () => {
+          const at = this.waiting.indexOf(ticket);
+          if (at === -1) return;
+          this.waiting.splice(at, 1);
+          resolve('aborted');
+          this.wake?.();
+        },
+      };
+      signal?.addEventListener('abort', ticket.withdraw);
+      this.waiting.push(ticket);
+      if (ticket.press) this.wake?.();
+      if (!this.pumping) void this.pump();
+    });
   }
 
-  private async sendNow(url: string, spec: SendSpec): Promise<Wire | null> {
+  private async pump(): Promise<void> {
+    this.pumping = true;
+    try {
+      for (;;) {
+        const ticket = this.waiting.find((waiting) => waiting.press) ?? this.waiting[0];
+        if (ticket === undefined) return;
+        const wait = this.readyAt - Date.now();
+        if (!ticket.press && wait > 0) {
+          await this.nap(wait);
+          continue;
+        }
+        this.waiting.splice(this.waiting.indexOf(ticket), 1);
+        ticket.signal?.removeEventListener('abort', ticket.withdraw);
+        ticket.settle(await this.sendNow(ticket.url, ticket.spec, ticket.signal));
+      }
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private nap(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const done = (): void => {
+        clearTimeout(timer);
+        this.wake = null;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      this.wake = done;
+    });
+  }
+
+  private async sendNow(url: string, spec: SendSpec, signal: AbortSignal | undefined): Promise<Wire | null | 'aborted'> {
     // The rig's sample Fan and items never reach Bandcamp: every call answers as unreachable (ADR-0001, ADR-0016); the
     // literal `__DEV__` folds the check out of a release bundle (review ARCH-5).
     if (__DEV__ && SAMPLE_MODE) return null;
-    if (this.lastDoneAt !== null) {
-      const gap = PACING_MIN_MS + Math.floor(Math.random() * (PACING_MAX_MS - PACING_MIN_MS));
-      const wait = this.lastDoneAt + gap - Date.now();
-      if (wait > 0) await sleep(wait);
-    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const cut = (): void => controller.abort();
+    signal?.addEventListener('abort', cut);
     try {
       const response = await fetch(url, {
         method: spec.method ?? 'GET',
@@ -261,10 +329,11 @@ export class BandcampSession {
         text,
       };
     } catch {
-      return null;
+      return signal?.aborted === true ? 'aborted' : null;
     } finally {
       clearTimeout(timer);
-      this.lastDoneAt = Date.now();
+      signal?.removeEventListener('abort', cut);
+      this.readyAt = Date.now() + pacingGap();
     }
   }
 
@@ -457,14 +526,14 @@ export class BandcampSession {
    * Stored as the page's two Bandcamp-authored blobs, keyed by the Release it was fetched for. Public, and asked for as
    * a desktop browser; a Track page comes through here too.
    */
-  async fetchReleasePage(itemUrl: string, key: ReleaseKey): Promise<BandcampAnswer<ReleasePage>> {
+  async fetchReleasePage(itemUrl: string, key: ReleaseKey, request: SendRequest): Promise<BandcampAnswer<ReleasePage> | Aborted>;
+  async fetchReleasePage(itemUrl: string, key: ReleaseKey): Promise<BandcampAnswer<ReleasePage>>;
+  async fetchReleasePage(itemUrl: string, key: ReleaseKey, request: SendRequest = {}): Promise<BandcampAnswer<ReleasePage> | Aborted> {
     if (!isFetchableTarget(itemUrl, this.baseOrigin)) return { kind: 'ok', value: { kind: 'refused' } };
     const fetchedAt = nowIso();
-    const wire = await this.send(itemUrl, {
-      headers: { Accept: HTML_ACCEPT },
-      credentials: 'omit',
-      userAgent: RELEASE_PAGE_USER_AGENT,
-    });
+    const spec: SendSpec = { headers: { Accept: HTML_ACCEPT }, credentials: 'omit', userAgent: RELEASE_PAGE_USER_AGENT };
+    const wire = await this.send(itemUrl, spec, request);
+    if (wire === 'aborted') return { kind: 'aborted' };
     if (wire === null) return { kind: 'unreachable' };
     // The platform follows redirects itself, so the hop is checked after the fact and its body dropped.
     if (wire.url !== '' && !isFetchableTarget(wire.url, this.baseOrigin)) {
