@@ -2,8 +2,8 @@
  * The pure half of the player (DESIGN-UI section 10, ADR-0015): what a press on a row hands over, where the
  * transport may go inside one Release, what play does and says in each state, and
  * the tracklist a play starts from. The tracklist comes off the newest stored release page while that page is young
- * enough, else a fresh page fetch that lands through `putRaw` before it is read back (ADR-0004). No cookie goes near it:
- * the page fetch is public.
+ * enough, else a fresh page fetch, sent as a press, that lands as a Raw Document before it is read back (ADR-0004); the
+ * play does not wait for the Projection to fold it. No cookie goes near it: the page fetch is public.
  */
 import type { AudioMetadata } from 'expo-audio';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -51,8 +51,8 @@ export function playPress(status: PlayerStatus): 'toggle' | 'retry' | null {
 
 export type TransportDeps = {
   readonly db: SQLiteDatabase;
-  readonly session: BandcampSession;
-  readonly putRaw: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
+  readonly session: Pick<BandcampSession, 'fetchReleasePage'>;
+  readonly putRawFoldLater: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
 };
 
 /** ADR-0015: a stored page is reused under 18 hours old, which leaves at least 6 hours of signature on its URLs. */
@@ -96,24 +96,43 @@ function youngerThan(tracklist: ReleaseTracks, ms: number): boolean {
   return Date.now() - Date.parse(tracklist.fetchedAt) < ms;
 }
 
+function storeKey(release: PlayableRelease): { readonly itemType: ItemType; readonly itemId: number } | null {
+  const itemId = Number(release.itemId);
+  return Number.isSafeInteger(itemId) ? { itemType: storeItemType(release.itemType), itemId } : null;
+}
+
+/** The tracklist off the newest stored release page, whatever its age; null when none is held. */
+export async function readHeldTracklist(deps: TransportDeps, release: PlayableRelease): Promise<ReleaseTracks | null> {
+  const key = storeKey(release);
+  return key === null ? null : readTracklist(deps.db, key.itemType, key.itemId);
+}
+
+/** The page fetched now as a press, stored verbatim and read back (ADR-0004); null when no page came, or `aborted`. */
+export async function fetchTracklist(
+  deps: TransportDeps,
+  release: PlayableRelease,
+  signal: AbortSignal | undefined,
+): Promise<ReleaseTracks | null | 'aborted'> {
+  const key = storeKey(release);
+  if (key === null) return null;
+  const answer = await deps.session.fetchReleasePage(release.url, key, { press: true, signal });
+  if (answer.kind === 'aborted') return 'aborted';
+  if (answer.kind !== 'ok' || answer.value.kind !== 'page') return null;
+  await deps.putRawFoldLater(answer.value.document);
+  return readTracklist(deps.db, key.itemType, key.itemId);
+}
+
 /** Null when nothing can be had; `force` skips the stored page, and a failed fetch falls back to unexpired URLs. */
 export async function loadTracklist(
   deps: TransportDeps,
   release: PlayableRelease,
   force: boolean,
+  signal?: AbortSignal,
 ): Promise<ReleaseTracks | null> {
-  const itemType = storeItemType(release.itemType);
-  const itemId = Number(release.itemId);
-  if (!Number.isSafeInteger(itemId)) return null;
-  const held = await readTracklist(deps.db, itemType, itemId);
+  const held = await readHeldTracklist(deps, release);
   if (held !== null && !force && youngerThan(held, TRACKLIST_REUSE_MS)) return held;
-
-  const answer = await deps.session.fetchReleasePage(release.url, { itemType, itemId });
-  if (answer.kind === 'ok' && answer.value.kind === 'page') {
-    await deps.putRaw(answer.value.document);
-    const fetched = await readTracklist(deps.db, itemType, itemId);
-    if (fetched !== null) return fetched;
-  }
+  const fetched = await fetchTracklist(deps, release, signal);
+  if (fetched !== null && fetched !== 'aborted') return fetched;
   return held !== null && Date.now() < Date.parse(held.expiresAt) ? held : null;
 }
 
