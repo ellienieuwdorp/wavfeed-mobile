@@ -9,6 +9,7 @@ import { describe, test } from 'node:test';
 import { BASE_DATE, chain, daysAfter, daysBefore, minutesAfter, newReleaseRow, storyRow } from '../../test/rows';
 import { DAY_MS } from '../lib/time';
 import { BURST_MIN_STORIES } from './assemble';
+import { boughtThisPhrase } from '../copy';
 import { buildCurated, CURATED_NEW_MAX, CURATED_QUOTES_MAX, CURATED_WINDOW_DAYS } from './curate';
 import type { FeedStoryRow } from './rows';
 
@@ -65,11 +66,25 @@ describe('bought by people you follow', () => {
 
     const [item] = buildCurated(rows).boughtByFollowed;
 
-    // "2 people you follow bought this in the past two weeks": two avatars, and the newer of their purchases.
+    // Two avatars, the newer purchase for the ranking and the older for the sentence.
     assert.deepEqual(item?.buyers.map((fan) => fan.username), ['b', 'a']);
     assert.equal(item.latestStoryDate, BASE_DATE.toISOString());
+    assert.equal(item.firstBoughtAt, minutesAfter(-30).toISOString());
     // The newest Story held is the wishlist an hour on, so the window the sentence may name starts 14 days before it.
     assert.equal(buildCurated(rows).boughtSince, new Date(minutesAfter(60).getTime() - CURATED_WINDOW_DAYS * DAY_MS).toISOString());
+  });
+
+  test('names the window from the oldest purchase it counts, so the sentence holds for every buyer', () => {
+    const now = minutesAfter(5);
+    const sentence = (other: Date) => {
+      const curated = buildCurated([storyRow({ itemId: 5001 }), storyRow({ itemId: 5001, fanId: 202, fanUsername: 'b', storyDate: other })]);
+      const [item] = curated.boughtByFollowed;
+      assert.ok(item);
+      return boughtThisPhrase(item.firstBoughtAt, item.latestStoryDate, curated.boughtSince, now);
+    };
+
+    assert.equal(sentence(daysBefore(12)), ' bought this in the past two weeks');
+    assert.equal(sentence(minutesAfter(-30)), ' bought this today');
   });
 
   test('counts a spree buyer like anyone else: this module does not collapse', () => {
@@ -121,6 +136,16 @@ describe('new from pages you follow', () => {
 
     assert.equal(order[0], '5400');
     assert.equal(order.length, CURATED_NEW_MAX);
+  });
+
+  test('dates a cover by its newest announcement, not a later purchase', () => {
+    const rows = [
+      newReleaseRow({ itemId: 5001, storyDate: daysBefore(5) }),
+      newReleaseRow({ itemId: 5001, storyDate: daysBefore(3) }),
+      storyRow({ itemId: 5001, storyDate: BASE_DATE }),
+    ];
+
+    assert.equal(buildCurated(rows).newFromPages[0]?.announcedAt, daysBefore(3).toISOString());
   });
 
   test('breaks a tie between two announcements made at once by Release', () => {

@@ -103,11 +103,17 @@ export type CuratedQuote = {
   };
 };
 
+/** A Bought-by card's Release; its sentence names the window from `firstBoughtAt`, the oldest purchase it counts. */
+export type BoughtItem = FeedItem & { readonly firstBoughtAt: string };
+
+/** A cover's Release; `announcedAt` is its newest new-release Story, the day an undated one says it was released. */
+export type NewItem = FeedItem & { readonly announcedAt: string };
+
 export type CuratedFeed = {
-  readonly boughtByFollowed: readonly FeedItem[];
+  readonly boughtByFollowed: readonly BoughtItem[];
   /** Where Bought by's window starts, 14 days before the newest Story held, as ISO. */
   readonly boughtSince: string;
-  readonly newFromPages: readonly FeedItem[];
+  readonly newFromPages: readonly NewItem[];
   readonly inTheirOwnWords: readonly CuratedQuote[];
 };
 

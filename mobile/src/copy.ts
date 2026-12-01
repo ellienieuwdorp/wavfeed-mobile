@@ -4,9 +4,10 @@
  */
 import { Platform } from 'react-native';
 
-import type { FanRef } from '@/domain/views';
+import type { FanRef, NewItem } from '@/domain/views';
 import type { CreditLine } from '@/domain/credit';
 import { CURATED_WINDOW_DAYS } from '@/domain/curate';
+import { notOutYet, releaseDay } from '@/domain/newReleases';
 import type { GatherPhase } from '@/fetcher/sink';
 import {
   calendarDaysBetween,
@@ -201,14 +202,14 @@ export const SELF_RELEASED = 'self-released';
 
 // The Curated Feed (web curatedCopy.ts).
 
-/** A window that starts further back than its 14 days, on data not gathered lately, is named by its first day. */
-export function purchaseWindowPhrase(value: string | Date, since: string | Date, now: Date): string {
+/** Named from the oldest and newest purchases counted; a window that starts further back than its 14 days, on data not gathered lately, is named by its first day. */
+export function purchaseWindowPhrase(firstBoughtAt: string | Date, lastBoughtAt: string | Date, since: string | Date, now: Date): string {
   if (calendarDaysBetween(since, now) > CURATED_WINDOW_DAYS) return `since ${unbroken(humanDayPhrase(since, now))}`;
-  const days = calendarDaysBetween(value, now);
+  const days = calendarDaysBetween(firstBoughtAt, now);
   if (days <= 0) return 'today';
-  const day = toDate(value).getDay();
+  const weekend = (value: string | Date) => [6, 0].includes(toDate(value).getDay()) && calendarDaysBetween(value, now) > 0;
   const today = now.getDay();
-  if (days < 7 && (day === 6 || day === 0) && (today === 1 || today === 2)) return 'over the weekend';
+  if (days < 7 && weekend(firstBoughtAt) && weekend(lastBoughtAt) && (today === 1 || today === 2)) return 'over the weekend';
   if (days < 7) return 'in the past week';
   return 'in the past two weeks';
 }
@@ -225,8 +226,8 @@ export function buyersPhrase(fans: readonly FanRef[]): string {
   return `${fanName(first)} and ${fanName(second)}`;
 }
 
-export function boughtThisPhrase(value: string | Date, since: string | Date, now: Date): string {
-  return ` bought this ${purchaseWindowPhrase(value, since, now)}`;
+export function boughtThisPhrase(firstBoughtAt: string | Date, lastBoughtAt: string | Date, since: string | Date, now: Date): string {
+  return ` bought this ${purchaseWindowPhrase(firstBoughtAt, lastBoughtAt, since, now)}`;
 }
 
 function absoluteDayPhrase(then: Date, now: Date): string {
@@ -244,16 +245,18 @@ export function humanDayPhrase(value: string | Date, now: Date): string {
 }
 
 function upcomingDayPhrase(then: Date, now: Date): string {
-  if (calendarDaysBetween(then, now) === -1) return 'tomorrow';
+  const days = calendarDaysBetween(then, now);
+  if (days >= 0) return 'today';
+  if (days === -1) return 'tomorrow';
   if (sameWeek(then, now)) return LONG_WEEKDAYS[then.getDay()] ?? '';
   return absoluteDayPhrase(then, now);
 }
 
-/** "released Wed 19 Aug", or "releases Fri 18 Sep" for one not out yet; a wrap falls only before the day. */
-export function releasedOnPhrase(releaseDate: string | Date | null, announcedOn: string | Date, now: Date): string {
-  if (releaseDate === null) return `released ${unbroken(humanDayPhrase(announcedOn, now))}`;
-  const then = toDate(releaseDate);
-  if (calendarDaysBetween(then, now) < 0) return `releases ${unbroken(upcomingDayPhrase(then, now))}`;
+/** "released Wed 19 Aug", or "releases Fri 18 Sep" on the GMT day New releases holds as upcoming; undated, the announcement's day, or nothing for a pre-order. */
+export function releasedOnPhrase(item: Pick<NewItem, 'releaseDate' | 'isPreorder' | 'announcedAt'>, now: Date): string | null {
+  if (item.releaseDate === null) return item.isPreorder ? null : `released ${unbroken(humanDayPhrase(item.announcedAt, now))}`;
+  const then = releaseDay(item.releaseDate);
+  if (notOutYet(item, now)) return `releases ${unbroken(upcomingDayPhrase(then, now))}`;
   return `released ${unbroken(humanDayPhrase(then, now))}`;
 }
 

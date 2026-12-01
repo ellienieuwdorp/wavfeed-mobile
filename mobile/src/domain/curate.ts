@@ -2,7 +2,7 @@
  * The Curated Feed's three modules over the same Stories, with no Burst collapse; the window is measured from the newest Story held, not the clock.
  */
 import { DAY_MS } from '../lib/time';
-import type { CuratedQuote, CuratedFeed, FanRef, FeedItem } from './views';
+import type { BoughtItem, CuratedQuote, CuratedFeed, FanRef, NewItem } from './views';
 import { buildFeedItem, byStoryDateDesc, fanRef, groupByItem, itemKey } from './assemble';
 import type { FeedStoryRow } from './rows';
 
@@ -19,15 +19,18 @@ function newestStoryTime(rows: readonly FeedStoryRow[]): number {
 }
 
 type BoughtCandidate = {
-  readonly item: FeedItem;
+  readonly item: BoughtItem;
   readonly buyerCount: number;
   readonly latestPurchase: number;
 };
 
-function windowedBuyers(itemRows: readonly FeedStoryRow[], since: number): readonly FanRef[] {
-  const windowed = itemRows
+function windowedPurchases(itemRows: readonly FeedStoryRow[], since: number): readonly FeedStoryRow[] {
+  return itemRows
     .filter((row) => row.storyType === 'purchase' && row.fanId !== null && row.storyDate.getTime() >= since)
     .sort(byStoryDateDesc);
+}
+
+function distinctBuyers(windowed: readonly FeedStoryRow[]): readonly FanRef[] {
   const buyers: FanRef[] = [];
   const named = new Set<string>();
   for (const row of windowed) {
@@ -39,25 +42,22 @@ function windowedBuyers(itemRows: readonly FeedStoryRow[], since: number): reado
   return buyers;
 }
 
-function latestWindowedPurchase(itemRows: readonly FeedStoryRow[], since: number): Date | null {
-  let latest: Date | null = null;
-  for (const row of itemRows) {
-    if (row.storyType !== 'purchase' || row.fanId === null || row.storyDate.getTime() < since) continue;
-    if (latest === null || row.storyDate.getTime() > latest.getTime()) latest = row.storyDate;
-  }
-  return latest;
-}
-
-/** The count, avatars and time phrase are narrowed to the window, from `since`, that the module's sentence claims. */
-function boughtByFollowed(rows: readonly FeedStoryRow[], since: number): readonly FeedItem[] {
+/** The count, avatars and time phrase are narrowed to the window, from `since`, that the module's sentence claims; the phrase reaches back to the oldest purchase counted. */
+function boughtByFollowed(rows: readonly FeedStoryRow[], since: number): readonly BoughtItem[] {
   const candidates: BoughtCandidate[] = [];
   for (const itemRows of groupByItem(rows).values()) {
-    const buyers = windowedBuyers(itemRows, since);
-    if (buyers.length < CURATED_MIN_BUYERS) continue;
-    const latest = latestWindowedPurchase(itemRows, since);
-    if (latest === null) continue;
-    const item: FeedItem = { ...buildFeedItem(itemRows), buyers, latestStoryDate: latest.toISOString() };
-    candidates.push({ item, buyerCount: buyers.length, latestPurchase: latest.getTime() });
+    const windowed = windowedPurchases(itemRows, since);
+    const buyers = distinctBuyers(windowed);
+    const latest = windowed[0];
+    const first = windowed[windowed.length - 1];
+    if (buyers.length < CURATED_MIN_BUYERS || latest === undefined || first === undefined) continue;
+    const item: BoughtItem = {
+      ...buildFeedItem(itemRows),
+      buyers,
+      latestStoryDate: latest.storyDate.toISOString(),
+      firstBoughtAt: first.storyDate.toISOString(),
+    };
+    candidates.push({ item, buyerCount: buyers.length, latestPurchase: latest.storyDate.getTime() });
   }
   return candidates
     .sort((a, b) => {
@@ -70,8 +70,8 @@ function boughtByFollowed(rows: readonly FeedStoryRow[], since: number): readonl
 }
 
 /** Ranked by the announcement's own date, never the release date, so pre-orders cannot hold every cover. */
-function newFromPages(rows: readonly FeedStoryRow[]): readonly FeedItem[] {
-  const candidates: { item: FeedItem; at: number }[] = [];
+function newFromPages(rows: readonly FeedStoryRow[]): readonly NewItem[] {
+  const candidates: { item: NewItem; at: number }[] = [];
   for (const itemRows of groupByItem(rows).values()) {
     let at = 0;
     let announced = false;
@@ -80,7 +80,7 @@ function newFromPages(rows: readonly FeedStoryRow[]): readonly FeedItem[] {
       announced = true;
       at = Math.max(at, row.storyDate.getTime());
     }
-    if (announced) candidates.push({ item: buildFeedItem(itemRows), at });
+    if (announced) candidates.push({ item: { ...buildFeedItem(itemRows), announcedAt: new Date(at).toISOString() }, at });
   }
   return candidates
     .sort((a, b) => b.at - a.at || a.item.itemId.localeCompare(b.item.itemId))
