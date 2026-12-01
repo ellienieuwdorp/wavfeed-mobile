@@ -1,6 +1,6 @@
 /// <reference types="node" />
 /**
- * Both production New releases screens, their clock, provider and live-query hook over a real SQLite store.
+ * Both production New releases screens, their clock, provider, filter store and live-query hook over a real SQLite store.
  * React hook scheduling and native elements are stood in; classification, query invalidation and displayed list
  * data run their production owners. This does not render native rows or exercise background timer delivery.
  */
@@ -13,6 +13,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import * as copy from '@/copy';
 import * as dates from '@/lib/dates';
+import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
 import * as projection from '@/store/projection';
@@ -31,6 +32,7 @@ import { countForProjection, insertRawDocument } from '../store/rawDocuments';
 import type { AppState } from './appState';
 import * as filterSettings from './filterSettings';
 import type { FilterSettings } from './filterSettings';
+import type * as ReleaseFilter from './releaseFilter';
 import * as gatherSink from './gatherSink';
 
 const require = createRequire(import.meta.url);
@@ -51,10 +53,24 @@ function load(file: string, imports: Record<string, unknown>) {
   return module.exports;
 }
 
-/** The filter's store and the route's params, as New releases reads them. */
-type FilterRig = { settings: FilterSettings | null; params: { people?: string }; updates: FilterSettings[] };
+/** The route's params, as New releases reads them. */
+type FilterRig = { params: { people?: string } };
 
-function mount(file: string, db: SQLiteDatabase, provider = false, filter: FilterRig = { settings: null, params: {}, updates: [] }) {
+type Store = Pick<typeof ReleaseFilter, 'useReleaseFilter' | 'publishView' | 'followLink' | 'endLink'>;
+
+function loadStore(react: object, appState: object): Store {
+  const store = load('./releaseFilter.ts', {
+    react, '@/lib/listeners': listeners, '@/tally/errors': { reportCode: () => assert.fail('filter read failed') }, './appState': appState, './filterSettings': filterSettings,
+  });
+  return {
+    useReleaseFilter: store.useReleaseFilter as Store['useReleaseFilter'],
+    publishView: store.publishView as Store['publishView'],
+    followLink: store.followLink as Store['followLink'],
+    endLink: store.endLink as Store['endLink'],
+  };
+}
+
+function mount(file: string, db: SQLiteDatabase, provider = false, filter: FilterRig = { params: {} }) {
   const screenSlots: Slot[] = [];
   const providerSlots: Slot[] = [];
   let slots = screenSlots;
@@ -96,6 +112,11 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       at.deps = deps;
       pending.push(() => { at.cleanup?.(); at.cleanup = effect() || undefined; });
     },
+    useSyncExternalStore: (subscribe: (listener: () => void) => () => void, read: () => unknown) => {
+      const at = slot();
+      at.cleanup ??= subscribe(() => { dirty = true; });
+      return read();
+    },
     useEffectEvent: (fn: (...args: unknown[]) => unknown) => {
       const at = slot();
       at.value = fn;
@@ -116,6 +137,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/wishlist/membership': {}, './gatherSink': gatherSink,
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
+  const store = loadStore(hooks, state);
   const screen = load(file, {
     react: hooks, 'react/jsx-runtime': jsx, 'react-native': { FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'expo-router': {
@@ -125,10 +147,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/filter/NothingMatches': {}, '@/domain/releaseFilter': releaseFilter, '@/state/filterSettings': filterSettings,
     // The beat and the easing are timing, stood in as useDeferredValue is: the list applies the settings at once.
     '@/components/filter/FilterEase': { FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
-    '@/state/releaseFilter': {
-      useReleaseFilter: () => ({ loaded: true, settings: filter.settings, view: null, update: (next: FilterSettings) => { filter.updates.push(next); filter.settings = next; dirty = true; } }),
-      publishView: () => {},
-    },
+    '@/state/releaseFilter': store,
     '@/components/AppBar': { useAppBar: () => ({ scroll: {} }), useAppBarAtRest: () => {} },
     '@/components/EmptyState': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
@@ -166,6 +185,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       return result.props.data;
     },
     app: () => { assert.ok(contextValue); return contextValue; },
+    store,
     focus: (on: boolean) => { focused = on; dirty = true; },
     unmount: () => [...screenSlots, ...providerSlots].forEach((at) => at.cleanup?.()),
   };
@@ -307,7 +327,23 @@ for (const file of ['../app/(tabs)/releases/index.tsx', '../app/(tabs)/releases/
   });
 }
 
-test("New releases takes ?people=1 as the people filter at 1+ with the Fan's tags, clears it, and filters the list", async (t) => {
+/** The releases tab's layout, its tab navigator's state events handed to `emit`. */
+function mountTabLayout(db: SQLiteDatabase, store: Store) {
+  const heard: ((event: { data: { state: { index: number; routes: { name: string }[] } } }) => void)[] = [];
+  const layout = load('../app/(tabs)/releases/_layout.tsx', {
+    react: { useEffect: (effect: () => void) => { effect(); } }, 'react/jsx-runtime': { jsx: () => null },
+    'expo-router': { useNavigation: () => ({ addListener: (type: string, listener: (typeof heard)[number]) => { assert.equal(type, 'state'); heard.push(listener); return () => {}; } }) },
+    '@/components/TabStack': {}, '@/copy': copy, '@/state/appState': { useAppState: () => ({ db }) }, '@/state/releaseFilter': store,
+  }).default as () => null;
+  layout();
+  const tabs = [{ name: '(feed)' }, { name: 'releases' }, { name: 'settings' }];
+  return { select: (name: string) => heard.forEach((listener) => listener({ data: { state: { index: tabs.findIndex((tab) => tab.name === name), routes: tabs } } })) };
+}
+
+const settle = () => new Promise<void>((done) => setImmediate(done));
+const SAVED_4: FilterSettings = { people: { on: true, min: 4 }, tags: ['dub'] };
+
+test("New releases shows ?people=1 at 1+ with the Fan's tags for the visit, writes nothing, and leaving the tab restores what is saved", async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T10:00:00.000Z') });
   const { db, close } = await openTestStore();
   t.after(close);
@@ -318,24 +354,62 @@ test("New releases takes ?people=1 as the people filter at 1+ with the Fan's tag
     endpoint: 'release_page', payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }), fetchedAt: '2026-09-29T10:05:00.000Z',
   });
   await fold(db);
-  const rig: FilterRig = { settings: { people: { on: false, min: 4 }, tags: ['dub'] }, params: { people: '1' }, updates: [] };
+  await filterSettings.writeFilterSettings(db, SAVED_4);
+  const rig: FilterRig = { params: { people: '1' } };
   const at = mount('../app/(tabs)/releases/index.tsx', db, false, rig);
   t.after(at.unmount);
+  const tab = mountTabLayout(db, at.store);
+  const pill = (items: readonly Item[]) => (items.find((item) => item.kind === 'header') as Item & { filteredBy: string | null }).filteredBy;
   const items = await at.read();
-  assert.deepEqual(rig.updates, [{ people: { on: true, min: 1 }, tags: ['dub'] }]);
   assert.equal(rig.params.people, undefined, 'the param is cleared once taken');
-  const header = items.find((item) => item.kind === 'header') as Item & { filteredBy: string | null };
-  assert.equal(header.filteredBy, 'Filtered by 1+ you follow\u00a0· dub');
+  assert.equal(pill(items), 'Filtered by 1+ you follow\u00a0· dub');
   // Nobody bought the one held Release, so the filter keeps nothing and names itself.
   assert.equal(items.map((item) => item.kind).join(','), 'header,nomatch');
-  // The Fan clears the filter; a later render finds no param, and following the link again is a new link.
-  rig.settings = filterSettings.NOTHING_CHOSEN;
-  at.touch();
-  await at.read();
-  assert.equal(rig.updates.length, 1, 'a cleared link is not taken again');
+  assert.deepEqual(await filterSettings.readFilterSettings(db), SAVED_4, 'a link writes nothing');
+  // A push within the tab leaves it selected; another tab ends the visit, and no later render takes the link again.
+  tab.select('releases');
+  assert.equal(pill(await at.read()), 'Filtered by 1+ you follow\u00a0· dub');
+  tab.select('(feed)');
+  assert.equal(pill(await at.read()), copy.copy.filter.filteredBy(4, ['dub']));
   rig.params = { people: '1' };
   at.touch();
-  await at.read();
-  assert.deepEqual(rig.updates.at(-1), { people: { on: true, min: 1 }, tags: [] });
-  assert.equal(rig.updates.length, 2);
+  assert.equal(pill(await at.read()), 'Filtered by 1+ you follow\u00a0· dub', 'following the link again is a new visit');
+});
+
+/** The filter store alone, its hooks run once per call as a render would. */
+async function filterStore(db: SQLiteDatabase) {
+  const store = loadStore({ useEffect: (effect: () => void) => { effect(); }, useCallback: (fn: unknown) => fn, useSyncExternalStore: (_: unknown, read: () => unknown) => read() }, { useAppState: () => ({ db }) });
+  store.useReleaseFilter();
+  await settle();
+  return store;
+}
+
+test('an edit during a linked visit saves the settings shown with the edit, and ends the visit', async (t) => {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  await filterSettings.writeFilterSettings(db, SAVED_4);
+  const store = await filterStore(db);
+  store.followLink(db, '1');
+  store.useReleaseFilter().update((held) => filterSettings.withTag(held, 'jazz', true));
+  await settle();
+  const edited = { people: { on: true, min: 1 }, tags: ['dub', 'jazz'] };
+  assert.deepEqual(await filterSettings.readFilterSettings(db), edited);
+  store.endLink(db);
+  assert.deepEqual(store.useReleaseFilter().settings, edited);
+});
+
+test('?people=0 over saved people-on shows it off for the visit and keeps it on in kv; Clear saves nothing chosen', async (t) => {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  await filterSettings.writeFilterSettings(db, SAVED_4);
+  const store = await filterStore(db);
+  store.followLink(db, '0');
+  assert.deepEqual(store.useReleaseFilter().settings, { people: { on: false, min: 4 }, tags: ['dub'] });
+  assert.deepEqual(await filterSettings.readFilterSettings(db), SAVED_4);
+  store.endLink(db);
+  assert.deepEqual(store.useReleaseFilter().settings, SAVED_4);
+  store.followLink(db, '0');
+  store.useReleaseFilter().update(filterSettings.NOTHING_CHOSEN);
+  await settle();
+  assert.deepEqual(await filterSettings.readFilterSettings(db), filterSettings.NOTHING_CHOSEN);
 });

@@ -6,7 +6,7 @@
  * 2026-10-15), and its art plays the Release from the newest Track it let out. The filter narrows the shelf and the weeks; with nothing chosen the line under the title counts the view,
  * while a filter is active the "Filtered by" pill stands there, and a filter that keeps nothing says so with "Clear
  * filters". The filter button floats over the list (see Dock). A link to
- * `/releases?people=1` turns the people filter on at 1+ and `?people=0` turns it off, each keeping the tags.
+ * `/releases?people=1` shows the people filter on at 1+ and `?people=0` off, each keeping the tags, for this visit.
  */
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
@@ -30,8 +30,8 @@ import { releaseDay } from '@/domain/newReleases';
 import { dayKey, releaseDayKey, useNow } from '@/lib/useNow';
 import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
 import { useAppState, useLiveQuery } from '@/state/appState';
-import { isActive, namedFilter, toReleaseFilter, withPeopleLink } from '@/state/filterSettings';
-import { publishView, useReleaseFilter } from '@/state/releaseFilter';
+import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
+import { followLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
 import { useRefresh } from '@/state/refresh';
 import { readNewReleases } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
@@ -80,7 +80,7 @@ export default function NewReleases() {
   const { refreshing, onRefresh } = useRefresh('releases');
   const appBar = useAppBar();
   const { db } = useAppState();
-  const { loaded, settings, update } = useReleaseFilter();
+  const { loaded, settings } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased (components/filter/FilterEase.tsx).
   const applied = useListFilter(settings, loaded);
   const filtered = useMemo(() => (view === null ? null : filterNewReleases(view, toReleaseFilter(applied))), [view, applied]);
@@ -90,13 +90,11 @@ export default function NewReleases() {
   // The quiet runs are the whole view's, so a week the filter empties never reads as a quiet one.
   const sections = useMemo(() => (view === null ? null : buildSectionsFromWeeks(view.weeks.map((w) => ({ start: w.weekStart, entries: w.releases })), new Date(day))), [view, day]);
 
-  // A link that arrives as `?people=N` (Feed's) is taken once the saved settings are read, then cleared from
-  // this screen's own route, so a later visit by the tab bar finds no param to take again.
+  // Feed's `?people=N` is taken once the saved settings are read, then cleared from the route so no later visit retakes it.
   const { people } = useLocalSearchParams<{ people?: string }>();
   const navigation = useNavigation<{ setParams: (params: { people?: string }) => void }>();
   const takeLink = useEffectEvent((link: string) => {
-    const next = withPeopleLink(settings, link);
-    if (next !== null && next !== settings) update(next);
+    followLink(db, link);
     navigation.setParams({ people: undefined });
   });
   useEffect(() => {
