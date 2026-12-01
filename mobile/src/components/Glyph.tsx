@@ -10,7 +10,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { SymbolView, type SymbolWeight } from 'expo-symbols';
 import type { ComponentProps } from 'react';
-import { Platform, useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions, type ColorValue } from 'react-native';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
@@ -62,7 +62,7 @@ const GLYPHS: Readonly<Record<GlyphName, { sf: SFSymbol; md: AndroidSymbol; ion:
   expand: { sf: 'chevron.down', md: 'keyboard_arrow_down', ion: 'chevron-down' },
 };
 
-type Props = { name: GlyphName; size: number; colour: string; weight?: SymbolWeight };
+type Props = { name: GlyphName; size: number; colour: ColorValue; weight?: SymbolWeight };
 
 const ios = Platform.OS === 'ios';
 
@@ -77,7 +77,7 @@ export function Glyph({ name, size, colour, weight = 'semibold' }: Props) {
       weight={ios ? weight : undefined}
       resizeMode="scaleAspectFit"
       style={{ width: size, height: size }}
-      fallback={<Ionicons name={glyph.ion} size={size} color={colour} />}
+      fallback={<Ionicons name={glyph.ion} size={size} style={{ color: colour }} />}
     />
   );
 }

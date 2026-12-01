@@ -12,9 +12,11 @@ import { Platform, Pressable, Text, View } from 'react-native';
 
 import { Artwork } from '@/components/Artwork';
 import { Glyph } from '@/components/Glyph';
+import { Type } from '@/components/Type';
 import { copy } from '@/copy';
 import { playerCopy } from '@/player/copy';
 import { playerNote, playPress, type PlayableRelease } from '@/player/transport';
+import { SCALE_CAP } from '@/theme/textSize';
 import { ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { usePlayer, usePlayerRelease, type Player } from './playerState';
@@ -22,6 +24,10 @@ import { usePlayer, usePlayerRelease, type Player } from './playerState';
 const ios = Platform.OS === 'ios';
 
 export const CAPSULE = ios ? 56 : 64;
+
+// What the capsule holds of the two lines (DESIGN-UI section 7): iOS 26's 48pt accessory holds 20 + 17pt lines at 1.2
+// times (44.4pt), Android's 64dp toolbar 20 + 16dp lines at the row cap (57.6dp). One line grows at the row cap.
+const TWO_LINE_CAP = ios ? 1.2 : SCALE_CAP.row;
 
 export function playerInAccessory(): boolean {
   return ios && isLiquidGlassAvailable();
@@ -72,27 +78,28 @@ function PlayPause({ box, glyph, primary = false }: { box: number; glyph: number
       android_ripple={ripple(primary ? c.onAccent : c.track)}
       style={({ pressed }) => ({ width: box, height: box, borderRadius: primary ? 16 : box / 2, overflow: ios ? undefined : 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? c.accent : undefined, opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
     >
-      <Glyph name={control.pause ? 'pause' : 'play'} size={glyph} colour={primary ? c.onAccent : c.ink} />
+      <Glyph name={control.pause ? 'pause' : 'play'} size={glyph} colour={primary ? c.onAccent : (ON_GLASS?.ink ?? c.ink)} />
     </Pressable>
   );
 }
 
-/** On iOS every mini player sits on glass, so its words take the system's label colours. */
+/** On iOS every mini player sits on glass, so its words and its play glyph take the system's label colours. */
 function Titles({ release, note, single = false }: { release: PlayableRelease; note: string | null; single?: boolean }) {
   const { c } = useTokens();
   const player = usePlayer();
   const sub = { fontSize: ios ? 13 : 12, lineHeight: ios ? 17 : 16, color: ON_GLASS?.sub ?? c.sub };
+  const cap = single ? SCALE_CAP.row : TWO_LINE_CAP;
   return (
     <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
       {single && note !== null ? (
-        <Text numberOfLines={1} style={sub}>{note}</Text>
+        <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={sub}>{note}</Text>
       ) : (
-        <Text numberOfLines={1} style={{ fontSize: ios ? 15 : 14, lineHeight: 20, fontWeight: ios ? '600' : '500', color: ON_GLASS?.ink ?? c.ink }}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={{ fontSize: ios ? 15 : 14, lineHeight: 20, fontWeight: ios ? '600' : '500', color: ON_GLASS?.ink ?? c.ink }}>
           {trackLine(player, release)}
         </Text>
       )}
       {single ? null : (
-        <Text numberOfLines={1} style={sub}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={sub}>
           {note ?? release.artist}
         </Text>
       )}
@@ -113,7 +120,7 @@ function Contents({ release, inline = false }: { release: PlayableRelease; inlin
       accessibilityRole={ios ? undefined : 'button'}
       accessibilityLabel={ios ? undefined : label}
       android_ripple={ripple(c.track)}
-      style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: ios ? 10 : 12, paddingLeft: ios ? (inline ? 6 : 10) : 8, paddingRight: ios ? 4 : 8, borderRadius: ios ? undefined : CAPSULE / 2, overflow: ios ? undefined : 'hidden', opacity: pressedOpacity(pressed) })}
+      style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: ios ? 10 : 12, paddingLeft: ios ? 10 : 8, paddingRight: ios ? 4 : 8, borderRadius: ios ? undefined : CAPSULE / 2, overflow: ios ? undefined : 'hidden', opacity: pressedOpacity(pressed) })}
     >
       <View
         accessible={ios}
@@ -125,7 +132,7 @@ function Contents({ release, inline = false }: { release: PlayableRelease; inlin
         <Artwork hue={release.hue} url={release.artUrl} size={art} radius={ios ? (inline ? 5 : 6) : art / 2} />
         <Titles release={release} note={note} single={inline} />
       </View>
-      {ios ? <PlayPause box={inline ? 36 : 44} glyph={inline ? 18 : 21} /> : <PlayPause box={48} glyph={24} primary />}
+      {ios ? <PlayPause box={44} glyph={inline ? 18 : 21} /> : <PlayPause box={48} glyph={24} primary />}
     </Pressable>
   );
 }
@@ -134,19 +141,18 @@ function Contents({ release, inline = false }: { release: PlayableRelease; inlin
 function NothingPlaying({ inline }: { inline: boolean }) {
   const { c } = useTokens();
   const art = inline ? 26 : 34;
-  const box = inline ? 36 : 44;
   return (
     <View
       accessible
       accessibilityLabel={copy.player.nothingPlaying}
-      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: inline ? 6 : 10, paddingRight: 4 }}
+      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 4 }}
     >
       <View style={{ width: art, height: art, borderRadius: inline ? 5 : 6, backgroundColor: c.track }} />
-      <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: inline ? 13 : 15, lineHeight: inline ? 17 : 20, color: ON_GLASS?.sub ?? c.sub }}>
+      <Type numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: inline ? 13 : 15, lineHeight: inline ? 17 : 20, color: ON_GLASS?.sub ?? c.sub }}>
         {copy.player.nothingPlaying}
-      </Text>
-      <View style={{ width: box, height: box, alignItems: 'center', justifyContent: 'center', opacity: 0.4 }}>
-        <Glyph name="play" size={inline ? 18 : 21} colour={c.ink} />
+      </Type>
+      <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: 0.4 }}>
+        <Glyph name="play" size={inline ? 18 : 21} colour={ON_GLASS?.ink ?? c.ink} />
       </View>
     </View>
   );
