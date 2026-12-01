@@ -14,7 +14,7 @@ import { Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'reac
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { Glyph } from '@/components/Glyph';
-import { FOOT_BOX, FOOT_SIZE } from '@/components/SettingsList';
+import { FOOT_BOX, FOOT_LINE, FOOT_SIZE } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
 import { codeSentence, copy, type CodeLine } from '@/copy';
 import { announce } from '@/lib/a11y';
@@ -25,8 +25,8 @@ import { scaledSize } from '@/theme/textSize';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
-/** About the foot's natural line height at the default size, for the hit target only; the words keep GroupFoot's leading. */
-const LINE = ios ? 16 : 19;
+/** The foot's line at the default size, for the hit target: footnote's leading on iOS (FOOT_LINE), about the natural line on Android. */
+const LINE = FOOT_LINE ?? 19;
 const ICON = ios ? 14 : 16;
 const SHOWN_MS = 2500;
 const FADE_MS = 150;
@@ -74,7 +74,7 @@ export function CodeFoot({ line, code }: { line: CodeLine; code: string }) {
   }, [code]);
 
   // Android pads a one-line Text with the font's extra leading, which a wrapped paragraph's inner lines do not get.
-  const text = { fontSize: FOOT_SIZE, color: c.sub, includeFontPadding: false };
+  const text = { fontSize: FOOT_SIZE, lineHeight: FOOT_LINE, color: c.sub, includeFontPadding: false };
   const before = words(line[0]);
   const [, stuck = '', rest = ''] = /^(\S*)\s*(.*)$/.exec(line[1]) ?? [];
   const after = words(rest);
