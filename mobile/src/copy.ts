@@ -494,7 +494,7 @@ export const copy = {
     title: 'Will you help me make wavfeed better?',
     body: [
       "You're one of the first people trying it, and I'd love to know how it holds up on your phone.",
-      'If you say yes, the app counts which parts you use and sends me a short report when something breaks. Until then it sends nothing.',
+      'If you say yes, the app counts which parts you use and sends me a short report when something breaks, which AI helps me read. Until then it sends nothing.',
       'It never sends your Bandcamp sign-in, your name or what you listen to. You can change your mind any time in Settings.',
     ],
     link: 'See exactly what gets sent',
