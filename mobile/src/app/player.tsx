@@ -29,7 +29,7 @@ import { formatDatePart } from '@/lib/dates';
 import { releaseDay } from '@/domain/newReleases';
 import { artSide, type AboveFirstRow } from '@/player/artSide';
 import { playerCopy } from '@/player/copy';
-import { playerNote, type PlayableRelease } from '@/player/transport';
+import { playerNote, shownTrack, type PlayableRelease } from '@/player/transport';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, SHEET_TOP, useTokens } from '@/theme/tokens';
 import { releaseHeart } from '@/wishlist/target';
@@ -172,22 +172,26 @@ function MaterialSeek({ value, max, live, label, onDrag, onDone, onStep }: SeekP
   );
 }
 
+/** While a play reads its page the line stands, undraggable, at where the starting Track begins (DESIGN-UI section 10). */
 function SeekLine() {
   const { c } = useTokens();
-  const { track, status, seek } = usePlayer();
+  const player = usePlayer();
+  const { status, seek } = player;
+  const track = shownTrack(player);
   const { position, duration } = usePlayerClock();
   const [drag, setDrag] = useState<number | null>(null);
   const dragged = useRef<number | null>(null);
   /** The value the native slider is fed while a drag is on: held still, so the thumb follows the finger and nothing else. */
   const [anchor, setAnchor] = useState(0);
   const live = status === 'ready' && track !== null;
+  const drawn = track !== null && (live || status === 'loading');
   const shown = drag ?? Math.min(position, duration || position);
   const fed = drag === null ? shown : anchor;
   if (!ios) {
     return (
       <View style={{ height: SEEK, justifyContent: 'center', gap: 2 }}>
         <MaterialSeek
-          value={live ? shown : 0}
+          value={drawn ? shown : 0}
           max={Math.max(duration, 1)}
           live={live}
           label={track === null ? playerCopy.seekIdle : playerCopy.seek(track.title)}
@@ -202,14 +206,14 @@ function SeekLine() {
             setDrag(null);
           }}
         />
-        <Times at={live ? shown : 0} total={live ? duration : 0} />
+        <Times at={drawn ? shown : 0} total={drawn ? duration : 0} />
       </View>
     );
   }
   return (
     <View style={{ height: SEEK, justifyContent: 'center' }}>
       <Slider
-        value={live ? fed : 0}
+        value={drawn ? fed : 0}
         minimumValue={0}
         maximumValue={Math.max(duration, 1)}
         disabled={!live}
@@ -227,7 +231,7 @@ function SeekLine() {
         accessibilityLabel={track === null ? undefined : playerCopy.seek(track.title)}
         style={{ height: 44, marginBottom: -SLIDER_UNDER }}
       />
-      <Times at={live ? shown : 0} total={live ? duration : 0} />
+      <Times at={drawn ? shown : 0} total={drawn ? duration : 0} />
     </View>
   );
 }
@@ -264,12 +268,11 @@ function Skip({ name, label, onPress, enabled }: { name: GlyphName; label: strin
 
 function Transport() {
   const { c } = useTokens();
-  const { next, previous, canNext, canPrevious, status } = usePlayer();
+  const { next, previous, canNext, canPrevious } = usePlayer();
   const control = usePlayControl();
-  const ready = status === 'ready';
   return (
     <View style={{ height: MAIN, marginTop: SPACE.transport, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: ios ? 36 : 20 }}>
-      <Skip name="previous" label={playerCopy.previous} onPress={previous} enabled={ready && canPrevious} />
+      <Skip name="previous" label={playerCopy.previous} onPress={previous} enabled={canPrevious} />
       <Pressable
         onPress={control.onPress}
         disabled={!control.enabled}
@@ -281,7 +284,7 @@ function Transport() {
       >
         <Glyph name={control.pause ? 'pause' : 'play'} size={ios ? 44 : 36} colour={ios ? c.ink : c.onAccent} />
       </Pressable>
-      <Skip name="next" label={playerCopy.next} onPress={next} enabled={ready && canNext} />
+      <Skip name="next" label={playerCopy.next} onPress={next} enabled={canNext} />
     </View>
   );
 }
@@ -305,13 +308,14 @@ function Titles({ release }: { release: PlayableRelease }) {
   const player = usePlayer();
   const open = useOpen();
   const title = trackLine(player, release);
-  const label = playerCopy.openOnBandcamp(player.track?.title ?? release.title);
+  const track = shownTrack(player);
+  const label = playerCopy.openOnBandcamp(track?.title ?? release.title);
   const facts = factsLine(release);
   return (
     <View style={{ marginTop: SPACE.titles, zIndex: 1 }}>
       <Pressable onPress={() => open(release, 'sheet_title')} accessibilityRole="link" accessibilityLabel={label} android_ripple={ripple(c.track)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
         <Type numberOfLines={1} style={{ minHeight: TITLE, fontSize: ios ? 20 : 22, lineHeight: TITLE, fontWeight: ios ? '700' : '500', color: c.ink }}>{title}</Type>
-        <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{sheetSubtitle(release.artist, release.title, player.track?.title ?? null)}</Type>
+        <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{sheetSubtitle(release.artist, release.title, track?.title ?? null)}</Type>
       </Pressable>
       <View style={{ minHeight: FACTS, marginTop: FACTS_GAP, flexDirection: 'row', alignItems: 'center' }}>
         {facts === '' ? null : (
@@ -382,7 +386,7 @@ export default function PlayerSheet() {
         </View>
         <Titles release={current} />
         <View style={{ marginTop: SPACE.seek }}>
-          {note === null ? <SeekLine key={player.track?.trackId ?? 'none'} /> : <Note text={note} />}
+          {note === null ? <SeekLine key={shownTrack(player)?.trackId ?? 'none'} /> : <Note text={note} />}
         </View>
         <Transport />
         <Tracklist release={current} side={SIDE} top={SPACE.tracks} />
