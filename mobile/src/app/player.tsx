@@ -1,10 +1,10 @@
 /**
  * The player sheet (DESIGN-UI section 10, ADR-0015), one scroll: artwork with the Release's heart, the Track title
- * linking out, the label and release day, the seek line, the transport, then the tracklist with a heart per Track.
- * The art gives up width only so the tracklist's first row shows (artSide). On iOS a page sheet whose pull-down
- * dismisses from the art and the top of the scroll; on Android a full-height bottom sheet with Compose's slider.
- * Every block above the tracklist keeps one height for a given text size so nothing moves when a Track changes, and
- * the seek block one height at every size (VIS-1).
+ * linking out, the label and release day, the seek line, the transport, then the tracklist with a heart per Track. The
+ * art gives up width only so the tracklist's first row shows (artSide). On iOS a page sheet whose pull-down dismisses
+ * from the art and the top of the scroll, a hairline under its head once scrolled; on Android a full-height bottom
+ * sheet with Compose's slider. Every block above the tracklist keeps one height for a given text size so nothing moves
+ * when a Track changes, and the seek block one height at every size (VIS-1).
  */
 import { fillMaxWidth } from '@expo/ui/jetpack-compose/modifiers';
 import { Host as ComposeHost, Slider as ComposeSlider } from '@expo/ui/jetpack-compose';
@@ -12,7 +12,7 @@ import Slider from '@react-native-community/slider';
 import { openURL } from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Artwork } from '@/components/Artwork';
@@ -39,14 +39,16 @@ const ios = Platform.OS === 'ios';
 const useSampleStart = sampleRig?.useSampleStart ?? ((_on: boolean) => undefined);
 
 const SIDE = 24;
-const GAP = 14;
-const HEAD = ios ? 52 : 48;
+const HEAD = ios ? 44 : 48;
 const TOP = ios ? 4 : 8;
 const TITLE = ios ? 25 : 28;
 const SUBTITLE = 21;
 const FACTS_GAP = 4;
 const FACTS = 18;
 const SEEK = 62;
+/** The space over each block below the art; the iOS seek block draws 50 of its 62, its slider's box reaching 10 under the times, so it reaches 4 into either side. */
+const SPACE = ios ? { titles: 22, seek: -4, transport: -4, tracks: 0 } : { titles: 14, seek: 14, transport: 14, tracks: 14 };
+const SLIDER_UNDER = 10;
 const MAIN = ios ? 72 : 80;
 const HEART = ios ? 44 : 48;
 /** The art heart's disc and its distance from the art's right and bottom edges. */
@@ -57,13 +59,13 @@ const ART_RADIUS = ios ? 14 : 24;
 const PAGE_SHEET_DROP = 10;
 /**
  * The sheet from its top edge to the foot of the first Track row, less the art (artSide): the fixed blocks sum to
- * 318pt on iOS and 334dp on Android, and with Type's title, subtitle and facts lines and the "Tracks" line, 407pt and
+ * 264pt on iOS and 334dp on Android, and with Type's title, subtitle and facts lines and the "Tracks" line, 350pt and
  * 425dp at the default text size.
  */
 const ABOVE_FIRST_ROW: AboveFirstRow = {
-  fixed: HEAD + TOP + 4 * GAP + FACTS_GAP + SEEK + MAIN + TRACKS_HEAD_PAD + ROW,
+  fixed: HEAD + TOP + SPACE.titles + SPACE.seek + SPACE.transport + SPACE.tracks + FACTS_GAP + SEEK + MAIN + TRACKS_HEAD_PAD + ROW,
   rowLines: TITLE + SUBTITLE + FACTS,
-  plainLines: TRACKS_HEAD_LINE,
+  headLines: TRACKS_HEAD_LINE,
 };
 
 /** Where the sheet's two ways to the Release page sit: the title and its link on the facts line. */
@@ -88,7 +90,7 @@ function factsLine(release: PlayableRelease): string {
   return parts.join(sep);
 }
 
-function Head() {
+function Head({ lifted = false }: { lifted?: boolean }) {
   const { c } = useTokens();
   if (!ios) {
     return (
@@ -104,16 +106,17 @@ function Head() {
   }
   return (
     <View style={{ height: HEAD, paddingHorizontal: SIDE, justifyContent: 'flex-end' }}>
-      <View style={{ position: 'absolute', top: 6, alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.border }} />
+      <View style={{ position: 'absolute', top: 6, alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.faint, opacity: 0.4 }} />
       <Pressable
         onPress={() => router.back()}
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={playerCopy.close}
-        style={({ pressed }) => ({ width: 44, height: 44, marginLeft: -10, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}
+        style={({ pressed }) => ({ width: 44, height: 44, marginLeft: -13, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}
       >
         <Glyph name="close" size={22} colour={c.sub} />
       </Pressable>
+      {lifted ? <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} /> : null}
     </View>
   );
 }
@@ -122,7 +125,7 @@ function Times({ at, total }: { at: number; total: number }) {
   const { c } = useTokens();
   const style = { fontSize: 12, lineHeight: 16, color: c.sub, fontVariant: ['tabular-nums' as const] };
   return (
-    <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+    <View pointerEvents="none" style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
       <Type scale="fixed" style={style}>{clock(at)}</Type>
       <Type scale="fixed" style={style}>{clock(total)}</Type>
     </View>
@@ -204,7 +207,7 @@ function SeekLine() {
     );
   }
   return (
-    <View style={{ height: SEEK, justifyContent: 'center', gap: 2 }}>
+    <View style={{ height: SEEK, justifyContent: 'center' }}>
       <Slider
         value={live ? fed : 0}
         minimumValue={0}
@@ -222,7 +225,7 @@ function SeekLine() {
         minimumTrackTintColor={c.ink}
         maximumTrackTintColor={c.border}
         accessibilityLabel={track === null ? undefined : playerCopy.seek(track.title)}
-        style={{ height: 44 }}
+        style={{ height: 44, marginBottom: -SLIDER_UNDER }}
       />
       <Times at={live ? shown : 0} total={live ? duration : 0} />
     </View>
@@ -254,7 +257,7 @@ function Skip({ name, label, onPress, enabled }: { name: GlyphName; label: strin
       android_ripple={ripple(c.track, 28)}
       style={({ pressed }) => ({ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed, enabled ? 1 : 0.3) })}
     >
-      <Glyph name={name} size={ios ? 34 : 30} colour={c.ink} />
+      <Glyph name={name} size={ios ? 40 : 30} colour={c.ink} />
     </Pressable>
   );
 }
@@ -265,7 +268,7 @@ function Transport() {
   const control = usePlayControl();
   const ready = status === 'ready';
   return (
-    <View style={{ height: MAIN, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: ios ? 36 : 20 }}>
+    <View style={{ height: MAIN, marginTop: SPACE.transport, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: ios ? 36 : 20 }}>
       <Skip name="previous" label={playerCopy.previous} onPress={previous} enabled={ready && canPrevious} />
       <Pressable
         onPress={control.onPress}
@@ -276,7 +279,7 @@ function Transport() {
         android_ripple={ripple(c.onAccent)}
         style={({ pressed }) => ({ width: MAIN, height: MAIN, borderRadius: 28, overflow: ios ? undefined : 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: ios ? undefined : c.accent, opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
       >
-        <Glyph name={control.pause ? 'pause' : 'play'} size={ios ? 48 : 36} colour={ios ? c.ink : c.onAccent} />
+        <Glyph name={control.pause ? 'pause' : 'play'} size={ios ? 44 : 36} colour={ios ? c.ink : c.onAccent} />
       </Pressable>
       <Skip name="next" label={playerCopy.next} onPress={next} enabled={ready && canNext} />
     </View>
@@ -296,7 +299,7 @@ function ReleaseHeart({ release }: { release: PlayableRelease }) {
   );
 }
 
-/** "Bandcamp ↗" never shrinks, so a long label truncates before it, and its target reaches 44pt over the gaps above and below its 18pt line. */
+/** "Bandcamp ↗" never shrinks, so a long label truncates before it, and its target reaches 44pt over the space above and below its 18pt line, drawn over the slider's box. */
 function Titles({ release }: { release: PlayableRelease }) {
   const { c } = useTokens();
   const player = usePlayer();
@@ -305,7 +308,7 @@ function Titles({ release }: { release: PlayableRelease }) {
   const label = playerCopy.openOnBandcamp(player.track?.title ?? release.title);
   const facts = factsLine(release);
   return (
-    <View>
+    <View style={{ marginTop: SPACE.titles, zIndex: 1 }}>
       <Pressable onPress={() => open(release, 'sheet_title')} accessibilityRole="link" accessibilityLabel={label} android_ripple={ripple(c.track)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
         <Type numberOfLines={1} style={{ minHeight: TITLE, fontSize: ios ? 20 : 22, lineHeight: TITLE, fontWeight: ios ? '700' : '500', color: c.ink }}>{title}</Type>
         <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{sheetSubtitle(release.artist, release.title, player.track?.title ?? null)}</Type>
@@ -335,6 +338,8 @@ export default function PlayerSheet() {
   const current = usePlayerRelease();
   const player = usePlayer();
   const { sample } = useLocalSearchParams<{ sample?: string }>();
+  const [lifted, setLifted] = useState(false);
+  const liftedNow = useRef(false);
   const starting = SAMPLE_MODE && sample !== undefined;
   useSampleStart(starting);
   // A deep link or a stale history entry with nothing playing closes the sheet, so it never stands empty.
@@ -353,24 +358,34 @@ export default function PlayerSheet() {
   const sheet = height - insets.top - (ios ? PAGE_SHEET_DROP : SHEET_TOP);
   const art = artSide(width - SIDE * 2, sheet - insets.bottom, fontScale, ABOVE_FIRST_ROW);
   const note = playerNote(player);
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const up = e.nativeEvent.contentOffset.y > 0;
+    if (up === liftedNow.current) return;
+    liftedNow.current = up;
+    setLifted(up);
+  };
   return (
     <View onAccessibilityEscape={() => router.back()} style={ios ? { flex: 1, backgroundColor: c.surface } : { height: sheet, backgroundColor: c.surface }}>
-      <Head />
+      <Head lifted={lifted} />
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         nestedScrollEnabled
         showsVerticalScrollIndicator={false}
+        onScroll={ios ? onScroll : undefined}
+        scrollEventThrottle={ios ? 16 : undefined}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: TOP, paddingBottom: (ios ? 0 : insets.bottom) + 32, gap: GAP }}
+        contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: TOP, paddingBottom: (ios ? 0 : insets.bottom) + 32 }}
       >
-        <View style={{ alignSelf: 'center', width: art, height: art, borderRadius: ART_RADIUS, backgroundColor: c.surface, boxShadow: '0 16px 40px rgba(0,0,0,0.25)' }}>
+        <View style={{ alignSelf: 'center', width: art, height: art, borderRadius: ART_RADIUS, backgroundColor: c.surface, boxShadow: '0 8px 20px rgba(0,0,0,0.16)' }}>
           <Artwork hue={current.hue} url={current.artUrl} size={art} radius={ART_RADIUS} />
           <ReleaseHeart release={current} />
         </View>
         <Titles release={current} />
-        {note === null ? <SeekLine key={player.track?.trackId ?? 'none'} /> : <Note text={note} />}
+        <View style={{ marginTop: SPACE.seek }}>
+          {note === null ? <SeekLine key={player.track?.trackId ?? 'none'} /> : <Note text={note} />}
+        </View>
         <Transport />
-        <Tracklist release={current} side={SIDE} />
+        <Tracklist release={current} side={SIDE} top={SPACE.tracks} />
       </ScrollView>
     </View>
   );
