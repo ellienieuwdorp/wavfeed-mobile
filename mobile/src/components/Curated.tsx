@@ -8,11 +8,11 @@
  */
 import { openURL } from 'expo-linking';
 import { router, type Href } from 'expo-router';
-import { Platform, Pressable, StyleSheet, View, type AccessibilityActionEvent } from 'react-native';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
 
 import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, creditText, fanName, releasedOnPhrase, sep, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import { isDemoFan } from '@/demo/fan';
-import type { CuratedQuote, FeedItem } from '@/domain/views';
+import type { BoughtItem, CuratedQuote, FeedItem, NewItem } from '@/domain/views';
 import { notOutYet } from '@/domain/newReleases';
 import { fanPageUrl } from '@/lib/format';
 import { useAppState } from '@/state/appState';
@@ -30,6 +30,7 @@ import { Type } from './Type';
 const ios = Platform.OS === 'ios';
 const COVER = ios ? 132 : 136;
 const COVER_DATE = { fontSize: 13, lineHeight: 18 } as const;
+const LEVEL_BLANK = '\u00a0';
 
 /** Lines a screen reader skips, since the art's label says them. */
 const UNSPOKEN = { accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const;
@@ -53,19 +54,17 @@ export function ModuleHead({ title, more }: { title: string; more?: Href }) {
   );
 }
 
-/**
- * A Release not out yet with some Tracks out carries its "1/4" on the art, and its label says "1 of 4 tracks"; a released one's count says nothing new.
- */
+/** A Release not out yet with some Tracks out carries its "1/4" on the art, and its label says "1 of 4 tracks"; a released one's count says nothing new. */
 function partial(item: FeedItem, now: Date): { badge: string | null; spoken: string | undefined } {
   if (!notOutYet(item, now)) return { badge: null, spoken: undefined };
   return { badge: tracksOutBadge(item.numStreamableTracks, item.numTracks), spoken: tracksOutPhrase(item.numStreamableTracks, item.numTracks) ?? undefined };
 }
 
-export function CoverTile({ item, now }: { item: FeedItem; now: Date }) {
+export function CoverTile({ item, now }: { item: NewItem; now: Date }) {
   const { c } = useTokens();
   const title = useLevelCaption(releaseKey(item), 'title');
   const date = useLevelCaption(releaseKey(item), 'date', COVER_DATE);
-  const released = releasedOnPhrase(item.releaseDate, item.latestStoryDate, now);
+  const released = releasedOnPhrase(item, now);
   const { badge, spoken } = partial(item, now);
   return (
     <RowMenu release={item}>
@@ -74,7 +73,7 @@ export function CoverTile({ item, now }: { item: FeedItem; now: Date }) {
           <View style={{ gap: 2, marginTop: 8 }}>
             <Type {...title} style={[{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.ink }, title.style]}>{item.title}</Type>
             <Type numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{item.pageName}</Type>
-            <Type {...date} style={[{ fontSize: COVER_DATE.fontSize, color: c.sub }, date.style]}>{released}</Type>
+            <Type {...date} style={[{ fontSize: COVER_DATE.fontSize, color: c.sub }, date.style]}>{released ?? LEVEL_BLANK}</Type>
           </View>
         </PlayArt>
       )}
@@ -96,13 +95,14 @@ const FACES_SLOP = { top: 2, bottom: ios ? 22 : 26, left: 8, right: 8 };
 const SENTENCE = ios ? { fontSize: 13, lineHeight: 18 } : { fontSize: 14, lineHeight: 20 };
 const CARD_RADIUS = ios ? 14 : 16;
 
-export function OverlapPanel({ item, since, now }: { item: FeedItem; since: string; now: Date }) {
+export function OverlapPanel({ item, since, now }: { item: BoughtItem; since: string; now: Date }) {
   const { c } = useTokens();
+  const lines = useWindowDimensions().fontScale > 1 ? 2 : 1;
   const play = usePlay();
   const credit = creditOf(item);
   const { badge, spoken: count } = partial(item, now);
   const buyers = buyersPhrase(item.buyers);
-  const bought = boughtThisPhrase(item.latestStoryDate, since, now);
+  const bought = boughtThisPhrase(item.firstBoughtAt, item.latestStoryDate, since, now);
   return (
     <RowMenu release={item} boughtBy={item.buyers}>
       {(openMenu) => (
@@ -110,8 +110,8 @@ export function OverlapPanel({ item, since, now }: { item: FeedItem; since: stri
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
             <PlayArt release={item} size={88} radius={ios ? 8 : 12} onLongPress={openMenu} badge={badge} named={copy.titleBy(item.title, credit.artist)} spoken={spokenFacts([credit.extra, count, buyers + bought])} />
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Type {...UNSPOKEN} numberOfLines={1} style={{ fontSize: 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{item.title}</Type>
-              <Type {...UNSPOKEN} numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{creditText(credit)}</Type>
+              <Type {...UNSPOKEN} numberOfLines={lines} style={{ fontSize: 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{item.title}</Type>
+              <Type {...UNSPOKEN} numberOfLines={lines} style={{ fontSize: 13, color: c.sub }}>{creditText(credit)}</Type>
               <View style={{ flexDirection: 'row' }}>
                 <AvatarStack fans={item.buyers} ring={c.surface} opens hitSlop={FACES_SLOP} />
               </View>
@@ -152,18 +152,19 @@ export function QuoteLine({ quote, now }: { quote: CuratedQuote; now: Date }) {
   const play = usePlay();
   const fan = useFanLink(quote);
   const said = copy.feed.quoted(quote.text);
+  const boughtOn = boughtOnPhrase(quote.date, now);
   return (
     <RowMenu release={quote.item}>
       {(openMenu) => (
         <RowSurface open={openMenu} onPress={() => play(quote.item)} style={{ flexDirection: 'row', gap: 12, paddingHorizontal: type.gutter, paddingVertical: 12 }}>
-          <PlayArt release={quote.item} size={56} radius={ios ? 6 : 8} onLongPress={openMenu} named={copy.titleBy(quote.item.title, artistOf(quote.item))} spoken={spokenFacts([fanName(quote.fan), said])} />
+          <PlayArt release={quote.item} size={56} radius={ios ? 6 : 8} onLongPress={openMenu} named={copy.titleBy(quote.item.title, artistOf(quote.item))} spoken={spokenFacts([fanName(quote.fan), boughtOn, said])} />
           <View style={{ flex: 1, gap: 4 }}>
             <View {...fan.line}>
               <Type lineBreakStrategyIOS="push-out" style={{ fontSize: 13, lineHeight: ios ? 18 : 20, color: c.sub }}>
                 <Type onPress={fan.open} onLongPress={fan.open === undefined ? undefined : openMenu} accessibilityRole={fan.open === undefined ? undefined : 'link'} style={{ fontWeight: '600', color: c.ink }}>{fanName(quote.fan)}</Type>
                 {copy.feed.quoteOn}
                 <Type style={{ fontWeight: '400', color: c.ink }}>{quote.item.title}</Type>
-                {sep + [artistOf(quote.item), boughtOnPhrase(quote.date, now)].join(sep)}
+                {sep + [artistOf(quote.item), boughtOn].join(sep)}
               </Type>
             </View>
             <Type {...UNSPOKEN} lineBreakStrategyIOS="push-out" style={{ fontSize: 15, lineHeight: ios ? 20 : 22, fontStyle: 'italic', color: c.ink }}>{said}</Type>
