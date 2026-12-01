@@ -1,10 +1,11 @@
 /**
  * One Release as a list cell: 56pt art, the title and the credit line (creditText), the day in small caps on the full
  * Upcoming list only, and up to three faces of who bought it at the right edge. A swipe right wishlists
- * (WishlistSwipe). The art is the play control (PlayArt, DESIGN-UI section 11) and a press on the body plays too,
- * side by side, neither inside the other's Pressable. VoiceOver meets the row as one element and TalkBack the body as
- * one button; both say the whole row (heardRow) and carry the row menu's items as actions (VIS-9). The iOS hairline is
- * left out where `rule` is false and around the row in the transport. A Drop's row starts at the Track `from` names.
+ * (WishlistSwipe). The art is the play control (PlayArt, DESIGN-UI section 11) and a press on the body plays too and
+ * moves the art through BodyPress; the two sit side by side, neither inside the other's Pressable. VoiceOver meets the
+ * row as one element and TalkBack the body as one button; both say the whole row (heardRow) and carry the row menu's
+ * items as actions (VIS-9). The iOS hairline is left out where `rule` is false and around the row in the transport. A
+ * Drop's row starts at the Track `from` names.
  */
 import { memo, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
@@ -12,7 +13,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { creditText, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import type { FanRef } from '@/domain/views';
-import { usePressMotion } from '@/player/motion';
+import { BodyPress, usePressMotion } from '@/player/motion';
 import { ripple, rowText, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import { useMembership } from '@/wishlist/state';
 
@@ -96,8 +97,8 @@ function SpokenRow({ release, heard, onActivate, actions, style, children }: Spo
   );
 }
 
-/** Android's body as one TalkBack button saying the whole row, the menu's items as its actions. */
-function TalkBackBody({ release, heard, actions, onPress, onLongPress, style, children }: { release: RowRelease; heard: HeardRow; actions: SpokenActions; onPress: () => void; onLongPress: () => void; style: ViewStyle; children: ReactNode }) {
+/** Android's body as one TalkBack button saying the whole row, the menu's items as its actions; a press moves the art and ripples. */
+function TalkBackBody({ release, heard, actions, onPress, onLongPress, onPressIn, onPressOut, style, children }: { release: RowRelease; heard: HeardRow; actions: SpokenActions; onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; style: ViewStyle; children: ReactNode }) {
   const { c } = useTokens();
   const { label, watch } = useHeard(release, heard);
   const taken = useTakenBySwipe();
@@ -107,6 +108,8 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, style, ch
         if (!taken()) onPress();
       }}
       onLongPress={onLongPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       hitSlop={{ left: GAP }}
       accessibilityRole="button"
@@ -121,7 +124,7 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, style, ch
   );
 }
 
-/** iOS's body, the text column: a press plays unless the row's swipe took the touch, and it lights the row. */
+/** iOS's body, the text column: a press plays unless the row's swipe took the touch, and it lights the row and moves the art. */
 function IosBody({ onPress, onLongPress, onPressIn, onPressOut, style, children }: { onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; style: ViewStyle; children: ReactNode }) {
   const taken = useTakenBySwipe();
   return (
@@ -217,47 +220,49 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
   const artColumn: ViewStyle = { ...ART_COLUMN, paddingTop: top, paddingBottom: bottom };
   const body: ViewStyle = { ...BODY, paddingTop: BODY_PAD + top, paddingBottom: BODY_PAD + bottom };
   return (
-    <RowMenu release={release} boughtBy={buyers}>
-      {(openMenu, actions) => {
-        const art = (
-          <PlayArt
-            release={release}
-            size={ART}
-            radius={ios ? 6 : 8}
-            onLongPress={openMenu}
-            from={from}
-            spoken={count === null ? undefined : spokenFacts([count, heardDay])}
-            badge={badge}
-            hitSlop={{ left: type.gutter }}
-            style={artColumn}
-          />
-        );
-        if (!ios) {
+    <BodyPress.Provider value={progress}>
+      <RowMenu release={release} boughtBy={buyers}>
+        {(openMenu, actions) => {
+          const art = (
+            <PlayArt
+              release={release}
+              size={ART}
+              radius={ios ? 6 : 8}
+              onLongPress={openMenu}
+              from={from}
+              spoken={count === null ? undefined : spokenFacts([count, heardDay])}
+              badge={badge}
+              hitSlop={{ left: type.gutter }}
+              style={artColumn}
+            />
+          );
+          if (!ios) {
+            return (
+              <WishlistSwipe release={release} width={width}>
+                <View style={row}>
+                  <RowLight release={release} rule={rule} />
+                  {art}
+                  <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
+                    {lines}
+                  </TalkBackBody>
+                </View>
+              </WishlistSwipe>
+            );
+          }
           return (
             <WishlistSwipe release={release} width={width}>
-              <View style={row}>
+              <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={row}>
                 <RowLight release={release} rule={rule} />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }, lit]} />
                 {art}
-                <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} style={body}>
+                <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
                   {lines}
-                </TalkBackBody>
-              </View>
+                </IosBody>
+              </SpokenRow>
             </WishlistSwipe>
           );
-        }
-        return (
-          <WishlistSwipe release={release} width={width}>
-            <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={row}>
-              <RowLight release={release} rule={rule} />
-              <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }, lit]} />
-              {art}
-              <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
-                {lines}
-              </IosBody>
-            </SpokenRow>
-          </WishlistSwipe>
-        );
-      }}
-    </RowMenu>
+        }}
+      </RowMenu>
+    </BodyPress.Provider>
   );
 });
