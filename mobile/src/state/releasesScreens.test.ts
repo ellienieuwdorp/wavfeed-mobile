@@ -16,7 +16,6 @@ import * as dates from '@/lib/dates';
 import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
-import * as projection from '@/store/projection';
 import { fold } from '@/store/projection';
 import * as schema from '@/store/schema';
 import { readNewReleases } from '@/store/queries';
@@ -27,13 +26,13 @@ import { EMPTY_GATHER_STATE } from '@/fetcher/sink';
 
 import { BAND_ID, bandDetailsPayload, discographyItem, feedPayload, followingBandsFirstPage, PREORDER_ITEM_ID, PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload } from '../../test/fixtures';
 import { openTestStore } from '../../test/nodeDb';
-import * as rawDocuments from '../store/rawDocuments';
 import { countForProjection, insertRawDocument } from '../store/rawDocuments';
 import type { AppState } from './appState';
 import * as filterSettings from './filterSettings';
 import type { FilterSettings } from './filterSettings';
 import type * as ReleaseFilter from './releaseFilter';
 import * as gatherSink from './gatherSink';
+import * as land from './land';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript') as typeof import('typescript');
@@ -130,11 +129,10 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const jsx = { jsx: element, jsxs: element };
   const state = load('./appState.tsx', {
     react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useIsFocused: () => focused },
-    '@/bandcamp/session': { BandcampSession: class {} }, '@/bandcamp/wire': { CRUMBS_PAGE_ENDPOINT }, '@/components/Failed': {}, '@/components/Replaying': {},
+    '@/bandcamp/session': { BandcampSession: class {} }, '@/components/Failed': {}, '@/components/Replaying': {},
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE }, '@/store/schema': { ...schema, openStore: async () => ({ db }) },
-    '@/store/projection': projection, '@/store/rawDocuments': rawDocuments,
     '@/tally/errors': { reportCode: () => assert.fail('query failed'), errorReports: { setSink: () => {} } },
-    '@/wishlist/membership': {}, './gatherSink': gatherSink,
+    '@/wishlist/membership': {}, './gatherSink': gatherSink, './land': land,
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
   const store = loadStore(hooks, state);

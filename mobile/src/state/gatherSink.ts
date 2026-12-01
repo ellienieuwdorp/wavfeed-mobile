@@ -3,7 +3,7 @@
  * (ADR-0004), the walk and the gather state live in the kv table, and every change to the gather state is published to
  * the screen. The store books the band details sweep by tier from the discography it was handed (ADR-0017): the sink
  * keeps the last band details payload per Page from `putRaw` and hands it to the store's `markSwept`. A failed fold
- * is a coded Error Report. The launch's replay runs here too, since it changes what the gather
+ * is a coded Error Report (`foldReported`). The launch's replay runs here too, since it changes what the gather
  * state should fetch next (review finding ARCH-3).
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -25,8 +25,10 @@ import {
   readUndatedReleases,
   readUpcomingDue,
 } from '@/store/enrichment';
-import { PROJECTION_REBUILDING_KEY, PROJECTION_VERSION, ensureProjectionVersion, fold, type FoldSummary, type ReplayProgress } from '@/store/projection';
+import { PROJECTION_REBUILDING_KEY, PROJECTION_VERSION, ensureProjectionVersion, type ReplayProgress } from '@/store/projection';
 import { reportCode } from '@/tally/errors';
+
+import { foldReported } from './land';
 
 export const WALK_KEY = 'walk';
 export const GATHER_KEY = 'gather';
@@ -174,15 +176,8 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
       }
     },
     async afterDocuments() {
-      let summary: FoldSummary;
-      try {
-        summary = await fold(db);
-        if (__DEV__) devLog('fold:', summary.documentsProcessed, 'documents,', summary.storiesUpserted, 'stories, skipped', JSON.stringify(summary.skipped));
-      } catch (error) {
-        console.warn('fold failed:', error instanceof Error ? error.message : String(error));
-        reportCode('fold_failed', error);
-        throw error;
-      }
+      const summary = await foldReported(db);
+      if (__DEV__) devLog('fold:', summary.documentsProcessed, 'documents,', summary.storiesUpserted, 'stories, skipped', JSON.stringify(summary.skipped));
       deps.onFold?.(summary.skipped);
       invalidate();
     },
