@@ -29,7 +29,7 @@ import { loadGatherState, replayAtLaunch } from './gatherSink';
 export type AppState = {
   readonly db: SQLiteDatabase;
   readonly session: BandcampSession;
-  readonly gather: GatherState;
+  readonly gather: GatherState & { readonly stopped: boolean };
   readonly setGather: (state: GatherState) => void;
   readonly version: number;
   readonly invalidate: () => void;
@@ -53,13 +53,18 @@ export const INVALIDATE_EVERY_MS = 2_000;
 export const UNFOCUSED_SETTLE_MS = 10_000;
 
 /** What a gather turn needs from the app state: the store, the session, the two ways it reports back and its Tallies. */
-export type RunnerDeps = Pick<AppState, 'db' | 'session' | 'setGather' | 'invalidate'> & { readonly track: TallyTrack };
+export type RunnerDeps = Pick<AppState, 'db' | 'session' | 'setGather' | 'invalidate'> & {
+  readonly track: TallyTrack;
+  readonly setStopped: (stopped: boolean) => void;
+};
 
 type Runner = (reason: GatherReason, app: RunnerDeps) => Promise<void>;
 
 export function AppStateProvider({ children, runner }: { children: ReactNode; runner?: Runner }) {
   const [db, setDb] = useState<SQLiteDatabase | null>(null);
   const [gather, setGather] = useState<GatherState>(EMPTY_GATHER_STATE);
+  const [stopped, setStopped] = useState(false);
+  const shown = useMemo(() => ({ ...gather, stopped }), [gather, stopped]);
   const [version, setVersion] = useState(0);
   const session = useMemo(() => new BandcampSession(), []);
   const [generation, setGeneration] = useState(0);
@@ -128,7 +133,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
 
   const runGather = useCallback(
     async (reason: GatherReason) => {
-      if (runner && db) await runner(reason, { db, session, setGather, invalidate, track });
+      if (runner && db) await runner(reason, { db, session, setGather, invalidate, track, setStopped });
     },
     [runner, db, session, invalidate, track],
   );
@@ -149,6 +154,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
       await fresh.closeAsync();
     }
     setGather(EMPTY_GATHER_STATE);
+    setStopped(false);
     setGeneration((g) => g + 1);
   }, [db]);
 
@@ -165,7 +171,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     return <StoreFailed error={failed.error} onRetry={reopen} onStartOver={startOver} />;
   }
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
-  const value: AppState = { db, session, gather, setGather, version, invalidate, putRaw, runGather, removeStore, bindTally };
+  const value: AppState = { db, session, gather: shown, setGather, version, invalidate, putRaw, runGather, removeStore, bindTally };
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }
 
