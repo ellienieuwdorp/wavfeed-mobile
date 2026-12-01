@@ -18,7 +18,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { webUrl } from '@/lib/format';
-import { usePressMotion } from '@/player/motion';
+import { BodyPress, usePressMotion } from '@/player/motion';
 import { useSharing } from '@/tally/Sharing';
 import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import type { WishlistTarget } from '@/wishlist/exchange';
@@ -126,27 +126,29 @@ function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => 
 
 /**
  * The surface of a row that holds buttons of its own (a card, a quote), taking the press and the long press between
- * them and leaving the screen reader its buttons, which pass `open` to their `onLongPress`. A press lights it as a
- * row's body does (ReleaseRow).
+ * them and leaving the screen reader its buttons, which pass `open` to their `onLongPress`. A press lights it on iOS and
+ * ripples on Android as a row's body does (ReleaseRow), and on both moves the art inside it through BodyPress (DESIGN-UI
+ * section 11); a press its own buttons take does neither.
  */
 export function RowSurface({ open, onPress, radius, style, children }: { open: OpenMenu; onPress?: () => void; radius?: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
   const { c } = useTokens();
   const { progress, onPressIn, onPressOut } = usePressMotion();
   const lit = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) }));
-  const lights = ios && onPress !== undefined;
+  const pressed = onPress !== undefined;
+  const lights = ios && pressed;
   return (
     <Pressable
       onPress={onPress}
       onLongPress={open}
-      onPressIn={lights ? onPressIn : undefined}
-      onPressOut={lights ? onPressOut : undefined}
+      onPressIn={pressed ? onPressIn : undefined}
+      onPressOut={pressed ? onPressOut : undefined}
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
-      android_ripple={onPress === undefined ? undefined : ripple(c.track)}
+      android_ripple={pressed ? ripple(c.track) : undefined}
       accessible={false}
       style={style}
     >
       {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track }, lit]} /> : null}
-      {children}
+      <BodyPress.Provider value={progress}>{children}</BodyPress.Provider>
     </Pressable>
   );
 }

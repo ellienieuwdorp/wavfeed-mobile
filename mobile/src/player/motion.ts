@@ -4,7 +4,7 @@
  * progress from 0 at rest to 1 held that Reanimated runs on the UI thread, so the feedback costs the JS thread one
  * assignment and no re-render.
  */
-import { useCallback } from 'react';
+import { createContext, useCallback } from 'react';
 import { AccessibilityInfo } from 'react-native';
 import { Easing, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
 
@@ -41,6 +41,9 @@ export function usePressMotion(): PressMotion {
   const onPressOut = useCallback(() => progress.set(withSpring(0, PRESS_OUT)), [progress]);
   return { progress, onPressIn, onPressOut };
 }
+
+/** A row's or card's body press progress, which PlayArt adds to its own so a body press moves the art (DESIGN-UI section 11). */
+export const BodyPress = createContext<SharedValue<number> | null>(null);
 
 // Shown at once on finger down, as a grouped list's cell is, and faded from finger up.
 const TONE_OUT = { duration: 220, easing: Easing.out(Easing.quad) };

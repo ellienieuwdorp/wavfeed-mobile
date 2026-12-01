@@ -1,18 +1,20 @@
 /**
  * A Release's artwork as its play control (DESIGN-UI section 11): a press plays or toggles it, a long press opens the
- * row menu, and the art shrinks to PRESS_SCALE under a shade on the UI thread (src/player/motion.ts). Only the art of
- * the Release in the transport draws a state, pause while it plays or loads, else play, and only it reads usePlayer
- * (useArtState), so other art re-renders only when another Release plays. `badge`, `day` and `faces` sit on its corners
- * at a fixed size. Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe); a surface
- * above it (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9, FLOW-13).
+ * row menu, and the art shrinks to PRESS_SCALE under a shade on the UI thread (src/player/motion.ts), for its own press
+ * or for a press on its row's or card's body, which reaches it through BodyPress. Only the art of the Release in the
+ * transport draws a state, pause while it plays or loads, else play, and only it reads usePlayer (useArtState), so
+ * other art re-renders only when another Release plays. `badge`, `day` and `faces` sit on its corners at a fixed size.
+ * Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe); a surface above it
+ * (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9,
+ * FLOW-13).
  */
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { copy } from '@/copy';
 import { hueFor, releaseArtUrl } from '@/lib/format';
-import { PRESS_SCALE, PRESS_SHADE, usePressMotion, useReduceMotion } from '@/player/motion';
+import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotion, useReduceMotion } from '@/player/motion';
 import { ON_ART, SCROLL_PRESS_DELAY_MS } from '@/theme/tokens';
 
 import { Artwork } from './Artwork';
@@ -112,9 +114,10 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
   const { live, pause, watch } = useArtState(release);
   const actions = useSpokenActions();
   const { progress, onPressIn, onPressOut } = usePressMotion();
+  const body = useContext(BodyPress);
   const reduced = useReduceMotion();
-  const lift = useAnimatedStyle(() => ({ transform: [{ scale: reduced ? 1 : 1 - (1 - PRESS_SCALE) * progress.get() }] }));
-  const shade = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) * PRESS_SHADE }));
+  const lift = useAnimatedStyle(() => ({ transform: [{ scale: reduced ? 1 : 1 - (1 - PRESS_SCALE) * (progress.get() + (body?.get() ?? 0)) }] }));
+  const shade = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get() + (body?.get() ?? 0)) * PRESS_SHADE }));
   const taken = useTakenBySwipe();
   const glyph = pause ? 'pause' : 'play';
   return (
