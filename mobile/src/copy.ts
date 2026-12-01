@@ -360,7 +360,7 @@ export const copy = {
     nothing: 'Nothing here yet.',
     fillingReleases: 'Filling in. Releases land here as your history arrives.',
     fillingCurated: 'Filling in. This grows as your history arrives.',
-    curated: 'Nothing curated yet. It fills in as people you follow dig.',
+    curated: 'Nothing here yet. It fills in as the pages and people you follow release and buy music.',
     signIn: 'Sign in to Bandcamp',
   },
   feed: {
@@ -456,7 +456,7 @@ export const copy = {
     gatherNow: 'Gather now',
     phase: (phase: GatherPhase) => (phase === 'idle' ? '' : PHASES[phase]),
     signOut: `Sign out of Bandcamp on ${thisDevice}`,
-    custody: `Your Bandcamp sign-in stays on ${thisDevice} and goes when you sign out.`,
+    custody: `Your Bandcamp sign-in stays on ${thisDevice} and is removed when you sign out.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
     appearanceHead: 'Appearance',
@@ -465,7 +465,7 @@ export const copy = {
     removeAllTitle: `Remove everything gathered on ${thisDevice}?`,
     /** The second sentence only while a Bandcamp sign-in is held: the Demo and a signed-out phone have none to keep. */
     removeAllBody: (signedIn: boolean) =>
-      `Your feed and its history leave ${thisDevice}.${signedIn ? ' Bandcamp is not touched, and you stay signed in.' : ''}`,
+      `This deletes your feed and its history from ${thisDevice}.${signedIn ? ' Bandcamp is not touched, and you stay signed in.' : ''}`,
     removeAllConfirm: 'Remove',
     cancel: 'Cancel',
     usageHead: 'Usage',
@@ -479,7 +479,7 @@ export const copy = {
     copyCode: 'Copy your code',
     copied: 'Copied',
     /** Under the switch when an off did not land (review SEC-2); proposed, DESIGN-UI section 8. */
-    turnOffFailed: 'Sharing did not turn off and is still on. Try again in a moment.',
+    turnOffFailed: 'Sharing is still on. Try again in a moment.',
     privacy: 'Privacy',
     feedback: 'Send feedback',
     feedbackSubject: 'wavfeed feedback',
@@ -516,7 +516,7 @@ export const copy = {
     refusal: (other: string | null, owner: string) =>
       `That is a different Bandcamp account${other === null ? '' : ` (${other})`}. ${ThisDevice}'s feed belongs to ${owner}.`,
     /** Each carries "Try again" beside it: a probe asked again, or the sign-in page loaded afresh (findings FLOW-5, FLOW-18). */
-    unreachable: 'Bandcamp did not answer, so the sign-in is not checked yet.',
+    unreachable: 'Bandcamp did not answer, so wavfeed could not check your sign-in.',
     pageFailed: "Bandcamp's sign-in did not load.",
     tryAgain: 'Try again',
   },
@@ -528,34 +528,34 @@ export const copy = {
     foot: 'Sign in and your own feed replaces the sample.',
   },
   notice: {
-    signedOut: `Bandcamp signed ${thisDevice} out, so nothing new is arriving from it.`,
+    signedOut: `Bandcamp signed you out on ${thisDevice}, so your feed has stopped updating.`,
     signInAgain: 'Sign in again',
     dismiss: 'Dismiss',
   },
   /** The store build banner: build numbers, never "version". */
   update: {
     title: `A newer wavfeed is on ${store}`,
-    line: (mine: number, newest: number) => `${ThisDevice} has build ${mine}. Build ${newest} only arrives through ${store}.`,
+    line: (mine: number, newest: number) => `${ThisDevice} has build ${mine}. Update to build ${newest} in ${store}.`,
     open: `Open ${store}`,
     openHint: `Opens ${store}`,
     openFailed: `${store} did not open. Find wavfeed in the ${ios ? 'TestFlight' : 'Play Store'} app to update.`,
     hide: 'Hide until the next build',
     /** The website APK's banner, which installs the next APK itself. */
     apkTitle: 'A newer wavfeed is ready to install',
-    apkLine: (mine: number, newest: number) => `This phone has build ${mine}. Build ${newest} downloads from wavfeed.com and installs over this one, keeping everything gathered.`,
+    apkLine: (mine: number, newest: number) => `This phone has build ${mine}. Build ${newest} downloads from wavfeed.com and replaces it. Your feed stays.`,
     install: (newest: number) => `Install build ${newest}`,
     installHint: 'Downloads the new build and asks Android to install it',
     download: (newest: number) => `Download build ${newest}`,
     downloadHint: 'Opens the download in the browser',
     downloading: (percent: number) => `Downloading, ${percent}%`,
     confirm: 'Android asks you to confirm the install. Allow wavfeed to install apps if it asks.',
-    damaged: 'The download came through damaged. Try again in a moment.',
+    damaged: 'The download was damaged. Try again in a moment.',
     downloadFailed: 'The download did not finish. Try again in a moment.',
   },
   /** The launch after an update whose parser change replays the history, shown once it takes over a second (ARCH-1). */
   replay: {
     title: 'Bringing your history up to date',
-    body: 'This update reads what wavfeed gathered once more. Keep wavfeed open until it finishes.',
+    body: 'This update reads your history again. Keep wavfeed open until it finishes.',
     done: (percent: number) => `${percent}% done`,
   },
   /**
@@ -566,11 +566,11 @@ export const copy = {
   failed: {
     screenTitle: 'This screen did not load',
     screenBody: 'Trying again usually helps. The other tabs still work.',
-    appTitle: 'wavfeed could not show this',
+    appTitle: 'wavfeed did not load',
     appBody: 'Trying again usually helps. If it keeps happening, close wavfeed and open it again.',
     tryAgain: 'Try again',
-    storeTitle: `${ThisDevice} could not open what wavfeed gathered.`,
-    storeBody: 'Try again once. If it fails the same way, send a report so a person can look, or start over with an empty feed.',
+    storeTitle: 'wavfeed could not open your feed',
+    storeBody: 'Try again once. If it still fails, send a report so I can look into it, or start over with an empty feed.',
     sendReport: 'Send a report by email',
     reportSubject: 'wavfeed could not open',
     /** The cause is the Error Report's scrubbed name and message, in a mail the person reads before sending. */
@@ -583,9 +583,9 @@ export const copy = {
       ])}`,
     startOver: 'Start over',
     startOverTitle: `Start over on ${thisDevice}?`,
-    startOverBody: `Everything wavfeed gathered leaves ${thisDevice}, and it opens on its first screen. Bandcamp is not touched.`,
+    startOverBody: `This deletes everything wavfeed gathered on ${thisDevice} and takes you back to the first screen. Bandcamp is not touched.`,
     startOverConfirm: 'Start over',
-    startOverFailed: 'That did not work either. Close wavfeed, open it again, then start over once more.',
+    startOverFailed: 'That did not work either. Close and reopen wavfeed, then press Start over again.',
     cancel: 'Cancel',
   },
   /** Dev builds only, never a release screen: the author's view of what the store holds (settings/index.tsx). */
