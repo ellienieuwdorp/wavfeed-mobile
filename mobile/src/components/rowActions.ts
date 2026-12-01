@@ -20,6 +20,11 @@ export type SpokenActions = {
 
 export const PLAY_ACTION = 'play';
 
+/** The menu's first item, Pause while its Release is the one playing, else Play. */
+export function playAction(pause: boolean, run: () => void): RowAction {
+  return { key: PLAY_ACTION, label: pause ? copy.rowMenu.pause : copy.rowMenu.play, enabled: true, run };
+}
+
 /** `openFans` is Bought by's press, offered only when `fans` names someone. */
 export function spokenActions<Fan>(actions: readonly RowAction[], fans: readonly Fan[], openFans: (fans: readonly Fan[]) => void): SpokenActions {
   const boughtBy: RowAction[] = fans.length === 0 ? [] : [{ key: 'bought_by', label: copy.boughtBy.title, enabled: true, run: () => openFans(fans) }];

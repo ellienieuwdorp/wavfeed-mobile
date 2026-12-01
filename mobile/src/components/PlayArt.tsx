@@ -19,8 +19,7 @@ import { Artwork } from './Artwork';
 import { Glyph, type GlyphName } from './Glyph';
 import { showsPause } from './player/MiniPlayer';
 import { usePlayer, usePlayerRelease } from './player/playerState';
-import type { PlayableRelease } from '../player/transport';
-import { playableItemType, usePlay, type RowRelease } from './playable';
+import { isCurrent, usePlay, type RowRelease } from './playable';
 import { useSpokenActions, type OpenMenu } from './RowMenu';
 import { useTakenBySwipe } from './WishlistSwipe';
 
@@ -59,10 +58,6 @@ type Props = {
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
 };
-
-function isCurrent(current: PlayableRelease | null, release: RowRelease): boolean {
-  return current !== null && current.itemId === release.itemId && current.itemType === playableItemType(release.itemType);
-}
 
 /**
  * A mark on the art's bottom-left corner, or its top-left one; the day reads in capitals as on a row. On

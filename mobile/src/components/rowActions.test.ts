@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { copy } from '../copy';
-import { heardRow, heardWishlist, PLAY_ACTION, spokenActions, type RowAction } from './rowActions';
+import { heardRow, heardWishlist, PLAY_ACTION, playAction, spokenActions, type RowAction } from './rowActions';
 
 function menu(ran: string[], enabled: Partial<Record<string, boolean>> = {}): RowAction[] {
   const item = (key: string, label: string): RowAction => ({ key, label, enabled: enabled[key] ?? true, run: () => ran.push(key) });
@@ -15,6 +15,17 @@ function menu(ran: string[], enabled: Partial<Record<string, boolean>> = {}): Ro
 }
 
 const act = (actionName: string) => ({ nativeEvent: { actionName } });
+
+test('the play item says Pause while its Release plays, else Play, and the screen reader leaves it to activation', () => {
+  const ran: string[] = [];
+  for (const [pause, label] of [[true, copy.rowMenu.pause], [false, copy.rowMenu.play]] as const) {
+    const item = playAction(pause, () => ran.push(label));
+    assert.equal(item.label, label);
+    item.run();
+    assert.deepEqual(spokenActions([item], [], () => undefined).accessibilityActions, []);
+  }
+  assert.deepEqual(ran, [copy.rowMenu.pause, copy.rowMenu.play]);
+});
 
 test('every item that takes a press is offered under its menu label, play left to the activation, Bought by last', () => {
   const opened: (readonly string[])[] = [];

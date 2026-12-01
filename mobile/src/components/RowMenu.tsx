@@ -1,5 +1,5 @@
 /**
- * The long press on anything that draws a Release (Later, and the v2 client canvas, sections 6 and 7): Play, Add to or
+ * The long press on anything that draws a Release (Later, and the v2 client canvas, sections 6 and 7): Play, or Pause on the Release playing, Add to or
  * Remove from your Bandcamp wishlist, Open on Bandcamp and Share. On iOS it is the action sheet; on Android a Material
  * dropdown menu anchored to the row, mounted only while open. The wishlist item runs the heart's own press (ADR-0016),
  * is named for the press the heart's drawn state would take, a travelling press included, and is greyed while
@@ -25,17 +25,20 @@ import type { WishlistTarget } from '@/wishlist/exchange';
 import { useMembership, useWishlistPress } from '@/wishlist/state';
 
 import { openBoughtBy } from './AvatarStack';
-import { usePlay, type RowRelease } from './playable';
-import { usePlayerActions } from './player/playerState';
-import { PLAY_ACTION, spokenActions, type RowAction, type SpokenActions } from './rowActions';
+import { isCurrent, usePlay, type RowRelease } from './playable';
+import { usePlayerActions, usePlayerRelease } from './player/playerState';
+import { playAction, spokenActions, type RowAction, type SpokenActions } from './rowActions';
 
 const ios = Platform.OS === 'ios';
 /** The row takes this for its `onLongPress`: it opens the menu. */
 export type OpenMenu = () => void;
 
-function useRowActions(release: RowRelease): readonly RowAction[] {
+/** The menu's items, its play item saying Pause when `pause`; `paused` reads that as the menu opens. */
+function useRowActions(release: RowRelease): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
   const play = usePlay();
   const { isPlaying } = usePlayerActions();
+  // The transport's Release changes only when another one plays, as PlayArt's useInTransport reads it.
+  const live = isCurrent(usePlayerRelease(), release);
   const { track } = useSharing();
   const membership = useMembership(release.itemType, release.itemId);
   const press = useWishlistPress('row_menu');
@@ -43,8 +46,8 @@ function useRowActions(release: RowRelease): readonly RowAction[] {
   const url = webUrl(release.itemUrl);
   const key = { itemType: release.itemType, itemId: release.itemId };
   const target: WishlistTarget = { ...key, release: key };
-  return [
-    { key: PLAY_ACTION, label: copy.rowMenu.play, enabled: true, run: () => play(release) },
+  const items = (pause: boolean): readonly RowAction[] => [
+    playAction(pause, () => play(release)),
     {
       key: 'wishlist',
       label: on ? copy.rowMenu.remove : copy.rowMenu.add,
@@ -72,6 +75,7 @@ function useRowActions(release: RowRelease): readonly RowAction[] {
       },
     },
   ];
+  return { items, paused: () => live && isPlaying() };
 }
 
 function showSheet(title: string, actions: readonly RowAction[]) {
@@ -82,15 +86,17 @@ function showSheet(title: string, actions: readonly RowAction[]) {
   );
 }
 
-function AnchoredMenu({ actions, children }: { actions: readonly RowAction[]; children: (open: OpenMenu) => ReactElement }) {
+function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean; children: (open: OpenMenu) => ReactElement }) {
   const { c, dark } = useTokens();
-  const [open, setOpen] = useState(false);
+  // Null while closed, else whether the Release was playing when the menu opened.
+  const [open, setOpen] = useState<boolean | null>(null);
+  const actions = open === null ? [] : items(open);
   return (
     <View>
-      {children(() => setOpen(true))}
-      {open ? (
+      {children(() => setOpen(paused()))}
+      {open !== null ? (
         <ComposeHost pointerEvents="none" style={StyleSheet.absoluteFill} colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent}>
-          <DropdownMenu expanded onDismissRequest={() => setOpen(false)} color={c.surface}>
+          <DropdownMenu expanded onDismissRequest={() => setOpen(null)} color={c.surface}>
             <DropdownMenu.Trigger>
               <Box modifiers={[fillMaxSize()]} />
             </DropdownMenu.Trigger>
@@ -101,7 +107,7 @@ function AnchoredMenu({ actions, children }: { actions: readonly RowAction[]; ch
                   enabled={a.enabled}
                   elementColors={{ textColor: c.ink, disabledTextColor: c.faint }}
                   onClick={() => {
-                    setOpen(false);
+                    setOpen(null);
                     a.run();
                   }}
                 >
@@ -161,10 +167,11 @@ type RowMenuProps = {
 };
 
 export function RowMenu({ release, boughtBy, children }: RowMenuProps) {
-  const actions = useRowActions(release);
-  const spoken = spokenActions(actions, boughtBy ?? [], openBoughtBy);
+  const { items, paused } = useRowActions(release);
+  // The screen reader leaves the play item to the control's activation, so its label does not matter there.
+  const spoken = spokenActions(items(false), boughtBy ?? [], openBoughtBy);
   const menu = ios
-    ? children(() => showSheet(release.title, actions), spoken)
-    : <AnchoredMenu actions={actions}>{(open) => children(open, spoken)}</AnchoredMenu>;
+    ? children(() => showSheet(release.title, items(paused())), spoken)
+    : <AnchoredMenu items={items} paused={paused}>{(open) => children(open, spoken)}</AnchoredMenu>;
   return <SpokenContext.Provider value={spoken}>{menu}</SpokenContext.Provider>;
 }
