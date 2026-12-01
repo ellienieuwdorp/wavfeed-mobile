@@ -15,7 +15,7 @@ import { Glyph } from '@/components/Glyph';
 import { Type } from '@/components/Type';
 import { copy } from '@/copy';
 import { playerCopy } from '@/player/copy';
-import { playerNote, playPress, type PlayableRelease } from '@/player/transport';
+import { playerNote, playPress, shownTrack, type PlayableRelease } from '@/player/transport';
 import { SCALE_CAP } from '@/theme/textSize';
 import { ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
@@ -33,8 +33,9 @@ export function playerInAccessory(): boolean {
   return ios && isLiquidGlassAvailable();
 }
 
-export function trackLine(player: Pick<Player, 'track'>, release: PlayableRelease): string {
-  return player.track === null ? release.title : playerCopy.trackTitle(player.track.trackNum, player.track.title);
+export function trackLine(player: Pick<Player, 'track' | 'tracks' | 'starting'>, release: PlayableRelease): string {
+  const track = shownTrack(player);
+  return track === null ? release.title : playerCopy.trackTitle(track.trackNum, track.title);
 }
 
 /** A loading play already shows pause, so the glyph flips once when the press lands and not again when audio starts. */
@@ -45,8 +46,8 @@ export function showsPause(player: Pick<Player, 'playing' | 'status'>): boolean 
 export type PlayControl = { enabled: boolean; pause: boolean; dim: boolean; label: string; onPress: () => void };
 
 /**
- * The play control of the mini player and the sheet (VIS-5): after an error a press asks again at the Track that failed,
- * which goes down the load path as the art's press does; only a Release with no preview is drawn dimmed.
+ * The play control of the mini player and the sheet (VIS-5): after an error a press asks again at the Track that failed
+ * or was marked, down the load path as the art's press goes; only a Release with no preview is drawn dimmed.
  */
 export function usePlayControl(): PlayControl {
   const player = usePlayer();
@@ -59,7 +60,7 @@ export function usePlayControl(): PlayControl {
     label: press === 'retry' ? playerCopy.retry : pause ? playerCopy.pause : playerCopy.play,
     onPress: () => {
       if (press === 'toggle') player.toggle();
-      else if (press === 'retry' && player.release !== null) player.play(player.release, player.track?.trackId ?? null);
+      else if (press === 'retry' && player.release !== null) player.play(player.release, shownTrack(player)?.trackId ?? null);
     },
   };
 }

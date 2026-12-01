@@ -5,8 +5,8 @@
  * Track swaps its number for a live mark in the accent, three rounded bars on iOS and Material's square equaliser on
  * Android, still while paused or under reduce motion. A Track without a stream is faint, says "no preview" and takes no
  * press; a capped one adds "preview" after its time. A Track not out yet is as faint and says nothing in that slot,
- * only its spoken label naming it. Every playable row carries the heart for its own Track and
- * plays it on a press; nothing draws while the tracklist first loads.
+ * only its spoken label naming it. Every playable row carries the heart for its own Track and plays it on a press.
+ * While a play reads its page the held tracklist draws, its starting Track as the playing row.
  */
 import { useEffect, useState } from 'react';
 import { Animated, Easing, Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -79,34 +79,32 @@ type RowProps = {
   index: number;
   current: boolean;
   playing: boolean;
-  ready: boolean;
+  pressable: boolean;
   first: boolean;
   side: number;
 };
 
-function rowLabel(track: Track, current: boolean, playing: boolean): string {
-  if (!track.out) return playerCopy.trackNotOut(track.trackNum, track.title);
-  if (!isStreamable(track)) return playerCopy.silentTrack(track.trackNum, track.title);
+function rowLabel(track: Track, live: boolean, current: boolean, playing: boolean): string {
+  if (!live) return track.out ? playerCopy.silentTrack(track.trackNum, track.title) : playerCopy.trackNotOut(track.trackNum, track.title);
   if (current && playing) return playerCopy.pauseTrack(track.trackNum, track.title);
   return playerCopy.playTrack(track.trackNum, track.title);
 }
 
 /** The trailing slot: the time, "no preview" for a Track of a Release that is out, nothing for a Track not out yet. */
 function trailing(track: Track, live: boolean): string {
-  if (!track.out) return '';
-  if (!live) return playerCopy.noPreview;
+  if (!live) return track.out ? playerCopy.noPreview : '';
   return track.duration === null ? '' : clock(track.duration);
 }
 
-function TrackRow({ release, track, index, current, playing, ready, first, side }: RowProps) {
+function TrackRow({ release, track, index, current, playing, pressable, first, side }: RowProps) {
   const { c, type } = useTokens();
   const { playAt } = usePlayerActions();
   const [down, setDown] = useState(false);
-  const live = isStreamable(track);
+  const live = current || isStreamable(track);
   const title = !live ? c.faint : current ? c.accentText : c.ink;
   const quiet = live ? c.sub : c.faint;
   const time = trailing(track, live);
-  const label = rowLabel(track, current, playing);
+  const label = rowLabel(track, live, current, playing);
   const face = { flex: 1, minWidth: 0, height: ROW, flexDirection: 'row' as const, alignItems: 'center' as const, gap: ROW_GAP, paddingLeft: side };
   const contents = (
     <>
@@ -136,12 +134,12 @@ function TrackRow({ release, track, index, current, playing, ready, first, side 
           onPress={() => playAt(index)}
           onPressIn={() => setDown(true)}
           onPressOut={() => setDown(false)}
-          disabled={!ready}
+          disabled={!pressable}
           unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={track.capped ? playerCopy.previewTail : undefined}
-          accessibilityState={{ selected: current, disabled: !ready }}
+          accessibilityState={{ selected: current, disabled: !pressable }}
           android_ripple={ripple(c.track)}
           style={face}
         >
@@ -163,9 +161,10 @@ function TrackRow({ release, track, index, current, playing, ready, first, side 
 
 export function Tracklist({ release, side, top }: { release: PlayableRelease; side: number; top: number }) {
   const { c } = useTokens();
-  const { tracks, index, status, playing } = usePlayer();
+  const { tracks, index, starting, status, playing } = usePlayer();
   if (tracks.length === 0) return null;
-  const ready = status === 'ready';
+  const pressable = status === 'ready' || status === 'loading';
+  const marked = index ?? starting;
   return (
     <View style={{ marginTop: top }}>
       <Type
@@ -181,9 +180,9 @@ export function Tracklist({ release, side, top }: { release: PlayableRelease; si
           release={release}
           track={track}
           index={i}
-          current={i === index}
+          current={i === marked}
           playing={playing && i === index}
-          ready={ready}
+          pressable={pressable}
           first={i === 0}
           side={side}
         />
