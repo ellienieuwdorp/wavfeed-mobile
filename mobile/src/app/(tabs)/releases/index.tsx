@@ -22,7 +22,7 @@ import type { RowRelease } from '@/components/playable';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { UpcomingShelf, type ShelfCard } from '@/components/UpcomingShelf';
-import { useWeekBands, WeekHead, WeekRow } from '@/components/WeekHead';
+import { useWeekBands, WeekHead } from '@/components/WeekHead';
 import { copy, dayLabel, onDayPhrase, outOnPhrase } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { filterNewReleases } from '@/domain/releaseFilter';
@@ -63,9 +63,9 @@ function render({ item }: { item: Item }) {
     case 'gap':
       return <GapRow text={item.text} />;
     case 'release':
-      return <WeekRow first={item.first} last={!item.rule}><ReleaseRow release={item.release} day={null} heardDay={item.heardDay} buyers={item.release.buyers} rule={item.rule} /></WeekRow>;
+      return <ReleaseRow release={item.release} day={null} heardDay={item.heardDay} buyers={item.release.buyers} rule={item.rule} first={item.first} last={!item.rule} />;
     case 'drop':
-      return <WeekRow first={item.first} last={!item.rule}><ReleaseRow release={item.release} day={null} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} from={item.from} rule={item.rule} /></WeekRow>;
+      return <ReleaseRow release={item.release} day={null} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} from={item.from} rule={item.rule} first={item.first} last={!item.rule} />;
   }
 }
 

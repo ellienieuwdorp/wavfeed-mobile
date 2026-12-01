@@ -40,8 +40,6 @@ const FILL_TO = FILL_STEPS.map((at) => 1 - (1 - at) ** 2);
 const NO_BAND = 1e6;
 /** Taller than any bar; the fill is this high and slid up so its bottom edge meets the bar's. */
 const FILL_SPAN = 400;
-/** The room a week's first and last rows add beside its bands, so the 6 a row leaves round its art grows to 12. */
-const WEEK_AIR = 6;
 
 export function WeekHead({ week, range }: { week: string; range?: string }) {
   const { c, type } = useTokens();
@@ -61,12 +59,6 @@ export function WeekHead({ week, range }: { week: string; range?: string }) {
       ) : null}
     </View>
   );
-}
-
-/** A row of a week, WEEK_AIR clear of its band when `first` and of the next band when `last`. */
-export function WeekRow({ first, last, children }: { first: boolean; last: boolean; children: ReactNode }) {
-  if (!first && !last) return children;
-  return <View style={{ paddingTop: first ? WEEK_AIR : 0, paddingBottom: last ? WEEK_AIR : 0 }}>{children}</View>;
 }
 
 /** What ScrollView hands its sticky header (ScrollView.js): the scroll offset, the header's layout and the next one's. */

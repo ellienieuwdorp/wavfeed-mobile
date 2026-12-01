@@ -29,6 +29,8 @@ const ART = 56;
 const GAP = ios ? 12 : 16;
 /** The 56 art with 6pt above and below it on iOS, 8dp on Android; a row with the day line or a larger text grows. */
 const MIN_HEIGHT = ios ? 68 : 72;
+/** The room a week's first and last rows add beside its bands, so the 6 a row leaves round its art grows to 12. */
+const WEEK_AIR = 6;
 const TRAILING = 16;
 /** A row's faces: 24pt discs, three then "+N" (the author's request of 2026-10-15). */
 const FACE = 24;
@@ -59,6 +61,9 @@ type RowProps = {
   from?: string | null;
   /** The iOS hairline under the row; false above a week head or anything else that is not a row. */
   rule: boolean;
+  /** A week's first and last row: WEEK_AIR more beside the band, inside the row, so its lights and presses reach it. */
+  first?: boolean;
+  last?: boolean;
 };
 
 /**
@@ -92,7 +97,7 @@ function SpokenRow({ release, heard, onActivate, actions, style, children }: Spo
 }
 
 /** Android's body as one TalkBack button saying the whole row, the menu's items as its actions. */
-function TalkBackBody({ release, heard, actions, onPress, onLongPress, children }: { release: RowRelease; heard: HeardRow; actions: SpokenActions; onPress: () => void; onLongPress: () => void; children: ReactNode }) {
+function TalkBackBody({ release, heard, actions, onPress, onLongPress, style, children }: { release: RowRelease; heard: HeardRow; actions: SpokenActions; onPress: () => void; onLongPress: () => void; style: ViewStyle; children: ReactNode }) {
   const { c } = useTokens();
   const { label, watch } = useHeard(release, heard);
   const taken = useTakenBySwipe();
@@ -108,7 +113,7 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, children 
       accessibilityLabel={label}
       {...actions}
       android_ripple={ripple(c.track)}
-      style={BODY}
+      style={style}
     >
       {watch}
       {children}
@@ -117,7 +122,7 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, children 
 }
 
 /** iOS's body, the text column: a press plays unless the row's swipe took the touch, and it lights the row. */
-function IosBody({ onPress, onLongPress, onPressIn, onPressOut, children }: { onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; children: ReactNode }) {
+function IosBody({ onPress, onLongPress, onPressIn, onPressOut, style, children }: { onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; style: ViewStyle; children: ReactNode }) {
   const taken = useTakenBySwipe();
   return (
     <Pressable
@@ -130,17 +135,18 @@ function IosBody({ onPress, onLongPress, onPressIn, onPressOut, children }: { on
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       hitSlop={{ left: GAP }}
       accessible={false}
-      style={BODY}
+      style={style}
     >
       {children}
     </Pressable>
   );
 }
 
-/** The art's press area is the row's full height, the art centred in it, so no strip above or below it is dead. */
+/** The art's press area is the row's full height, air included, the art centred in the rest, so no strip is dead. */
 const ART_COLUMN: ViewStyle = { alignSelf: 'stretch', justifyContent: 'center' };
 
-const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center', gap: 1, paddingVertical: 6 };
+const BODY_PAD = 6;
+const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center', gap: 1 };
 const TEXT_AND_FACES: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 8 };
 const TEXT: ViewStyle = { flex: 1, minWidth: 0, gap: 2 };
 
@@ -171,7 +177,7 @@ const styles = StyleSheet.create({
  * Memoised: a list hands its rows the view's own Release objects and plain values, so when a filter change rebuilds the
  * list's items a row still standing skips its render (the author's request of 2026-10-14).
  */
-export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule }: RowProps) {
+export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule, first = false, last = false }: RowProps) {
   const { c, type } = useTokens();
   const play = usePlay();
   const { width } = useWindowDimensions();
@@ -205,7 +211,11 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
       </View>
     </>
   );
-  const row: ViewStyle = { flexDirection: 'row', alignItems: 'center', minHeight: MIN_HEIGHT, paddingLeft: type.gutter, paddingRight: TRAILING, gap: GAP };
+  const top = first ? WEEK_AIR : 0;
+  const bottom = last ? WEEK_AIR : 0;
+  const row: ViewStyle = { flexDirection: 'row', alignItems: 'center', minHeight: MIN_HEIGHT + top + bottom, paddingLeft: type.gutter, paddingRight: TRAILING, gap: GAP };
+  const artColumn: ViewStyle = { ...ART_COLUMN, paddingTop: top, paddingBottom: bottom };
+  const body: ViewStyle = { ...BODY, paddingTop: BODY_PAD + top, paddingBottom: BODY_PAD + bottom };
   return (
     <RowMenu release={release} boughtBy={buyers}>
       {(openMenu, actions) => {
@@ -219,7 +229,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
             spoken={count === null ? undefined : spokenFacts([count, heardDay])}
             badge={badge}
             hitSlop={{ left: type.gutter }}
-            style={ART_COLUMN}
+            style={artColumn}
           />
         );
         if (!ios) {
@@ -228,7 +238,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
               <View style={row}>
                 <RowLight release={release} rule={rule} />
                 {art}
-                <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu}>
+                <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} style={body}>
                   {lines}
                 </TalkBackBody>
               </View>
@@ -241,7 +251,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
               <RowLight release={release} rule={rule} />
               <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }, lit]} />
               {art}
-              <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut}>
+              <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
                 {lines}
               </IosBody>
             </SpokenRow>
