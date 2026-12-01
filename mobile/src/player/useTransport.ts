@@ -120,6 +120,8 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
   const stateRef = useRef<TransportState>(IDLE);
   const depsRef = useRef(deps);
   const loadRef = useRef(0);
+  /** Withdraws the running load's page request, for a newer load and `forget`. */
+  const loadAbort = useRef<AbortController | null>(null);
   const wantedTrackRef = useRef<string | null>(null);
   const quietUntil = useRef(0);
   const lockActive = useRef(false);
@@ -191,6 +193,9 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
     async (release: PlayableRelease, wantedTrackId: string | null, force: boolean, pressedOn?: Screen) => {
       loadRef.current += 1;
       const token = loadRef.current;
+      loadAbort.current?.abort();
+      const controller = new AbortController();
+      loadAbort.current = controller;
       const before = stateRef.current;
       const resume = resumeStart.current;
       const resuming = resume !== null && isSameRelease(resume.release, release) && (wantedTrackId === null || wantedTrackId === resume.trackId);
@@ -209,12 +214,12 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       audio.pause();
       apply({ ...IDLE, release, status: 'loading', tracks: kept });
       setClock(ZERO);
-      let tracklist = await loadTracklist(depsRef.current, release, force).catch(() => null);
+      let tracklist = await loadTracklist(depsRef.current, release, force, controller.signal).catch(() => null);
       if (loadRef.current !== token) return;
       if (tracklist !== null && !force && wantedTrackRef.current !== null &&
         !tracklist.tracks.some((track) => track.trackId === wantedTrackRef.current && isStreamable(track))) {
         // A pending Drop target can outgrow the first page; read fresh once under this load's token.
-        tracklist = await loadTracklist(depsRef.current, release, true).catch(() => null);
+        tracklist = await loadTracklist(depsRef.current, release, true, controller.signal).catch(() => null);
         if (loadRef.current !== token) return;
       }
       if (tracklist === null) {
@@ -426,6 +431,8 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
   const forget = useCallback(() => {
     if (stateRef.current.release === null) return;
     loadRef.current += 1;
+    loadAbort.current?.abort();
+    loadAbort.current = null;
     resumeStart.current = null;
     startSeek.current = null;
     seekingTo.current = null;
