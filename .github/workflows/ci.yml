@@ -50,8 +50,5 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      # oxlint, tsgolint and knip from dev/lint's lockfile; check.sh reads them from there.
-      - name: Install dev/lint
-        run: npm ci --no-audit --no-fund
-        working-directory: dev/lint
+      # --ci installs mobile/ and dev/lint/ from their lockfiles itself.
       - run: dev/check.sh --ci mobile
