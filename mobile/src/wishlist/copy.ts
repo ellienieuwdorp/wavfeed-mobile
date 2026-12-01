@@ -10,9 +10,9 @@ export const wishlistCopy = {
   /** An album's heart names it as one, so a title Track's row reads apart from it. */
   album: (title: string) => `the album ${title}`,
   notice: {
-    loggedOut: `Bandcamp no longer accepts the sign-in on ${thisDevice}, so that didn't reach your wishlist.`,
-    notSignedIn: `Bandcamp isn't signed in on ${thisDevice}, so that didn't reach your wishlist.`,
-    unreachable: "Bandcamp didn't answer. That didn't reach your wishlist, try again in a bit.",
+    loggedOut: `Bandcamp signed you out on ${thisDevice}, so that didn't reach your wishlist.`,
+    notSignedIn: `You aren't signed in to Bandcamp on ${thisDevice}, so that didn't reach your wishlist.`,
+    unreachable: "Bandcamp didn't answer, so that didn't reach your wishlist. Try again in a bit.",
     rejected: 'Bandcamp turned that one down. Open the release on Bandcamp to wishlist it there.',
     /** Bandcamp's own reason, the words its site would show in its error note. */
     rejectedSaying: (reason: string) => `Bandcamp turned that one down: ${reason}`,
