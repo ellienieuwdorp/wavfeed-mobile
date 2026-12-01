@@ -4,7 +4,7 @@
  * here (which sends `store_removed` first while sharing is on), and a feedback mail beside the privacy page (guideline
  * 5.1.1(i)). Every foot is two sentences at most, with the code in bold and a copy button (CodeFoot.tsx). Android
  * draws the status as one list item and its actions as Material buttons; a development build adds the store's facts
- * under the custody line. The Demo shows as a sample with Sign in and no account card or Sign out.
+ * under the version, apart from the tester-facing feet. The Demo shows as a sample with Sign in and no account card or Sign out.
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
@@ -265,7 +265,6 @@ export default function Settings() {
           </ButtonRow>
         </>
       )}
-      <GroupFoot text={heldLine(facts, gather.lastError)} />
       {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
 
       {usage.canSend && usage.loaded ? (
@@ -317,6 +316,7 @@ export default function Settings() {
         />
       </Group>
       <GroupFoot text={s.version(version.version, version.build)} />
+      <GroupFoot text={heldLine(facts, gather.lastError)} />
     </ScrollView>
   );
 }
