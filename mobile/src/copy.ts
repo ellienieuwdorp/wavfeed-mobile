@@ -332,6 +332,7 @@ function nothingNamed(min: number | null, tags: readonly string[]): string {
 /** One address for feedback and erasure requests, the privacy page's. */
 export const FEEDBACK_ADDRESS = 'hi@wavfeed.com';
 export const PRIVACY_URL = 'https://wavfeed.com/privacy.html';
+export const TERMS_URL = 'https://wavfeed.com/terms.html';
 /** The privacy page's section on counts, where the ask's link lands: what is sent and what is never sent. */
 export const PRIVACY_COUNTS_URL = `${PRIVACY_URL}#counts`;
 
@@ -481,6 +482,7 @@ export const copy = {
     /** Under the switch when an off did not land (review SEC-2); proposed, DESIGN-UI section 8. */
     turnOffFailed: 'Sharing is still on. Try again in a moment.',
     privacy: 'Privacy',
+    terms: 'Terms',
     feedback: 'Send feedback',
     feedbackSubject: 'wavfeed feedback',
     feedbackBody: (facts: FeedbackFacts) =>
