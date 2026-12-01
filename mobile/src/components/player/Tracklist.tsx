@@ -1,6 +1,7 @@
 /**
  * The player sheet's tracklist (DESIGN-UI sections 10 and 12): a "Tracks" head and one fixed-height row per
- * Track of the Release in the transport, the number in tabular figures, the title and the m:ss trailing. The playing
+ * Track of the Release in the transport, the number in tabular figures, the title and the m:ss trailing; the title
+ * grows to the row cap and the number and time keep their size in the fixed row (DESIGN-UI section 7). The playing
  * Track swaps its number for a live mark in the accent, three rounded bars on iOS and Material's square equaliser on
  * Android, still while paused or under reduce motion. A Track without a stream is faint, says "no preview" and takes no
  * press; a capped one adds "preview" after its time. A Track not out yet is as faint and says nothing in that slot,
@@ -8,9 +9,10 @@
  * plays it on a press; nothing draws while the tracklist first loads.
  */
 import { useEffect, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { Heart } from '@/components/Heart';
+import { Type } from '@/components/Type';
 import { sep } from '@/copy';
 import type { Track } from '@/domain/views';
 import { playerCopy } from '@/player/copy';
@@ -24,11 +26,11 @@ import { clock, usePlayer, usePlayerActions } from './playerState';
 const ios = Platform.OS === 'ios';
 
 export const ROW = ios ? 52 : 56;
-const HEAD_TOP = ios ? 12 : 16;
+const HEAD_TOP = ios ? 8 : 16;
 const HEAD_BOTTOM = 4;
 /** The "Tracks" head's padding and its line at the default text size, which the player sheet counts when it sizes the art. */
 export const TRACKS_HEAD_PAD = HEAD_TOP + HEAD_BOTTOM;
-export const TRACKS_HEAD_LINE = ios ? 25 : 24;
+export const TRACKS_HEAD_LINE = ios ? 22 : 24;
 const NUMBER = ios ? 28 : 32;
 const ROW_GAP = ios ? 12 : 16;
 const BAR_HEIGHT = ios ? 14 : 16;
@@ -112,16 +114,16 @@ function TrackRow({ release, track, index, current, playing, ready, first, side 
         {current ? (
           <LiveMark playing={playing} colour={c.accent} />
         ) : (
-          <Text style={{ fontSize: ios ? 15 : 14, color: quiet, fontVariant: tabular }}>{track.trackNum}</Text>
+          <Type scale="fixed" style={{ fontSize: ios ? 15 : 14, color: quiet, fontVariant: tabular }}>{track.trackNum}</Type>
         )}
       </View>
-      <Text numberOfLines={1} style={{ flex: 1, fontSize: type.rowTitle, lineHeight: type.rowTitleLine, color: title }}>
+      <Type scale="row" numberOfLines={1} style={{ flex: 1, fontSize: type.rowTitle, lineHeight: type.rowTitleLine, color: title }}>
         {track.title}
-      </Text>
-      <Text numberOfLines={1} style={{ fontSize: ios ? 13 : 14, color: quiet, fontVariant: tabular }}>
+      </Type>
+      <Type scale="fixed" numberOfLines={1} style={{ fontSize: ios ? 13 : 14, color: quiet, fontVariant: tabular }}>
         {time}
-        {live && track.capped ? <Text style={{ fontSize: ios ? 11 : 12, color: c.faint }}>{sep + playerCopy.preview}</Text> : null}
-      </Text>
+        {live && track.capped ? <Type scale="fixed" style={{ color: c.faint }}>{sep + playerCopy.preview}</Type> : null}
+      </Type>
     </>
   );
   return (
@@ -159,19 +161,20 @@ function TrackRow({ release, track, index, current, playing, ready, first, side 
   );
 }
 
-export function Tracklist({ release, side }: { release: PlayableRelease; side: number }) {
+export function Tracklist({ release, side, top }: { release: PlayableRelease; side: number; top: number }) {
   const { c } = useTokens();
   const { tracks, index, status, playing } = usePlayer();
   if (tracks.length === 0) return null;
   const ready = status === 'ready';
   return (
-    <View>
-      <Text
+    <View style={{ marginTop: top }}>
+      <Type
+        scale="head"
         accessibilityRole="header"
-        style={{ fontSize: ios ? 20 : 16, lineHeight: TRACKS_HEAD_LINE, fontWeight: ios ? '700' : '500', color: c.ink, paddingTop: HEAD_TOP, paddingBottom: HEAD_BOTTOM }}
+        style={{ fontSize: ios ? 17 : 16, lineHeight: TRACKS_HEAD_LINE, fontWeight: ios ? '600' : '500', color: c.ink, paddingTop: HEAD_TOP, paddingBottom: HEAD_BOTTOM }}
       >
         {playerCopy.tracks}
-      </Text>
+      </Type>
       {tracks.map((track, i) => (
         <TrackRow
           key={track.trackId ?? `n${track.trackNum}`}
