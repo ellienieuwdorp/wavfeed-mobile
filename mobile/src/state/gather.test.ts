@@ -5,7 +5,7 @@
  * fails the turn with no status, so it takes the retry, whose wait the mocked clock jumps; a status fails the turn
  * with no retry (ADR-0017). The app state's hooks module is stood in here, since Node cannot load its TSX; keep awake and the
  * foreground state come from test/register.mjs, and the foreground state is the one `react-native` export these tests move.
- * Each chain's Tallies are collected from the runner's `track`.
+ * Each chain's Tallies are collected from the runner's `track`, and each `setStopped` with the probes around it.
  */
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -32,7 +32,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { FAILED_RETRIES, runner, STALL_TURNS } = await import('./gather');
+const { chainStopped, FAILED_RETRIES, runner, STALL_TURNS } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string } };
 
 const START = Date.UTC(2026, 8, 25, 12, 0, 0);
@@ -49,6 +49,9 @@ let feedPage: (olderThan: number) => BandcampAnswer<FeedUpdatesPage> | Promise<B
 /** Turns whose identity probe answers after a minute, so the budget is spent before the walk. */
 let slowProbe: (turn: number) => boolean;
 let tallies: Tally[];
+/** `probe` per identity probe and `stopped:<value>` per `setStopped`, in order. */
+let events: string[];
+const stopped = () => events.filter((event) => event.startsWith('stopped:')).at(-1);
 
 const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
 const at = (): string => new Date(Date.now()).toISOString();
@@ -67,6 +70,7 @@ function servedPage(olderThan: number): BandcampAnswer<FeedUpdatesPage> {
 const session: GatherSession = {
   async probeIdentity() {
     turns += 1;
+    events.push('probe');
     if (slowProbe(turns)) mock.timers.tick(60_000);
     return identity;
   },
@@ -89,6 +93,7 @@ const app = (): RunnerDeps => ({
   setGather: () => undefined,
   invalidate: () => undefined,
   track: (tally) => tallies.push(tally),
+  setStopped: (value) => events.push(`stopped:${value}`),
 });
 
 async function gather(reason: GatherReason = 'open'): Promise<void> {
@@ -120,6 +125,7 @@ beforeEach(async () => {
   feedPage = servedPage;
   slowProbe = () => false;
   tallies = [];
+  events = [];
 });
 
 afterEach(() => {
@@ -132,6 +138,7 @@ test('a first walk longer than a dozen turns runs to its end in one sitting whil
   assert.ok(turns > 12, `took ${turns} turns`);
   assert.equal(await walkDone(), true);
   assert.equal(await walk(), null);
+  assert.equal(stopped(), 'stopped:false');
 });
 
 test('partial lists wait between automatic attempts and manual-chain continuations, but a new pull retries them', async (t) => {
@@ -179,6 +186,7 @@ test('the chain stops when the app leaves the foreground, with the walk held for
   assert.equal(turns, 3);
   assert.equal(await walkDone(), false);
   assert.ok(((await walk())?.pagesDone ?? 0) > 0);
+  assert.equal(stopped(), 'stopped:false', 'the next open resumes it');
 });
 
 test('turns that leave the walk where it was end the chain, and a turn that moves it starts the count again', async () => {
@@ -190,6 +198,20 @@ test('turns that leave the walk where it was end the chain, and a turn that move
   await gather();
   assert.equal(turns, 4 + STALL_TURNS);
   assert.equal(await walkDone(), false);
+  assert.equal(stopped(), 'stopped:true');
+});
+
+test('a chain whose turns fail unanswered stops with the walk pending, and the next chain clears that before its first turn', async () => {
+  feedPage = () => ({ kind: 'unreachable' });
+  await gather();
+  assert.equal(await walkDone(), false);
+  assert.equal(stopped(), 'stopped:true');
+  feedPage = servedPage;
+  events = [];
+  await gather('refresh');
+  assert.deepEqual(events.slice(0, 2), ['stopped:false', 'probe']);
+  assert.equal(await walkDone(), true);
+  assert.equal(stopped(), 'stopped:false');
 });
 
 test('a failed turn uses a retry only until a turn moves the walk again', async () => {
@@ -211,6 +233,7 @@ test('a sign-out from Settings mid-chain ends the chain before the next probe an
   await gather();
   assert.equal(turns, 2);
   assert.equal((await readKv<GatherState>(db, GATHER_KEY))?.pausedReason, 'not_connected');
+  assert.equal(stopped(), 'stopped:false');
 });
 
 test('a store holding the Demo runs no turn, so no probe can call it signed out', async () => {
@@ -287,8 +310,22 @@ test('a chain Bandcamp ends with a status carries the failure and its class, and
   assert.equal(finished()?.outcome, 'failed');
   assert.equal(finished()?.failure, 'bandcamp_error');
   assert.equal(finished()?.status_class, '5xx');
+  assert.equal(stopped(), 'stopped:false', 'a status asks for fewer requests, not a pull');
   tallies = [];
   await patchGather(app(), { pausedReason: 'not_connected' });
   await gather();
   assert.deepEqual(names(), []);
+});
+
+test('only a chain that stalled or failed unanswered, with the walk pending and unpaused, is stopped', () => {
+  const last = { reason: 'open', outcome: 'out_of_budget', walkPending: true, status: null, failedStep: null, feedRetried: false } as const;
+  const end = { last, turns: 3, retries: 0, cut: false, stalled: false };
+  const unanswered = { ...last, outcome: 'failed', failedStep: 'feed_page' } as const;
+  assert.equal(chainStopped({ ...end, stalled: true }, null), true);
+  assert.equal(chainStopped({ ...end, last: unanswered, retries: FAILED_RETRIES }, null), true);
+  assert.equal(chainStopped({ ...end, cut: true, stalled: true }, null), false, 'left the foreground or signed out');
+  assert.equal(chainStopped({ ...end, stalled: true }, 'logged_out'), false);
+  assert.equal(chainStopped({ ...end, last: { ...last, outcome: 'done', walkPending: false } }, null), false);
+  assert.equal(chainStopped({ ...end, last: { ...unanswered, status: 503 } }, null), false);
+  assert.equal(chainStopped(end, null), false, 'out of budget with turns still moving the walk');
 });

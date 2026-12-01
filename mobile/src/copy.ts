@@ -356,6 +356,8 @@ export const copy = {
     /** Spoken to a screen reader once, when the first walk ends or a sign-out stops it (VIS-2). */
     finished: 'Caught up on your Bandcamp history',
     paused: 'Catching up paused until you sign in again',
+    /** In the keepOpen slot once a chain has given up with the walk unfinished; a pull starts it again (DESIGN-UI section 9). */
+    stopped: 'Catching up stopped. Pull down to try again',
   },
   empty: {
     nothing: 'Nothing here yet.',

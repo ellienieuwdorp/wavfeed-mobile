@@ -1,10 +1,10 @@
 /**
  * The gather runner the app state calls: one chain of turns at a time over the store's sink, with a minute's budget
  * on open or timer and two on a pull, and the schedule's answer to whether a turn is due: always while the first walk
- * is pending or a cursor is held, else at fifteen minutes. A pending first walk chains turns while in the foreground
- * until `STALL_TURNS` in a row leave the stored walk where it was. A phone signed out from Settings holds
- * `not_connected` and runs no turn until Connect clears it, so a probe cannot turn the person's own sign-out into
- * Bandcamp's; the Demo runs none either. Each chain ends in its gather Tallies.
+ * is pending or a cursor is held, else at fifteen minutes. A pending first walk chains turns in the foreground until
+ * `STALL_TURNS` in a row leave the stored walk where it was, then shows as stopped until the next chain. A phone signed
+ * out from Settings holds `not_connected` and runs no turn until Connect clears it, so a probe cannot turn the person's
+ * own sign-out into Bandcamp's; the Demo runs none either. Each chain ends in its gather Tallies.
  */
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useCallback, useEffect } from 'react';
@@ -13,7 +13,7 @@ import { AppState as NativeAppState } from 'react-native';
 import { isDemoFan } from '@/demo/fan';
 import { dueFrom, type Due } from '@/fetcher/cadence';
 import { useGatherSchedule } from '@/fetcher/schedule';
-import type { GatherSink, GatherState, WalkState } from '@/fetcher/sink';
+import type { GatherSink, GatherState, PausedReason, WalkState } from '@/fetcher/sink';
 import { bandDetailsBreaker } from '@/fetcher/sweep';
 import { runGatherTurn, type GatherReason, type TurnSummary } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
@@ -66,6 +66,7 @@ export async function runner(reason: GatherReason, app: RunnerDeps): Promise<voi
 }
 
 async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
+  app.setStopped(false);
   if (await holdsNoTurn(app)) return;
   const sink = createGatherSink({
     ...app,
@@ -78,15 +79,18 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
   const before = await sink.readGatherState();
   const walkAtStart = await readStoredWalk(app.db);
   const openingsAtStart = bandDetailsBreaker.openings;
-  const run = await runTurns(reason, app, sink);
-  if (run === null) return;
+  const end = await runTurns(reason, app, sink);
+  if (end === null) return;
   // One `gather_finished` per chain, after `sync_run_finished` when this chain ended the first walk.
   const endedAt = Date.now();
   const after = await sink.readGatherState();
+  app.setStopped(chainStopped(end, after.pausedReason));
   const counts = await readChainCounts(app.db, new Date(startedAt));
   const facts: ChainFacts = {
     reason,
-    ...run,
+    last: end.last,
+    turns: end.turns,
+    retries: end.retries,
     startedAt,
     endedAt,
     walkAtStart,
@@ -96,21 +100,28 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
 }
 
-type ChainRun = Pick<ChainFacts, 'last' | 'turns' | 'retries'>;
+type ChainEnd = Pick<ChainFacts, 'last' | 'turns' | 'retries'> & { readonly cut: boolean; readonly stalled: boolean };
+
+/** Stalled or out of retries with the walk pending and unpaused, not `cut` by the background or a sign-out. */
+export function chainStopped(end: ChainEnd, pausedReason: PausedReason | null): boolean {
+  if (end.cut || !end.last.walkPending || pausedReason !== null) return false;
+  return end.stalled || (end.last.outcome === 'failed' && end.last.status === null);
+}
 
 /** The chain's turns, with the last one's summary and the failed-turn retries it spent; null only if none ran. */
-async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink): Promise<ChainRun | null> {
+async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink): Promise<ChainEnd | null> {
   let last: TurnSummary | null = null;
   let turns = 0;
   let retriesUsed = 0;
   let retries = 0;
   let stalled = 0;
-  const ran = (): ChainRun | null => (last === null ? null : { last, turns, retries: retriesUsed });
+  const ran = (cut = false): ChainEnd | null =>
+    last === null ? null : { last, turns, retries: retriesUsed, cut, stalled: stalled >= STALL_TURNS };
   for (let turn = 0; ; turn += 1) {
     // iOS freezes JS in the background and Android gathers in the foreground only, so a chain
     // ends when the app leaves the foreground and the schedule's 'open' wake resumes it. A sign-out from
     // Settings mid-chain ends it too, before the next probe can turn it into Bandcamp's.
-    if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app)))) return ran();
+    if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app)))) return ran(true);
     const before = await walkSpot(app.db);
     running = runGatherTurn(app.session, sink, {
       now: Date.now, reason, budgetMs: BUDGET_MS[reason],
@@ -124,8 +135,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink)
     turns += 1;
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
     app.invalidate();
-    // A chain with no count cap ends once turns stop moving the walk; a turn that moved it resets the stall run and
-    // gives the retries back.
+    // A turn that moves the walk resets the stall run and gives the retries back.
     if ((await walkSpot(app.db)) === before) stalled += 1;
     else {
       stalled = 0;
