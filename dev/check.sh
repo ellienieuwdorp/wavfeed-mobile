@@ -123,7 +123,7 @@ check_mobile() {
   # Offline, both read the installed expo's own module list: online they ask for Expo's newest patches, which move the
   # native fingerprint. The doctor is pinned and moves with the SDK.
   retry mobile env EXPO_OFFLINE=1 npx expo install --check
-  retry mobile env EXPO_OFFLINE=1 npx --yes expo-doctor@1.20.4
+  retry mobile env EXPO_OFFLINE=1 npx --yes expo-doctor@1.21.9
   # Metro bundles what tsc and node --test never do: a native-only import, an asset path, a platform file.
   run mobile npx expo export --platform ios --platform android --output-dir dist
   # The sample rig stays out of a release bundle. The first grep fails when the sentinel leaves dev/sample.ts and the
