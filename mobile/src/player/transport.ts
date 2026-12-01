@@ -3,7 +3,8 @@
  * transport may go inside one Release, what play does and says in each state, and
  * the tracklist a play starts from. The tracklist comes off the newest stored release page while that page is young
  * enough, else a fresh page fetch, sent as a press, that lands as a Raw Document before it is read back (ADR-0004); the
- * play does not wait for the Projection to fold it. No cookie goes near it: the page fetch is public.
+ * play does not wait for the Projection to fold it, and draws the held tracklist meanwhile (ADR-0015 amended
+ * 2026-12-01). No cookie goes near it: the page fetch is public.
  */
 import type { AudioMetadata } from 'expo-audio';
 import type { SQLiteDatabase } from 'expo-sqlite';
@@ -122,18 +123,33 @@ export async function fetchTracklist(
   return readTracklist(deps.db, key.itemType, key.itemId);
 }
 
-/** Null when nothing can be had; `force` skips the stored page, and a failed fetch falls back to unexpired URLs. */
-export async function loadTracklist(
+/** ADR-0015: whether a play may start off this stored page without reading it afresh. */
+export function reusable(held: ReleaseTracks): boolean {
+  return youngerThan(held, TRACKLIST_REUSE_MS);
+}
+
+/** The page read afresh; when no page comes, the held one while its URLs live (ADR-0015), else null. */
+export async function freshTracklist(
   deps: TransportDeps,
   release: PlayableRelease,
-  force: boolean,
+  held: ReleaseTracks | null,
   signal?: AbortSignal,
 ): Promise<ReleaseTracks | null> {
-  const held = await readHeldTracklist(deps, release);
-  if (held !== null && !force && youngerThan(held, TRACKLIST_REUSE_MS)) return held;
   const fetched = await fetchTracklist(deps, release, signal);
   if (fetched !== null && fetched !== 'aborted') return fetched;
   return held !== null && Date.now() < Date.parse(held.expiresAt) ? held : null;
+}
+
+/** DESIGN-UI section 10: the asked-for Track when the held page names it, else the first it streams. */
+export function startingIndex(tracks: readonly Track[], wantedTrackId: string | null): number | null {
+  const named = wantedTrackId === null ? -1 : tracks.findIndex((track) => track.trackId === wantedTrackId);
+  return named === -1 ? firstStreamableIndex(tracks) : named;
+}
+
+/** The Track the title lines, the seek line and the marked row name: the one in the transport, else the starting one. */
+export function shownTrack(player: { readonly track: Track | null; readonly tracks: readonly Track[]; readonly starting: number | null }): Track | null {
+  if (player.track !== null) return player.track;
+  return player.starting === null ? null : (player.tracks[player.starting] ?? null);
 }
 
 export function lockScreenMetadata(release: PlayableRelease, track: Track): AudioMetadata {

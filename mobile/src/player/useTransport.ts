@@ -5,13 +5,13 @@
  * next or previous in expo-audio 57. Position ticks live in their own value so the tab bar does not re-render four
  * times a second. Starts, mid-Track deaths and listening go to `track` (`src/tally/actions.ts`). `restore` sets the
  * last Release paused with no stream, audio session or lock screen until a press, which rereads an expired page
- * (`resume.ts`).
+ * (`resume.ts`). A fresh read draws the held tracklist, which presses re-aim and nothing plays (DESIGN-UI section 10).
  */
 import { setAudioModeAsync, useAudioPlayer, type AudioPlayer, type AudioStatus } from 'expo-audio';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
-import type { Track } from '@/domain/views';
+import type { ReleaseTracks, Track } from '@/domain/views';
 import { listenStep, playbackStarted, type Listening, type PlayerChange, type PlayResult } from '@/tally/actions';
 import type { Screen, Tally } from '@/tally/catalogue';
 
@@ -19,12 +19,15 @@ import type { Resume } from './resume';
 import { startAt, startAudio } from './start';
 import {
   firstStreamableIndex,
+  freshTracklist,
   isSameRelease,
   isStreamable,
-  loadTracklist,
   lockScreenMetadata,
   nextStreamableIndex,
   previousStreamableIndex,
+  readHeldTracklist,
+  reusable,
+  startingIndex,
   type PlayableRelease,
   type PlayerStatus,
   type TransportDeps,
@@ -35,6 +38,7 @@ type TransportState = {
   readonly status: PlayerStatus;
   readonly tracks: readonly Track[];
   readonly index: number | null;
+  readonly starting: number | null;
   readonly playing: boolean;
   readonly expiresAt: number;
   readonly bandId: string | null;
@@ -45,9 +49,11 @@ export type Transport = {
   readonly status: PlayerStatus;
   /** The Track in the transport; null while loading, when nothing can play, and at rest after the last one. */
   readonly track: Track | null;
-  /** The Release's tracklist, empty while it first loads and when it failed; kept through a reload of the same Release. */
+  /** The Release's tracklist; the held one while a play reads its page and after that read failed. */
   readonly tracks: readonly Track[];
   readonly index: number | null;
+  /** The marked starting Track in the held tracklist (DESIGN-UI section 10); drawn, never played, so `track` stays null. */
+  readonly starting: number | null;
   readonly playing: boolean;
   /** The Page the playing Release belongs to, which a wishlist write for its Track has to name (ADR-0016). */
   readonly bandId: string | null;
@@ -80,7 +86,7 @@ export type PlayerClock = { readonly position: number; readonly duration: number
 /** Where a restored Release starts: its Track (null for one at rest) and the position in it. */
 type ResumeStart = { readonly release: PlayableRelease; readonly trackId: string | null; readonly at: number };
 
-const IDLE: TransportState = { release: null, status: 'idle', tracks: [], index: null, playing: false, expiresAt: 0, bandId: null };
+const IDLE: TransportState = { release: null, status: 'idle', tracks: [], index: null, starting: null, playing: false, expiresAt: 0, bandId: null };
 const ZERO: PlayerClock = { position: 0, duration: 0 };
 const UPDATE_INTERVAL_MS = 250;
 /** Status events already queued when a control is pressed still describe the moment before it. */
@@ -93,6 +99,10 @@ function expired(from: TransportState): boolean {
 function durationOf(status: AudioStatus | null, track: Track | undefined): number {
   if (status !== null && status.duration > 0) return status.duration;
   return track?.duration ?? 0;
+}
+
+function resumeAt(resume: ResumeStart | null, track: Track | undefined): number {
+  return resume !== null && track !== undefined && resume.trackId === track.trackId ? resume.at : 0;
 }
 
 function releaseKey(release: PlayableRelease): string {
@@ -178,7 +188,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       // A refused start opens the listen too, and the paused state applied below settles it.
       listen({ kind: 'start', release: releaseKey(from.release) });
       // The rig's streams are made up, so sample mode plays the state and never the audio.
-      const start = startAt(SAMPLE_MODE ? null : audio, from, index, track.streamUrl, at);
+      const start = startAt(SAMPLE_MODE ? null : audio, { ...from, starting: null }, index, track.streamUrl, at);
       // AVPlayer can drop a seek sent before the stream loads; the first loaded status checks it landed.
       if (at > 0 && !SAMPLE_MODE) startSeek.current = at;
       apply(start.next);
@@ -187,6 +197,17 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       return start.result;
     },
     [apply, audio, listen, quiet],
+  );
+
+  /** Draws the held tracklist of a load, marking its starting Track and where it starts (DESIGN-UI section 10). */
+  const hold = useCallback(
+    (release: PlayableRelease, tracks: readonly Track[], bandId: string | null) => {
+      const starting = startingIndex(tracks, wantedTrackRef.current);
+      const track = starting === null ? undefined : tracks[starting];
+      apply({ ...IDLE, release, status: 'loading', tracks, starting, bandId });
+      setClock(track === undefined ? ZERO : { position: resumeAt(resumeStart.current, track), duration: durationOf(null, track) });
+    },
+    [apply],
   );
 
   const loadAndStart = useCallback(
@@ -202,28 +223,31 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       if (!resuming) resumeStart.current = null;
       wantedTrackRef.current = resuming && wantedTrackId === null ? resume.trackId : wantedTrackId;
       const same = before.release !== null && isSameRelease(before.release, release);
-      const kept = force && same ? before.tracks : [];
       const startedAt = Date.now();
       const screen = pressedOn ?? depsRef.current.screen();
       // A reload of the Release already in the transport, after an error or once its stream URLs expired, is a retry;
       // the first press on a restored Release is not, expired or not.
       const retried = same && !(before.status === 'ready' && resume !== null);
       const started = (result: PlayResult) => depsRef.current.track(playbackStarted(result, Date.now() - startedAt, screen, retried));
+      const fresh = (held: ReleaseTracks | null) => freshTracklist(depsRef.current, release, held, controller.signal).catch(() => null);
       listen({ kind: 'load', release: releaseKey(release) });
       quiet();
       audio.pause();
-      apply({ ...IDLE, release, status: 'loading', tracks: kept });
-      setClock(ZERO);
-      let tracklist = await loadTracklist(depsRef.current, release, force, controller.signal).catch(() => null);
+      hold(release, same ? before.tracks : [], same ? before.bandId : null);
+      const held = await readHeldTracklist(depsRef.current, release).catch(() => null);
+      if (loadRef.current !== token) return;
+      if (held !== null) hold(release, held.tracks, held.bandId);
+      let tracklist = held !== null && !force && reusable(held) ? held : await fresh(held);
       if (loadRef.current !== token) return;
       if (tracklist !== null && !force && wantedTrackRef.current !== null &&
         !tracklist.tracks.some((track) => track.trackId === wantedTrackRef.current && isStreamable(track))) {
         // A pending Drop target can outgrow the first page; read fresh once under this load's token.
-        tracklist = await loadTracklist(depsRef.current, release, true, controller.signal).catch(() => null);
+        hold(release, tracklist.tracks, tracklist.bandId);
+        tracklist = await fresh(tracklist);
         if (loadRef.current !== token) return;
       }
       if (tracklist === null) {
-        apply({ ...IDLE, release, status: 'error' });
+        apply({ ...stateRef.current, status: 'error' });
         started('error');
         return;
       }
@@ -235,22 +259,34 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
         status: 'ready',
         tracks: tracklist.tracks,
         index: null,
+        starting: null,
         playing: false,
         expiresAt: Number.isNaN(expiresAt) ? 0 : expiresAt,
         bandId: tracklist.bandId,
       };
       if (index === null) {
         apply({ ...loaded, status: 'unplayable' });
+        setClock(ZERO);
         started('unplayable');
       } else {
         // A restored Track starts where it was left; any other Track starts from its beginning.
-        const held = resumeStart.current;
-        const at = held !== null && held.trackId === tracklist.tracks[index]?.trackId ? held.at : 0;
-        const result = beginPlayback(loaded, index, at);
+        const result = beginPlayback(loaded, index, resumeAt(resumeStart.current, tracklist.tracks[index]));
         if (result !== null) started(result);
       }
     },
-    [apply, audio, beginPlayback, listen, quiet],
+    [apply, audio, beginPlayback, hold, listen, quiet],
+  );
+
+  /** A press while a load runs makes `trackId` the asked-for Track, with no second read (DESIGN-UI section 10). */
+  const reaim = useCallback(
+    (trackId: string) => {
+      const from = stateRef.current;
+      if (from.status !== 'loading' || from.release === null) return;
+      wantedTrackRef.current = trackId;
+      if (resumeStart.current !== null && resumeStart.current.trackId !== trackId) resumeStart.current = null;
+      hold(from.release, from.tracks, from.bandId);
+    },
+    [hold],
   );
 
   /** Starts the Track at `index`, answering as `beginPlayback` does; null too when expired URLs send it to a reload. */
@@ -296,7 +332,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       if (from.release !== null && isSameRelease(from.release, release)) {
         if (from.status === 'loading') {
           // The active load starts the latest explicit Drop target; an ordinary art press keeps it.
-          if (wantedTrackId !== null) wantedTrackRef.current = wantedTrackId;
+          if (wantedTrackId !== null) reaim(wantedTrackId);
           return;
         }
         if (from.status === 'ready') {
@@ -312,30 +348,37 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       }
       void loadAndStart(release, wantedTrackId, false, screen);
     },
-    [loadAndStart, startTrack, toggle],
+    [loadAndStart, reaim, startTrack, toggle],
   );
 
   const playAt = useCallback(
     (index: number) => {
       const from = stateRef.current;
+      const track = from.tracks[index];
+      if (from.status === 'loading' && index !== from.starting && track?.trackId != null && isStreamable(track)) reaim(track.trackId);
       if (from.status !== 'ready') return;
       if (from.index === index) toggle();
       else startTrack(index);
     },
-    [startTrack, toggle],
+    [reaim, startTrack, toggle],
   );
 
-  const next = useCallback(() => {
-    const from = stateRef.current;
-    const to = from.index === null ? null : nextStreamableIndex(from.tracks, from.index);
-    if (to !== null) startTrack(to);
-  }, [startTrack]);
+  const skip = useCallback(
+    (towards: (tracks: readonly Track[], from: number) => number | null) => {
+      const from = stateRef.current;
+      const loading = from.status === 'loading';
+      const at = loading ? from.starting : from.index;
+      const to = at === null ? null : towards(from.tracks, at);
+      if (to === null) return;
+      const trackId = from.tracks[to]?.trackId ?? null;
+      if (!loading) startTrack(to);
+      else if (trackId !== null) reaim(trackId);
+    },
+    [reaim, startTrack],
+  );
 
-  const previous = useCallback(() => {
-    const from = stateRef.current;
-    const to = from.index === null ? null : previousStreamableIndex(from.tracks, from.index);
-    if (to !== null) startTrack(to);
-  }, [startTrack]);
+  const next = useCallback(() => skip(nextStreamableIndex), [skip]);
+  const previous = useCallback(() => skip(previousStreamableIndex), [skip]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -419,6 +462,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
         status: 'ready',
         tracks: resume.tracklist.tracks,
         index: resume.index,
+        starting: null,
         playing: false,
         expiresAt: Number.isNaN(expiresAt) ? 0 : expiresAt,
         bandId: resume.tracklist.bandId,
@@ -451,6 +495,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
   }, [apply, audio, quiet]);
 
   const track = state.index === null ? null : (state.tracks[state.index] ?? null);
+  const skipFrom = state.status === 'ready' ? state.index : state.status === 'loading' ? state.starting : null;
   const transport = useMemo<Transport>(
     () => ({
       release: state.release,
@@ -458,10 +503,11 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       track,
       tracks: state.tracks,
       index: state.index,
+      starting: state.starting,
       playing: state.playing,
       bandId: state.bandId,
-      canPrevious: state.index !== null && previousStreamableIndex(state.tracks, state.index) !== null,
-      canNext: state.index !== null && nextStreamableIndex(state.tracks, state.index) !== null,
+      canPrevious: skipFrom !== null && previousStreamableIndex(state.tracks, skipFrom) !== null,
+      canNext: skipFrom !== null && nextStreamableIndex(state.tracks, skipFrom) !== null,
       play,
       toggle,
       next,
@@ -472,7 +518,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       restore,
       forget,
     }),
-    [state, track, play, toggle, next, previous, seek, playAt, isPlaying, restore, forget],
+    [state, track, skipFrom, play, toggle, next, previous, seek, playAt, isPlaying, restore, forget],
   );
   return { transport, clock };
 }

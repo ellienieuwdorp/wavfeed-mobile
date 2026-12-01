@@ -112,20 +112,21 @@ function mount(deps: transport.TransportDeps & TransportTallies) {
     module, exports: module.exports, Date, AbortController,
     require: (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; },
   }, { filename: 'useTransport.ts' });
-  const read = () => {
+  const view = () => {
     cursor = 0;
     const result = module.exports.useTransport(deps);
     if (!mounted) {
       mounted = true;
       for (const effect of effects) { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); }
     }
-    return result.transport;
+    return result;
   };
+  const read = () => view().transport;
   const controls = read();
   const emit = (status: Record<string, unknown>) => onStatus?.({
     isLoaded: true, playing: true, isBuffering: false, timeControlStatus: 'playing', didJustFinish: false, duration: 90, ...status,
   });
-  return { controls, read, calls, emit, lockScreen: () => lockScreen, refuse: (on: boolean) => { refuses = on; }, unmount: () => cleanups.forEach((cleanup) => cleanup()) };
+  return { controls, read, clock: () => ({ ...view().clock }), calls, emit, lockScreen: () => lockScreen, refuse: (on: boolean) => { refuses = on; }, unmount: () => cleanups.forEach((cleanup) => cleanup()) };
 }
 
 type RigOptions = {
