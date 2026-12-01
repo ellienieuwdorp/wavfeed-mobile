@@ -1,0 +1,108 @@
+/// <reference types="node" />
+/**
+ * The session's one-at-a-time queue against a Bandcamp standing in for the global `fetch`, on a mocked clock with the
+ * gap fixed at its minimum (ADR-0001): a withdrawn request never goes out, one on the wire is cut through `fetch`'s
+ * signal, a press goes ahead of the waiting requests without the gap, and the request after a press is paced again.
+ */
+import assert from 'node:assert/strict';
+import { test, type TestContext } from 'node:test';
+
+import { BandcampSession, PACING_MIN_MS } from './session';
+
+const KEY = { itemType: 'a', itemId: 1 } as const;
+const url = (name: string) => `https://page.bandcamp.com/album/${name}`;
+
+async function settle() {
+  for (let i = 0; i < 5; i += 1) await new Promise<void>((done) => setImmediate(done));
+}
+
+/** Every request that reached the wire, by its album name, each answered 404 when the test says so. */
+function bandcamp(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
+  t.mock.method(Math, 'random', () => 0);
+  const sent: string[] = [];
+  const answers = new Map<string, () => void>();
+  t.mock.method(globalThis, 'fetch', (input: string | URL, init: RequestInit = {}) =>
+    new Promise<Response>((resolve, reject) => {
+      const name = String(input).split('/').at(-1) ?? '';
+      sent.push(name);
+      init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+      answers.set(name, () => resolve(new Response('', { status: 404 })));
+    }),
+  );
+  const answer = async (name: string) => {
+    answers.get(name)?.();
+    await settle();
+  };
+  return { session: new BandcampSession(), sent, answer, tick: async (ms: number) => { t.mock.timers.tick(ms); await settle(); } };
+}
+
+const GONE = { kind: 'ok', value: { kind: 'gone', status: 404 } } as const;
+
+test('a queued request withdrawn before it goes out is never sent and costs the next one no gap', async (t) => {
+  const at = bandcamp(t);
+  const first = at.session.fetchReleasePage(url('first'), KEY);
+  const withdrawn = new AbortController();
+  const second = at.session.fetchReleasePage(url('second'), KEY, { signal: withdrawn.signal });
+  const third = at.session.fetchReleasePage(url('third'), KEY);
+  await settle();
+  withdrawn.abort();
+  assert.deepEqual(await second, { kind: 'aborted' });
+  await at.answer('first');
+  assert.deepEqual(await first, GONE);
+  await at.tick(PACING_MIN_MS - 1);
+  assert.deepEqual(at.sent, ['first']);
+  await at.tick(1);
+  assert.deepEqual(at.sent, ['first', 'third'], 'one gap after the first, none for the withdrawn one');
+  await at.answer('third');
+  assert.deepEqual(await third, GONE);
+});
+
+test('a request already aborted is never queued', async (t) => {
+  const at = bandcamp(t);
+  const answer = await at.session.fetchReleasePage(url('first'), KEY, { press: true, signal: AbortSignal.abort() });
+  assert.deepEqual(answer, { kind: 'aborted' });
+  assert.deepEqual(at.sent, []);
+});
+
+test('a request on the wire is cut through its fetch signal and answers aborted', async (t) => {
+  const at = bandcamp(t);
+  const cut = new AbortController();
+  const pressed = at.session.fetchReleasePage(url('pressed'), KEY, { press: true, signal: cut.signal });
+  await settle();
+  assert.deepEqual(at.sent, ['pressed']);
+  cut.abort();
+  assert.deepEqual(await pressed, { kind: 'aborted' });
+  void at.session.fetchReleasePage(url('next'), KEY);
+  await at.tick(PACING_MIN_MS - 1);
+  assert.deepEqual(at.sent, ['pressed'], 'a request that went out still paces the next');
+  await at.tick(1);
+  assert.deepEqual(at.sent, ['pressed', 'next']);
+});
+
+test('a press waits for the request on the wire, then goes ahead of the waiting ones without the gap', async (t) => {
+  const at = bandcamp(t);
+  void at.session.fetchReleasePage(url('turn'), KEY);
+  const waiting = at.session.fetchReleasePage(url('waiting'), KEY);
+  const pressed = at.session.fetchReleasePage(url('pressed'), KEY, { press: true });
+  await settle();
+  assert.deepEqual(at.sent, ['turn'], 'one request on the wire at a time');
+  await at.answer('turn');
+  assert.deepEqual(at.sent, ['turn', 'pressed'], 'the press skips the gap and the queue');
+  await at.answer('pressed');
+  assert.deepEqual(await pressed, GONE);
+
+  await at.tick(PACING_MIN_MS - 100);
+  assert.deepEqual(at.sent, ['turn', 'pressed'], 'the request after a press still waits its gap');
+  const second = at.session.fetchReleasePage(url('second'), KEY, { press: true });
+  await settle();
+  assert.deepEqual(at.sent, ['turn', 'pressed', 'second'], 'a press cuts short the wait of a request already pacing');
+  await at.answer('second');
+  assert.deepEqual(await second, GONE);
+  await at.tick(PACING_MIN_MS - 1);
+  assert.deepEqual(at.sent, ['turn', 'pressed', 'second']);
+  await at.tick(1);
+  assert.deepEqual(at.sent, ['turn', 'pressed', 'second', 'waiting'], 'paced from the last press, not the first');
+  await at.answer('waiting');
+  assert.deepEqual(await waiting, GONE);
+});
