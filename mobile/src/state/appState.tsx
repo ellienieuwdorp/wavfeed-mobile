@@ -1,7 +1,8 @@
 /**
  * The one context every screen reads: the open store, the Bandcamp session, the gather state and a version that moves
- * at most every two seconds when the Projection folds, so a screen re-reads its query. `putRaw` is the only way a
- * response enters the phone: verbatim into raw_documents, then folded (ADR-0004). `removeStore` deletes the store
+ * at most every two seconds when the Projection folds, so a screen re-reads its query. `putRaw` and `putRawFoldLater`
+ * are the only ways a response outside a gather turn enters the phone: verbatim into raw_documents, then folded
+ * (ADR-0004, `land.ts`). `removeStore` deletes the store
  * file and opens a fresh one, remounting everything below. A store that will not open shows the failure screen with
  * "Try again" and "Start over" (REL-4); a long replay shows its progress in place of the app (ARCH-1). A screen's
  * query that throws is reported and rethrown while drawing, for the tab's boundary (ARCH-2).
@@ -12,19 +13,17 @@ import { createContext, useCallback, useContext, useEffect, useEffectEvent, useM
 
 import { BandcampSession } from '@/bandcamp/session';
 import type { BandcampDocument } from '@/bandcamp/wire';
-import { CRUMBS_PAGE_ENDPOINT } from '@/bandcamp/wire';
 import { StoreFailed } from '@/components/Failed';
 import { Replaying } from '@/components/Replaying';
 import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import type { GatherReason } from '@/fetcher/turn';
 import { deleteStoreFile, emptyStore, openStore } from '@/store/schema';
-import { fold } from '@/store/projection';
-import { insertRawDocument } from '@/store/rawDocuments';
 import type { Tally } from '@/tally/catalogue';
 import { errorReports, reportCode } from '@/tally/errors';
 import { retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState, replayAtLaunch } from './gatherSink';
+import * as land from './land';
 
 export type AppState = {
   readonly db: SQLiteDatabase;
@@ -34,6 +33,7 @@ export type AppState = {
   readonly version: number;
   readonly invalidate: () => void;
   readonly putRaw: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
+  readonly putRawFoldLater: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
   readonly runGather: (reason: GatherReason) => Promise<void>;
   readonly removeStore: () => Promise<void>;
   /** The sharing provider's `track`, bound while it is mounted; null unbinds. */
@@ -114,13 +114,15 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   const putRaw = useCallback(
     async (doc: BandcampDocument) => {
       if (!db) throw new Error('store not open');
-      const result = await insertRawDocument(db, doc);
-      if (!result.deduped) {
-        await fold(db);
-        // Preview pages change visible facts; the shared throttle coalesces their reads. Crumb extracts project no facts.
-        if (doc.endpoint !== CRUMBS_PAGE_ENDPOINT) invalidate();
-      }
-      return { deduped: result.deduped };
+      return land.putRaw({ db, invalidate }, doc);
+    },
+    [db, invalidate],
+  );
+
+  const putRawFoldLater = useCallback(
+    async (doc: BandcampDocument) => {
+      if (!db) throw new Error('store not open');
+      return land.putRawFoldLater({ db, invalidate }, doc);
     },
     [db, invalidate],
   );
@@ -171,7 +173,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     return <StoreFailed error={failed.error} onRetry={reopen} onStartOver={startOver} />;
   }
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
-  const value: AppState = { db, session, gather: shown, setGather, version, invalidate, putRaw, runGather, removeStore, bindTally };
+  const value: AppState = { db, session, gather: shown, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally };
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }
 
