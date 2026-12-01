@@ -393,6 +393,7 @@ export const copy = {
   /** The long-press menu on a row, the canvas's four items (sections 6, 7 and 8). */
   rowMenu: {
     play: 'Play',
+    pause: 'Pause',
     add: 'Add to your Bandcamp wishlist',
     remove: 'Remove from your Bandcamp wishlist',
     open: 'Open on Bandcamp',
