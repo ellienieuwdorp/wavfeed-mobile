@@ -8,7 +8,7 @@
  */
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 
 import { SignInWebView } from '@/bandcamp/SignInWebView';
 import { copy } from '@/copy';
@@ -19,6 +19,7 @@ import { useAppState } from '@/state/appState';
 import { patchGather, readStoredIdentity, writeIdentity } from '@/state/gatherSink';
 import { emptyStore } from '@/store/schema';
 import { Glyph } from '@/components/Glyph';
+import { Type } from '@/components/Type';
 import { connectFrom, failSignIn, finishSignIn, openSignIn, type SignInFailure, type SignInVisit } from '@/tally/actions';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
@@ -29,8 +30,8 @@ const ios = Platform.OS === 'ios';
 function Cancel({ onCancel }: { onCancel: () => void }) {
   const { c } = useTokens();
   return ios ? (
-    <Pressable onPress={onCancel} accessibilityRole="button" hitSlop={10} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
-      <Text style={{ fontSize: 17, color: c.accentText }}>{copy.connect.cancel}</Text>
+    <Pressable onPress={onCancel} accessibilityRole="button" hitSlop={{ top: 12, bottom: 12, left: 10, right: 10 }} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
+      <Type scale="head" style={{ fontSize: 17, color: c.accentText }}>{copy.connect.cancel}</Type>
     </Pressable>
   ) : (
     <Pressable
@@ -166,9 +167,9 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
       />
       {line !== null ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.raised, paddingLeft: type.gutter, paddingRight: line.retry ? 4 : type.gutter }}>
-          <Text accessibilityRole="alert" style={{ flex: 1, fontSize: type.fact, color: c.ink, paddingVertical: 10 }}>
+          <Type accessibilityRole="alert" style={{ flex: 1, fontSize: type.fact, color: c.ink, paddingVertical: 10 }}>
             {line.text}
-          </Text>
+          </Type>
           {line.retry ? (
             <Pressable
               onPress={line.retry}
@@ -176,7 +177,7 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
               android_ripple={ripple(c.track)}
               style={({ pressed }) => ({ minHeight: ios ? 44 : 48, justifyContent: 'center', paddingHorizontal: 12, opacity: pressedOpacity(pressed) })}
             >
-              <Text style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{copy.connect.tryAgain}</Text>
+              <Type style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{copy.connect.tryAgain}</Type>
             </Pressable>
           ) : null}
         </View>

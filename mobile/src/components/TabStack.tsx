@@ -42,9 +42,10 @@ export type Pushed = { readonly name: string; readonly title: string };
 
 /** `filter`: New releases, whose dock carries the filter button over its lists (see Dock). */
 export function TabStack({ title, raised = false, pushed = [], filter = false }: { title: string; raised?: boolean; pushed?: readonly Pushed[]; filter?: boolean }) {
-  const { c } = useTokens();
+  const { c, dark } = useTokens();
   const { fontScale } = useWindowDimensions();
-  const background = raised && ios ? c.raised : c.bg;
+  // In dark mode `raised` is lighter than `bg`, so the `surface` cards would merge with it; the page stays `bg` there.
+  const background = raised && ios && !dark ? c.raised : c.bg;
   const bar = glassBar ? undefined : { backgroundColor: background };
   return (
     <View style={{ flex: 1, backgroundColor: background }}>

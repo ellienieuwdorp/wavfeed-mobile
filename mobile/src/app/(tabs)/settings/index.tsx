@@ -1,10 +1,9 @@
 /**
- * Settings in the canvas order, live on the store: the Bandcamp account, Bandcamp on this phone, the usage switch with
- * its sharing code (hidden in a build that can never send and in the Demo), appearance, removing everything gathered
- * here (which sends `store_removed` first while sharing is on), and a feedback mail beside the privacy page (guideline
- * 5.1.1(i)). Every foot is two sentences at most, with the code in bold and a copy button (CodeFoot.tsx). Android
- * draws the status as one list item and its actions as Material buttons; a development build adds the store's facts
- * under the version, apart from the tester-facing feet. The Demo shows as a sample with Sign in and no account card or Sign out.
+ * Settings in the order of DESIGN-UI section 11, live on the store: the account card, Bandcamp on this phone with its
+ * custody foot, appearance, the usage switch with its sharing code (hidden in a build that can never send and in the
+ * Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing everything gathered here
+ * (which sends `store_removed` first while sharing is on). Android draws the status as one list item and its actions as
+ * Material buttons; a development build adds the store's facts under the version. The Demo has Sign in and no account.
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
@@ -21,9 +20,8 @@ import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
 import { ButtonRow, Cell, Group, GroupFoot, GroupHead, ListButton } from '@/components/SettingsList';
-import { Type } from '@/components/Type';
 import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
-import { fanInitials, sizedImageUrl } from '@/lib/format';
+import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { useAppState, useLiveQuery } from '@/state/appState';
@@ -60,7 +58,7 @@ function Avatar({ url, initials }: { url: string | null; initials: string }) {
   }
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text allowFontScaling={false} style={{ fontSize: 13, fontWeight: '600', color: c.avatarInk }}>{initials}</Text>
+      <Text allowFontScaling={false} style={{ fontSize: 13, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{initials}</Text>
     </View>
   );
 }
@@ -196,24 +194,20 @@ export default function Settings() {
 
   const statusCell =
     status === 'connected' ? (
-      <Cell
-        leading={<Dot colour={c.online} />}
-        title={s.signedInAs(handle)}
-        sub={ios ? undefined : (busy && s.phase(gather.phase)) || gatheredAgo}
-        trailing={ios ? <Type style={{ flexShrink: 1, maxWidth: '45%', textAlign: 'right', fontSize: 15, color: c.sub }}>{gatheredAgo}</Type> : undefined}
-      />
+      <Cell leading={<Dot colour={c.online} />} leadingOnTitle title={s.signedInAs(handle)} sub={(busy && s.phase(gather.phase)) || gatheredAgo} />
     ) : status === 'signedOut' ? (
       <Cell
         leading={<Dot colour={c.wishlist} />}
+        leadingOnTitle
         title={s.signedOut}
         sub={gather.lastSuccessAt === null ? undefined : s.lastGathered(gather.lastSuccessAt, now)}
         navigates
         onPress={connect}
       />
     ) : status === 'demo' ? (
-      <Cell leading={<Dot colour={c.faint} />} title={copy.demo.status} sub={copy.demo.statusSub} />
+      <Cell leading={<Dot colour={c.faint} />} leadingOnTitle title={copy.demo.status} sub={copy.demo.statusSub} />
     ) : (
-      <Cell leading={<Dot colour={c.faint} />} title={s.notConnected} sub={s.notGathering} />
+      <Cell leading={<Dot colour={c.faint} />} leadingOnTitle title={s.notConnected} sub={s.notGathering} />
     );
   const hasSignOut = status === 'connected' || status === 'signedOut';
   const custody = status === 'demo' ? copy.demo.foot : signOutUnreachable ? s.signOutUnreachable : s.custody;
@@ -224,7 +218,7 @@ export default function Settings() {
       {identity !== null && status !== 'demo' ? (
         <Group>
           <Cell
-            leading={<Avatar url={identity.avatarUrl} initials={fanInitials(identity.name ?? handle)} />}
+            leading={<Avatar url={identity.avatarUrl} initials={fanAvatarInitials({ name: identity.name, username: handle })} />}
             title={identity.name ?? handle}
             sub={s.bandcampLabel + handle}
           />
@@ -240,7 +234,6 @@ export default function Settings() {
               <Cell
                 title={s.gatherNow}
                 tone="accent"
-                sub={busy ? s.phase(gather.phase) || undefined : undefined}
                 trailing={busy ? <ActivityIndicator size="small" /> : undefined}
                 onPress={busy ? undefined : gatherNow}
               />
@@ -267,6 +260,15 @@ export default function Settings() {
       )}
       {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
 
+      <GroupHead label={s.appearanceHead} />
+      {ios ? (
+        <Group>
+          <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View>
+        </Group>
+      ) : (
+        <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>{appearance}</View>
+      )}
+
       {usage.canSend && usage.loaded ? (
         <>
           <GroupHead label={s.usageHead} />
@@ -284,14 +286,21 @@ export default function Settings() {
         </>
       ) : null}
 
-      <GroupHead label={s.appearanceHead} />
-      {ios ? (
-        <Group>
-          <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View>
-        </Group>
-      ) : (
-        <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>{appearance}</View>
-      )}
+      <Group gapAbove>
+        <Cell title={s.feedback} tone="accent" onPress={sendFeedback} />
+        <Cell
+          title={s.privacy}
+          trailing={<Glyph name="external" size={ios ? 13 : 20} colour={c.faint} />}
+          onPress={() => void openURL(PRIVACY_URL).catch(() => undefined)}
+        />
+        <Cell
+          title={s.terms}
+          trailing={<Glyph name="external" size={ios ? 13 : 20} colour={c.faint} />}
+          onPress={() => void openURL(TERMS_URL).catch(() => undefined)}
+        />
+      </Group>
+      <GroupFoot text={s.version(version.version, version.build)} />
+      <GroupFoot text={heldLine(facts, gather.lastError)} />
 
       <Group gapAbove>
         <Cell
@@ -301,22 +310,6 @@ export default function Settings() {
           onPress={removing ? undefined : removeAll}
         />
       </Group>
-
-      <Group gapAbove>
-        <Cell title={s.feedback} tone="accent" onPress={sendFeedback} />
-        <Cell
-          title={s.privacy}
-          trailing={<Glyph name="external" size={ios ? 15 : 20} weight="regular" colour={c.faint} />}
-          onPress={() => void openURL(PRIVACY_URL).catch(() => undefined)}
-        />
-        <Cell
-          title={s.terms}
-          trailing={<Glyph name="external" size={ios ? 15 : 20} weight="regular" colour={c.faint} />}
-          onPress={() => void openURL(TERMS_URL).catch(() => undefined)}
-        />
-      </Group>
-      <GroupFoot text={s.version(version.version, version.build)} />
-      <GroupFoot text={heldLine(facts, gather.lastError)} />
     </ScrollView>
   );
 }
