@@ -527,6 +527,9 @@ export const copy = {
     unreachable: 'Bandcamp did not answer, so wavfeed could not check your sign-in.',
     pageFailed: "Bandcamp's sign-in did not load.",
     tryAgain: 'Try again',
+    /** When a page past the sign-in form leaves no Fan signed in, as Bandcamp's check by email does; its button loads the sign-in page afresh. */
+    emailCheck: 'If Bandcamp emailed you a link, open it first.',
+    signInAgain: 'Sign in again',
   },
   /** The Demo's own lines: under each large title, and Settings' status and foot while the store holds it. */
   demo: {
