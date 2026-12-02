@@ -4,7 +4,7 @@
  * is already React Native's jar. Nothing here reads a cookie; the caller probes to learn whether sign-in took, as
  * often as `probeGate` says (finding FLOW-5).
  */
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -31,6 +31,8 @@ export function SignInWebView({ onMaybeSignedIn, onError }: SignInProps) {
   useEffect(() => {
     latest.current = onMaybeSignedIn;
   });
+  // The OS may kill the page's process while the app is in the background, leaving a blank view; a new key loads /login afresh.
+  const [load, setLoad] = useState(0);
   const gate = useRef<ProbeGate | null>(null);
   useEffect(() => {
     const opened = probeGate(() => latest.current());
@@ -42,9 +44,12 @@ export function SignInWebView({ onMaybeSignedIn, onError }: SignInProps) {
   }, []);
   return (
     <WebView
+      key={load}
       source={{ uri: BANDCAMP_LOGIN_URL }}
       sharedCookiesEnabled
       thirdPartyCookiesEnabled
+      onContentProcessDidTerminate={() => setLoad((n) => n + 1)}
+      onRenderProcessGone={() => setLoad((n) => n + 1)}
       onNavigationStateChange={(state) => gate.current?.navigated(state)}
       onError={() => onError('page_failed')}
       // The library's error view prints the platform's error domain, code and text; the caller's line speaks instead.
