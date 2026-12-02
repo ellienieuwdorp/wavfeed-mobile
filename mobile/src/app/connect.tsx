@@ -3,7 +3,8 @@
  * names itself. After each page that settles off /login the probe asks who is signed in (`probeGate`, FLOW-5): another
  * phone's Fan gets the refusal line and the page stays, a sign-in from the Demo empties the store, and otherwise the
  * sheet closes, the identity is written and a turn starts. An unanswered probe or a failed page raises a line with
- * "Try again" (FLOW-18). The sample bundle never opens the login page (ADR-0001). Each visit counts its door
+ * "Try again" (FLOW-18), and a page that leaves no Fan signed in, such as Bandcamp's check by email, one with
+ * "Sign in again" that loads the form afresh. The sample bundle never opens the login page (ADR-0001). Each visit counts its door
  * (`connect_opened`) and ends in one `sign_in_finished` (`src/tally/actions.ts`).
  */
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -87,8 +88,8 @@ function useVisit(): Visit {
   };
 }
 
-/** A line over the page, with "Try again" when pressing it can help (findings FLOW-5, FLOW-18). */
-type Line = { readonly text: string; readonly retry?: () => void };
+/** A line over the page, with a button when pressing it can help: "Try again" unless `label` names another (findings FLOW-5, FLOW-18). */
+type Line = { readonly text: string; readonly retry?: () => void; readonly label?: string };
 
 function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
   const { c, type } = useTokens();
@@ -123,7 +124,12 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
     let signedIn = false;
     try {
       const probe = await app.session.probeIdentity();
-      if (probe.kind === 'logged_out') return;
+      if (probe.kind === 'logged_out') {
+        // A page past the form with no Fan behind it, such as Bandcamp's check by email: its link approves this phone
+        // from outside the sheet, and only a second pass through the form puts the session in the jar.
+        setLine({ text: copy.connect.emailCheck, label: copy.connect.signInAgain, retry: retry(() => setPage((n) => n + 1)) });
+        return;
+      }
       if (probe.kind !== 'ok') {
         visit.fail(probe.kind === 'unreachable' ? 'unreachable' : 'bandcamp_error');
         setLine({ text: copy.connect.unreachable, retry: retry(() => void onMaybeSignedIn()) });
@@ -177,7 +183,7 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
               android_ripple={ripple(c.track)}
               style={({ pressed }) => ({ minHeight: ios ? 44 : 48, justifyContent: 'center', paddingHorizontal: 12, opacity: pressedOpacity(pressed) })}
             >
-              <Type style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{copy.connect.tryAgain}</Type>
+              <Type style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{line.label ?? copy.connect.tryAgain}</Type>
             </Pressable>
           ) : null}
         </View>
