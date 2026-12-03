@@ -139,7 +139,9 @@ function useFanLink(quote: CuratedQuote) {
     accessible: true,
     accessibilityRole: 'link',
     accessibilityLabel: copy.boughtBy.fanPage(quote.fan.username),
-    accessibilityActions: [{ name: 'activate' }],
+    // VoiceOver's double tap touches the element's centre, past the name, unless the element takes the tap itself.
+    onAccessibilityTap: open,
+    accessibilityActions: ios ? undefined : [{ name: 'activate' }],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName === 'activate') open();
     },
