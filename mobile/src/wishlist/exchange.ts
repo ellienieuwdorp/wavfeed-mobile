@@ -9,6 +9,7 @@ import { isDemoFan } from '@/demo/fan';
 import type { ReleaseTracks } from '@/domain/views';
 import type { ItemType } from '@/domain/types';
 import type { AppState } from '@/state/appState';
+import { foldReported } from '@/state/land';
 import { IDENTITY_KEY, readKv, type StoredIdentity } from '@/store/kv';
 import { readNewestBandcampReleaseUrl, readTracklist } from '@/store/queries';
 import type { WishlistLifetime } from './membership';
@@ -74,6 +75,8 @@ function sameId(left: string, right: string): boolean {
 async function writeMembership(db: SQLiteDatabase, target: WishlistTarget, bandId: string, on: boolean) {
   const itemId = Number(target.itemId);
   if (!on) {
+    // A gather's wishlist page still waiting for its fold would put the item back; `{"ok":true}` dedupes and folds nothing.
+    await foldReported(db).catch(() => undefined);
     await db.runAsync('delete from wishlist_items where item_type = ? and item_id = ?', [target.itemType, itemId]);
     return;
   }
