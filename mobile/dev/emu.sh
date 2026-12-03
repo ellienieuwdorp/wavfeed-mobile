@@ -13,7 +13,7 @@ IMAGE="system-images;android-36;google_apis;arm64-v8a"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home}"
 ADB="$ANDROID_HOME/platform-tools/adb"
-BUNDLE="http://localhost:$PORT/node_modules/expo-router/entry.bundle?platform=android&dev=true&hot=false&lazy=false&transform.routerRoot=src%2Fapp"
+BUNDLE="http://localhost:$PORT/src/entry.ts.bundle?platform=android&dev=true&hot=false&lazy=false&transform.routerRoot=src%2Fapp"
 # WAVFEED_EMU_CLIENT=dev sends serve, open, play and reload to the dev build (`build`) instead of Expo Go.
 if [ "${WAVFEED_EMU_CLIENT:-go}" = dev ]; then APP=com.wavfeed.app; LINK=wavfeed://; else APP=host.exp.exponent; LINK="exp://localhost:$PORT/--/"; fi
 
