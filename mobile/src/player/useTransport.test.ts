@@ -354,6 +354,25 @@ test('a restored Track that could not load starts again where it was left', asyn
   assert.deepEqual(at.calls.slice(-3), [`replace ${NEW_URI}`, 'seek 30', 'play']);
 });
 
+test('play from a headset after the last Track, or after a stream died, shows that Track playing', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const stop of [{ didJustFinish: true, playing: false }, { error: 'network', playing: false }]) {
+    const at = await rig(t);
+    at.controls.play(RELEASE, '102');
+    await settle();
+    at.emit(stop);
+    at.emit({ currentTime: 90 });
+    assert.equal(at.read().playing, false, 'a tick queued before the stop changes nothing');
+    t.mock.timers.tick(5_000);
+    at.emit({ currentTime: 1 });
+    assert.equal(at.read().status, 'ready');
+    assert.equal(at.read().track?.trackId, '102');
+    assert.equal(at.read().playing, true);
+    at.controls.toggle();
+    assert.equal(at.calls.at(-1), 'pause');
+  }
+});
+
 test('forgetting empties the transport and stops what plays', async (t) => {
   const at = await rig(t);
   at.controls.play(RELEASE, '101');
