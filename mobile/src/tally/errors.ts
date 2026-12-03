@@ -111,15 +111,17 @@ export function installErrorCapture(reports: ErrorReports = errorReports, env: C
   // It runs as the root layout loads, where a throw would stop the app before its first screen.
   let handler = false;
   try {
-    const previous = errorUtils?.getGlobalHandler();
-    if (errorUtils && !(previous && OURS in previous)) {
+    // Marked on ErrorUtils: expo-router wraps the handler when a wake installed it before the first screen.
+    if (errorUtils && !(OURS in errorUtils)) {
+      const previous = errorUtils.getGlobalHandler();
       let fatalSeen = false;
       const capture: Handler = (error, isFatal) => {
         if (!(isFatal && fatalSeen)) reports.report(error, 'global', isFatal === true);
         if (isFatal) fatalSeen = true;
-        previous?.(error, isFatal);
+        previous(error, isFatal);
       };
-      errorUtils.setGlobalHandler(Object.assign(capture, { [OURS]: true }));
+      errorUtils.setGlobalHandler(capture);
+      Object.assign(errorUtils, { [OURS]: true });
       handler = true;
     }
   } catch {
