@@ -32,14 +32,14 @@ type Item =
   | { key: string; kind: 'week'; heading: string; detail: string }
   | { key: string; kind: 'release'; release: UpcomingRelease; day: string; heardDay: string; tracksOut: number | null; numTracks: number | null; rule: boolean; first: boolean };
 
-function render({ item }: { item: Item }) {
+function render({ item, index }: { item: Item; index: number }) {
   switch (item.kind) {
     case 'empty':
       return <EmptyState filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} />;
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'week':
-      return <WeekHead week={item.heading} range={item.detail} />;
+      return <WeekHead week={item.heading} range={item.detail} opens={index === 0} />;
     case 'release':
       return <ReleaseRow release={item.release} day={item.day} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} rule={item.rule} first={item.first} last={!item.rule} />;
   }
@@ -87,18 +87,21 @@ export default function UpcomingReleases() {
     return list;
   }, [view, applied, day]);
 
-  const bands = useWeekBands(items, true);
+  const { bands, fill } = useWeekBands(items, true);
 
   return (
-    <FlatList
-      data={items}
-      keyExtractor={(i) => i.key}
-      renderItem={render}
-      CellRendererComponent={FilterEaseCell}
-      {...ROW_LIST}
-      {...bands}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: 32 + clearance }}
-    />
+    <>
+      <FlatList
+        data={items}
+        keyExtractor={(i) => i.key}
+        renderItem={render}
+        CellRendererComponent={FilterEaseCell}
+        {...ROW_LIST}
+        {...bands}
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingBottom: 32 + clearance }}
+      />
+      {fill}
+    </>
   );
 }

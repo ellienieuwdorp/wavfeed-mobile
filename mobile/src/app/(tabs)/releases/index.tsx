@@ -165,7 +165,7 @@ export default function NewReleases() {
     return list;
   }, [view, sections, filtered, applied, day, looked]);
 
-  const bands = useWeekBands(items);
+  const { bands } = useWeekBands(items);
 
   return (
     <FlatList

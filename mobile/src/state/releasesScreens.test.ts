@@ -39,7 +39,7 @@ import * as storeHandle from './storeHandle';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript') as typeof import('typescript');
-type Element = { readonly props: { readonly data: readonly Item[] } };
+type Element = { readonly type: unknown; readonly props: { readonly data: readonly Item[]; readonly children?: readonly (Element | null)[] } };
 type Item = { readonly kind: string; readonly key: string; readonly day?: string; readonly heardDay?: string; readonly tracksOut?: number | null; readonly numTracks?: number | null; readonly cards?: readonly { readonly day: string; readonly out: string }[] };
 type Slot = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 
@@ -193,7 +193,8 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       render();
       await new Promise<void>((done) => setImmediate(done));
       render();
-      return result.props.data;
+      // Upcoming draws the bar's fill after its list, so its root holds the list.
+      return (result.props.children?.find((child) => child?.type === 'FlatList') ?? result).props.data;
     },
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
