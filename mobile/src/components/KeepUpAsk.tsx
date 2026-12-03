@@ -1,7 +1,7 @@
 /**
  * Asks once on Android whether wavfeed may keep up while closed (Play's disclosure for data fetched in the background):
  * once the first walk is done, after the usage ask, and never in the Demo or over Connect. Anything but the yes leaves
- * it off. Renders nothing.
+ * it off, and turning the switch on in Settings asks again. Renders nothing.
  */
 import { usePathname } from 'expo-router';
 import { useEffect, useRef } from 'react';
@@ -22,6 +22,18 @@ const a = copy.keepUpAsk;
 /** Long enough for a sheet to open or close over the screen the ask would land on. */
 const SETTLE_MS = 1_000;
 const ELSEWHERE = new Set(['/connect', '/usage']);
+
+export function askKeepUp(setOn: (on: boolean) => void): void {
+  Alert.alert(
+    a.title,
+    a.body,
+    [
+      { text: a.no, style: 'cancel', onPress: () => setOn(false) },
+      { text: a.yes, onPress: () => setOn(true) },
+    ],
+    { cancelable: true, onDismiss: () => setOn(false) },
+  );
+}
 
 export function KeepUpAsk() {
   const { db, gather } = useAppState();
@@ -46,15 +58,7 @@ export function KeepUpAsk() {
         if (usageDue && (await readKv(db, USAGE_ASKED_KEY)) === null) return;
         if (!alive) return;
         shown.current = true;
-        Alert.alert(
-          a.title,
-          a.body,
-          [
-            { text: a.no, style: 'cancel', onPress: () => setOn(false) },
-            { text: a.yes, onPress: () => setOn(true) },
-          ],
-          { cancelable: true, onDismiss: () => setOn(false) },
-        );
+        askKeepUp(setOn);
       })().catch(() => undefined);
     }, SETTLE_MS);
     return () => {
