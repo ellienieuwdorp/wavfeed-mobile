@@ -161,12 +161,12 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
   }
 }
 
-/** The stored walk's cursor, page count and depth probe bounds as one comparable key, or null while no walk is held. */
+/** The stored walk's page count and depth probe bounds as one comparable key, or null while no walk is held. A poll that starts over moves its cursor alone. */
 async function walkSpot(db: AppState['db']): Promise<string | null> {
   const walk = await readKv<Partial<WalkState>>(db, WALK_KEY);
   return walk === null
     ? null
-    : `${walk.olderThan}:${walk.pagesDone}:${walk.probed}:${walk.probeLower}:${walk.probeOldest?.length}`;
+    : `${walk.pagesDone}:${walk.probed}:${walk.probeLower}:${walk.probeOldest?.length}`;
 }
 
 /** Waits out a turn already on the wire, so a wake that lands mid-turn decides on what that turn left behind. */
