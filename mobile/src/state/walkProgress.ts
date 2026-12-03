@@ -3,9 +3,8 @@
  * a page has landed the walk's cursor is the oldest Story date it holds. The fill is a share of Stories: the Stories
  * still to come are the rate of Stories integrated from the cursor down to the depth probe's floor, the rate at any
  * moment interpolated on a logarithmic scale between the probe's answers and the walk's own last pages at the cursor,
- * and held flat past the outermost of them. A walk ends at its page cap whatever lies below, so the estimate never
- * exceeds the pages left at the walk's own Stories per page. The fill stops short of full, since only the walk's end
- * says it is done, and `forwardOnly` keeps it from moving back while the app runs.
+ * and held flat past the outermost of them. The fill stops short of full, since only the walk's end says it is done, and
+ * `forwardOnly` keeps it from moving back while the app runs.
  */
 import type { StorySample, WalkState } from '@/fetcher/sink';
 
@@ -76,13 +75,10 @@ export function walkProgress(walk: WalkState | null, storiesSoFar: number): Walk
     .sort((a, b) => a.at - b.at);
   if (knots.length === 0) return { reachedAt, fraction: null };
 
-  // Nothing left: the cursor is at or past the floor, or the walk is at its page cap.
-  const estimate = floor < walk.olderThan ? storiesBetween(knots, floor, walk.olderThan) : 0;
-  const pagesLeft = Math.max(walk.maxPages - walk.pagesDone, 0);
-  if (estimate <= 0 || pagesLeft === 0) return { reachedAt, fraction: FILL_CAP };
+  const toCome = floor < walk.olderThan ? storiesBetween(knots, floor, walk.olderThan) : 0;
+  if (toCome <= 0) return { reachedAt, fraction: FILL_CAP };
   // No count yet, as when a turn dies between landing a page and counting it: a share of nothing sweeps.
   if (storiesSoFar <= 0) return { reachedAt, fraction: null };
-  const toCome = Math.min(estimate, (pagesLeft * storiesSoFar) / walk.pagesDone);
   return { reachedAt, fraction: Math.min(storiesSoFar / (storiesSoFar + toCome), FILL_CAP) };
 }
 
