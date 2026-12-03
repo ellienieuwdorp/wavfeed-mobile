@@ -41,7 +41,7 @@ export const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
 
 export const at = (): string => new Date(rig.clock).toISOString();
 
-const session: GatherSession = {
+export const session: GatherSession = {
   async probeIdentity() {
     rig.probes += 1;
     return rig.probe;

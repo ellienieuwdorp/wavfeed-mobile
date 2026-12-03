@@ -22,8 +22,8 @@ import { GATHER_INTERVAL_MS } from '../fetcher/cadence';
 import type { GatherReason, GatherSession } from '../fetcher/turn';
 import { readKv } from '../store/kv';
 import type { Tally } from '../tally/catalogue';
-import type { RunnerDeps } from './appState';
 import { GATHER_KEY, patchGather, WALK_KEY } from './gatherSink';
+import type { RunnerDeps } from './mountedScreens';
 
 const stub = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
 registerHooks({

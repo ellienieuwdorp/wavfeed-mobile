@@ -17,7 +17,6 @@ import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
 import { fold } from '@/store/projection';
-import * as schema from '@/store/schema';
 import { readNewReleases } from '@/store/queries';
 import * as endpoints from '@/domain/endpoints';
 import * as releaseFilter from '@/domain/releaseFilter';
@@ -33,6 +32,8 @@ import type { FilterSettings } from './filterSettings';
 import type * as ReleaseFilter from './releaseFilter';
 import * as gatherSink from './gatherSink';
 import * as land from './land';
+import * as mountedScreens from './mountedScreens';
+import * as storeHandle from './storeHandle';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript') as typeof import('typescript');
@@ -129,10 +130,11 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const jsx = { jsx: element, jsxs: element };
   const state = load('./appState.tsx', {
     react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useIsFocused: () => focused },
-    '@/bandcamp/session': { BandcampSession: class {} }, '@/components/Failed': {}, '@/components/Replaying': {},
-    '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE }, '@/store/schema': { ...schema, openStore: async () => ({ db }) },
-    '@/tally/errors': { reportCode: () => assert.fail('query failed'), errorReports: { setSink: () => {} } },
+    '@/components/Failed': {}, '@/components/Replaying': {},
+    '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
+    '@/tally/errors': { reportCode: () => assert.fail('query failed') },
     '@/wishlist/membership': {}, './gatherSink': gatherSink, './land': land,
+    './mountedScreens': mountedScreens, './storeHandle': { ...storeHandle, openSharedStore: async () => db },
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
   const store = loadStore(hooks, state);

@@ -54,15 +54,21 @@ async function readStoredGather(db: SQLiteDatabase): Promise<GatherState> {
   return { ...EMPTY_GATHER_STATE, ...(await readKv<Partial<GatherState>>(db, GATHER_KEY)) };
 }
 
-/** The stored gather state at launch, `phase` reset: a turn killed with the app is not running. */
-export async function loadGatherState({ db, setGather }: SinkDeps): Promise<GatherState> {
-  const state = { ...(await readStoredGather(db)), phase: 'idle' as const };
-  setGather(state);
-  return state;
+/** The phase this process last gave each store: one stored by a turn killed with the app is not running. */
+const phases = new WeakMap<SQLiteDatabase, GatherState['phase']>();
+
+/** The stored gather state for screens that just mounted, queued with the writes so a turn's newer state lands after it. */
+export function loadGatherState({ db, setGather }: SinkDeps): Promise<GatherState> {
+  return serial(async () => {
+    const state = { ...(await readStoredGather(db)), phase: phases.get(db) ?? 'idle' };
+    setGather(state);
+    return state;
+  });
 }
 
 export function patchGather({ db, setGather }: SinkDeps, patch: Partial<GatherState>): Promise<GatherState> {
   return serial(async () => {
+    if (patch.phase !== undefined) phases.set(db, patch.phase);
     const next = { ...(await readStoredGather(db)), ...patch };
     await writeKv(db, GATHER_KEY, next);
     setGather(next);
