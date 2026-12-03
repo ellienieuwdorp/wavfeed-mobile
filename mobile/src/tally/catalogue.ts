@@ -13,6 +13,7 @@ export const SCHEMA = 2;
 
 export const COUNT = ['0', '1', '2 to 5', '6 to 20', '21 to 100', '100+'] as const;
 export const DURATION = ['<1s', '1 to 3s', '3 to 10s', '10 to 60s', '1 to 10m', '10m+'] as const;
+export const STORE_SIZE = ['<50MB', '50 to 250MB', '250MB+', 'unknown'] as const;
 const FLAG = [false, true] as const;
 
 export const SCREENS = [
@@ -64,7 +65,7 @@ type Row = { readonly code: number; readonly props: Readonly<Record<string, read
 
 /** Codes 1 to 18 in the plan's order; a retired code is never reused, and a returning row takes the next free one. */
 export const CATALOGUE = {
-  app_opened: { code: 1, props: { launch: ['cold', 'warm'] } },
+  app_opened: { code: 1, props: { launch: ['cold', 'warm'], store_size: STORE_SIZE } },
   screen_viewed: { code: 2, props: { screen: SCREENS } },
   connect_opened: {
     code: 3,
@@ -146,6 +147,7 @@ export const TALLY_NAMES = Object.keys(CATALOGUE) as TallyName[];
 export type Screen = (typeof SCREENS)[number];
 export type CountBucket = (typeof COUNT)[number];
 export type DurationBucket = (typeof DURATION)[number];
+export type StoreSizeBucket = (typeof STORE_SIZE)[number];
 
 export const ENVS = ['development', 'preview', 'production'] as const;
 export type Env = (typeof ENVS)[number];

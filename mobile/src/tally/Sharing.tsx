@@ -16,7 +16,7 @@ import { readStoredIdentity } from '@/state/gatherSink';
 
 import { APP } from './appFacts';
 import type { Tally } from './catalogue';
-import { clearForegroundMarker, lifeStep, NEW_LIFE, setForegroundMarker, takeEndedUnexpectedly, type Life } from './lifecycle';
+import { clearForegroundMarker, lifeStep, NEW_LIFE, readStoreSize, setForegroundMarker, takeEndedUnexpectedly, type Life } from './lifecycle';
 import { enqueueTally, readSharing, turnSharingOff, turnSharingOn } from './outbox';
 import { fetchPost, FLUSH_EVERY_MS, REMOVE_FLUSH_MS, Sender } from './send';
 import { buildContext, sendEnv, sharingCode, type BuildFacts, type Sharing } from './tally';
@@ -169,7 +169,7 @@ export function SharingProvider({ children }: { children: ReactNode }) {
       life = step.life;
       later(async () => {
         if (step.checkEnded && (await takeEndedUnexpectedly(db))) await enqueue({ name: 'app_ended_unexpectedly', props: {} });
-        if (step.launch !== null) await enqueue({ name: 'app_opened', props: { launch: step.launch } });
+        if (step.launch !== null) await enqueue({ name: 'app_opened', props: { launch: step.launch, store_size: await readStoreSize(db) } });
         if (step.marker === 'set') await setForegroundMarker(db, Date.now());
         if (step.marker === 'clear') await clearForegroundMarker(db);
       }).then(

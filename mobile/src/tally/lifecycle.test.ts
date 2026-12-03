@@ -9,7 +9,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { openTestStore } from '../../test/nodeDb';
 import { buildErrorReport } from './errorReport';
-import { clearForegroundMarker, lifeStep, NEW_LIFE, setForegroundMarker, takeEndedUnexpectedly, type Life } from './lifecycle';
+import { clearForegroundMarker, lifeStep, NEW_LIFE, readStoreSize, setForegroundMarker, takeEndedUnexpectedly, type Life } from './lifecycle';
 import { enqueueErrorSync, turnSharingOff, turnSharingOn } from './outbox';
 
 const A = '3b9f0c52-8a0e-4c2f-9a41-6f1d2b7e9c10';
@@ -49,6 +49,17 @@ describe('lifeStep', () => {
     assert.deepEqual(markers, ['set', 'clear', 'clear', null]);
     assert.equal(lifeStep(NEW_LIFE, 'active', null).marker, null);
   });
+});
+
+test('the store size counts what the store holds', async () => {
+  const { db } = await openTestStore();
+  assert.equal(await readStoreSize(db), '<50MB');
+  await db.runAsync('insert into kv (key, value) values (?, hex(zeroblob(30000000)))', ['filler']);
+  assert.equal(await readStoreSize(db), '50 to 250MB');
+});
+
+test('a store size that cannot be read is unknown, and does not throw', async () => {
+  assert.equal(await readStoreSize({ getFirstAsync: () => Promise.reject(new Error('no such table')) }), 'unknown');
 });
 
 describe('the foreground marker', () => {
