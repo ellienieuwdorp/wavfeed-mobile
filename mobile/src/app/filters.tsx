@@ -168,7 +168,7 @@ export default function Filters() {
                 accessibilityRole="button"
                 style={{ minHeight: ios ? 44 : 40, justifyContent: 'center', paddingHorizontal: ios ? 16 : 8 }}
               >
-                <Type style={ios ? { fontSize: 17, color: c.accent } : { fontSize: 14, fontWeight: '500', color: c.accentText }}>{copy.filter.showAll(tags.length)}</Type>
+                <Type style={ios ? { fontSize: 17, color: c.accentText } : { fontSize: 14, fontWeight: '500', color: c.accentText }}>{copy.filter.showAll(tags.length)}</Type>
               </SheetPress>
             </View>
           ) : undefined
@@ -191,7 +191,7 @@ function BarButton({ label, bold = false, disabled = false, onPress }: { label: 
       hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
       style={{ paddingVertical: 6 }}
     >
-      <Type scale="head" style={{ fontSize: 17, fontWeight: bold ? '600' : '400', color: disabled ? PlatformColor('tertiaryLabel') : c.accent }}>{label}</Type>
+      <Type scale="head" style={{ fontSize: 17, fontWeight: bold ? '600' : '400', color: disabled ? PlatformColor('tertiaryLabel') : c.accentText }}>{label}</Type>
     </SheetPress>
   );
 }
