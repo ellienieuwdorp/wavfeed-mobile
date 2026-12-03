@@ -13,6 +13,10 @@
     "ios": {
       "bundleIdentifier": "com.wavfeed.app",
       "config": { "usesNonExemptEncryption": false },
+      "infoPlist": {
+        "UIBackgroundModes": ["fetch"],
+        "BGTaskSchedulerPermittedIdentifiers": ["com.wavfeed.app.refresh"]
+      },
       "icon": "./assets/expo.icon",
       "privacyManifests": {
         "NSPrivacyTracking": false,
