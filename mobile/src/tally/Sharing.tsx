@@ -7,7 +7,7 @@
  */
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { randomUUID } from 'expo-crypto';
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
 import { isDemoFan } from '@/demo/fan';
@@ -33,6 +33,11 @@ const BUILD: BuildFacts = {
 const ENV = sendEnv(BUILD);
 
 const CTX = ENV === null ? null : buildContext(APP, ENV);
+
+function onPhase(changed: () => void): () => void {
+  const subscription = AppState.addEventListener('change', changed);
+  return () => subscription.remove();
+}
 
 /** The process's AppState history, kept across a removed store's remount. */
 let life: Life = NEW_LIFE;
@@ -62,6 +67,10 @@ export function SharingProvider({ children }: { children: ReactNode }) {
   const [sharing, setSharing] = useState<Sharing | null>(null);
   const [loaded, setLoaded] = useState(ENV === null);
   const sender = useRef<Sender | null>(null);
+  // iOS mounts the app when it wakes it closed. Until someone opens it no answer is read, so nothing counts or sends.
+  const inFront = useSyncExternalStore(onPhase, () => AppState.currentState !== 'background');
+  const [opened, setOpened] = useState(inFront);
+  if (inFront && !opened) setOpened(true);
   const chain = useRef<Promise<void>>(Promise.resolve());
   const install = ENV !== null && sharing !== null ? sharing.install : null;
   // The Demo cannot send: no sender runs, and the ask and the Usage group stay away, until a
@@ -99,7 +108,7 @@ export function SharingProvider({ children }: { children: ReactNode }) {
   // The answer is read on the chain, queued in a layout effect ahead of every child's effect, so a Tally tracked before
   // it lands waits for it and is not dropped.
   useLayoutEffect(() => {
-    if (ENV === null) return;
+    if (ENV === null || !opened) return;
     let alive = true;
     later(async () => {
       const answer = await readSharing(db);
@@ -112,7 +121,7 @@ export function SharingProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [db, later]);
+  }, [db, later, opened]);
 
   // The gather runner sits above this provider, in the app state, and reaches `track` through the binding.
   const { bindTally } = app;
