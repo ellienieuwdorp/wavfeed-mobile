@@ -16,6 +16,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AppFailed } from '@/components/Failed';
 import { FirstRunAsk } from '@/components/FirstRunAsk';
+import { KeepUpAsk } from '@/components/KeepUpAsk';
 import { NoticeProvider } from '@/components/noticeState';
 import { LaunchCover } from '@/components/player/launchCover';
 import { PlayerProvider } from '@/components/player/playerState';
@@ -24,6 +25,7 @@ import { sampleRig } from '@/dev/rig';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { AppStateProvider, useAppState } from '@/state/appState';
 import { GatherSchedule, runner } from '@/state/gather';
+import { KeepUpProvider } from '@/state/KeepUpProvider';
 import { errorReports, installErrorCapture } from '@/tally/errors';
 import { SharingProvider, useSharing } from '@/tally/Sharing';
 import { screenFor } from '@/tally/tally';
@@ -90,13 +92,16 @@ export default function RootLayout() {
               <GatherSchedule />
               <FirstRunAsk />
               <ScreenTally />
-              <PlayerProvider>
-                <NoticeProvider>
-                  <StatusBar style={dark ? 'light' : 'dark'} />
-                  <GuardedStack />
-                  <LaunchCover />
-                </NoticeProvider>
-              </PlayerProvider>
+              <KeepUpProvider>
+                <KeepUpAsk />
+                <PlayerProvider>
+                  <NoticeProvider>
+                    <StatusBar style={dark ? 'light' : 'dark'} />
+                    <GuardedStack />
+                    <LaunchCover />
+                  </NoticeProvider>
+                </PlayerProvider>
+              </KeepUpProvider>
             </SharingProvider>
           </SampleGate>
         </AppStateProvider>

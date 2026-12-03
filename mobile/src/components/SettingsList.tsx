@@ -8,6 +8,7 @@ import { Children, createContext, useContext, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type AccessibilityRole } from 'react-native';
 
 import { Glyph } from '@/components/Glyph';
+import { NativeSwitch } from '@/components/NativeSwitch';
 import { Type } from '@/components/Type';
 import { scaledSize } from '@/theme/textSize';
 import { PRESS_FLASH, ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
@@ -112,6 +113,19 @@ export function Cell({
         {navigates && ios ? <Glyph name="chevron" size={13} colour={c.faint} /> : null}
       </View>
     </Pressable>
+  );
+}
+
+export function SwitchCell({ title, value, onChange }: { title: string; value: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <Cell
+      title={title}
+      trailing={<NativeSwitch value={value} onChange={onChange} label={title} />}
+      ownsFocus={ios}
+      role={ios ? undefined : 'switch'}
+      checked={ios ? undefined : value}
+      onPress={ios ? undefined : () => onChange(!value)}
+    />
   );
 }
 

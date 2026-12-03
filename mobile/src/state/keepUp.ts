@@ -36,14 +36,12 @@ async function storeWantsWakes(): Promise<boolean> {
   return wakesWanted(await readKeepUp(db), await loadGatherState({ db, setGather: () => undefined, invalidate: () => undefined }));
 }
 
-const gather: (signal: AbortSignal) => Promise<unknown> = gatherInBackground;
-
 export const keepUp: WakeRun = async (signal) => {
   // The root layout installs it too, and has not loaded when a wake started the process.
   installErrorCapture();
   if (SAMPLE_MODE) return;
   const wanted = await storeWantsWakes().catch(() => null);
-  if (wanted === true) await gather(signal);
+  if (wanted === true) await gatherInBackground(signal);
   // A closed run can find Bandcamp signed the Fan out, with no screen to stop the wakes.
   if (wanted === false) await stopWakes();
 };

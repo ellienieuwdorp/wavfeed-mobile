@@ -25,6 +25,8 @@ const thisDevice = ios ? 'this iPhone' : 'this phone';
 const ThisDevice = ios ? 'This iPhone' : 'This phone';
 const store = ios ? 'TestFlight' : 'Google Play';
 
+const KEEPING_UP = 'wavfeed fetches new releases from your Bandcamp feed, also when the app is closed or not in use.';
+
 /** A no-break space before the dot, so a wrapped line never starts with it; a screen reader reads it as a space. */
 export const sep = '\u00a0· ';
 
@@ -466,6 +468,10 @@ export const copy = {
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
+    keepUp: 'Keep up while closed',
+    /** Android's foot says again what its ask says, for a switch turned on later; iOS has one only while Background App Refresh is off. */
+    keepUpFoot: ios ? '' : KEEPING_UP,
+    refreshOff: 'Background App Refresh is off. Turn it on for wavfeed in the Settings app, under General.',
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', system: 'System' },
     removeAll: `Remove everything gathered on ${thisDevice}`,
@@ -494,6 +500,13 @@ export const copy = {
     feedbackBody: (facts: FeedbackFacts) =>
       `\n\n${joinMiddot([versionLine(facts.version, facts.build), facts.os, facts.code === null ? null : `code ${facts.code}`])}`,
     version: versionLine,
+  },
+  /** Android's one-time ask (Play's disclosure for data fetched in the background). */
+  keepUpAsk: {
+    title: 'Keep up while wavfeed is closed?',
+    body: KEEPING_UP,
+    yes: 'Yes',
+    no: 'Not now',
   },
   /** The one-time ask after a sign-in, in Ellie's own voice; nothing is sent before its yes, and the no is never sent. */
   usageAsk: {
