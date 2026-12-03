@@ -247,14 +247,15 @@ export async function loadDemo(db: SQLiteDatabase, now: number = Date.now()): Pr
     ...feedPayloads(stories, now).map((payload) => ({ endpoint: FEED_UPDATES_ENDPOINT, payload })),
     { endpoint: FOLLOWING_BANDS_ENDPOINT, payload: followingBandsPayload(releases, now) },
   ];
+  // First, as a sign-in empties only a store that names the Demo Fan, and a load can be cut short.
+  const identity: StoredIdentity = { fanId: DEMO_FAN_ID, username: '', name: null, avatarUrl: null };
+  await writeKv(db, IDENTITY_KEY, identity);
   for (const [index, doc] of documents.entries()) {
     await insertRawDocument(db, { ...doc, fetchedAt: new Date(gatheredAt - (documents.length - index) * 200).toISOString() });
   }
   for (const page of demoReleases.pages) await insertRawDocument(db, { endpoint: RELEASE_PAGE_ENDPOINT, payload: page.payload, fetchedAt: page.fetchedAt });
   await fold(db);
 
-  const identity: StoredIdentity = { fanId: DEMO_FAN_ID, username: '', name: null, avatarUrl: null };
-  await writeKv(db, IDENTITY_KEY, identity);
   const gather: GatherState = {
     ...EMPTY_GATHER_STATE,
     identity: { fanId: DEMO_FAN_ID, username: '' },
