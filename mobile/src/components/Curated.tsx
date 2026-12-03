@@ -7,7 +7,6 @@
  * Expressive shapes: 12dp covers, 16dp cards.
  */
 import { openURL } from 'expo-linking';
-import { router, type Href } from 'expo-router';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
 
 import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, creditText, fanName, releasedOnPhrase, sep, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
@@ -40,13 +39,13 @@ export function releaseKey(item: Pick<FeedItem, 'itemType' | 'itemId'>): string 
 }
 
 /** The title and "View more" share a row; when the larger text sizes leave no room, "View more" wraps under the title (review VIS-1). */
-export function ModuleHead({ title, more }: { title: string; more?: Href }) {
+export function ModuleHead({ title, more }: { title: string; more?: () => void }) {
   const { c, type } = useTokens();
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingHorizontal: type.gutter, marginBottom: 12 }}>
       <Type scale="head" accessibilityRole="header" style={{ flexShrink: 1, fontSize: type.moduleHead, fontWeight: ios ? '700' : '600', color: c.ink }}>{title}</Type>
       {more ? (
-        <Pressable accessibilityRole="link" accessibilityLabel={copy.feed.viewMoreOf(title)} hitSlop={{ top: 14, bottom: 14, left: 12, right: 12 }} android_ripple={ripple(c.track, 40)} onPress={() => router.navigate(more)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
+        <Pressable accessibilityRole="link" accessibilityLabel={copy.feed.viewMoreOf(title)} hitSlop={{ top: 14, bottom: 14, left: 12, right: 12 }} android_ripple={ripple(c.track, 40)} onPress={more} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
           <Type style={{ fontSize: ios ? 15 : 14, fontWeight: '500', color: c.accentText }}>{copy.feed.viewMore}</Type>
         </Pressable>
       ) : null}

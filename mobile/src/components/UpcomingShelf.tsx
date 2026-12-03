@@ -8,7 +8,7 @@
  * keep their size. No heart; a long press opens the row menu, where the wishlist item is. "View
  * more" pushes the full list.
  */
-import type { Href } from 'expo-router';
+import { useNavigation } from 'expo-router';
 import { memo } from 'react';
 import { FlatList, Platform, View } from 'react-native';
 
@@ -106,11 +106,13 @@ const keyOf = (card: ShelfCard) => card.key;
 const renderCard = ({ item }: { item: ShelfCard }) => <Card card={item} />;
 const Gap = () => <View style={{ width: GAP }} />;
 
-export function UpcomingShelf({ cards, more }: { cards: readonly ShelfCard[]; more: Href }) {
+export function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
   const { type } = useTokens();
+  // The tab's own stack: the app's router would push a second set of tabs over an open Filters sheet.
+  const navigation = useNavigation<{ navigate: (screen: 'upcoming') => void }>();
   return (
     <View style={{ paddingTop: ios ? 0 : 8, paddingBottom: UNDER_SHELF }}>
-      <ModuleHead title={copy.upcoming.title} more={more} />
+      <ModuleHead title={copy.upcoming.title} more={() => navigation.navigate('upcoming')} />
       <CaptionLevel tiles={cards.map(keyOf)}>
         <FlatList
           horizontal
