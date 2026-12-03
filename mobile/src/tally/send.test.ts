@@ -190,9 +190,9 @@ describe('the schedule', () => {
 });
 
 describe('Sender', () => {
-  function sender(post: Post) {
+  function sender(post: Post, inFront = () => true) {
     const timers: { run: () => void; ms: number }[] = [];
-    const d: SenderDeps = { ...deps(post), random: () => 1, setTimer: (run, ms) => timers.push({ run, ms }), clearTimer: () => undefined };
+    const d: SenderDeps = { ...deps(post), random: () => 1, inFront, setTimer: (run, ms) => timers.push({ run, ms }), clearTimer: () => undefined };
     return { s: new Sender(d), timers };
   }
 
@@ -239,6 +239,17 @@ describe('Sender', () => {
     assert.ok(wake, JSON.stringify(timers.map((t) => t.ms)));
     s.dispose();
     wake.run();
+    await new Promise((done) => setImmediate(done));
+    assert.equal(w.bodies.length, 1);
+  });
+
+  test('a retry that falls due while the app is closed waits for the next open', async () => {
+    await turnSharingOn(db, INSTALL, NOW);
+    await queue(1);
+    const w = worker([{ status: 503, retryAfter: null }]);
+    const { s, timers } = sender(w.post, () => false);
+    await s.settle(1_000);
+    timers.find((t) => t.ms === 5_000)?.run();
     await new Promise((done) => setImmediate(done));
     assert.equal(w.bodies.length, 1);
   });

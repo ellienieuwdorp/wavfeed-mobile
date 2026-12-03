@@ -88,6 +88,8 @@ export function onSettled(s: Schedule, result: FlushResult, now: number, random:
 
 export type SenderDeps = FlushDeps & {
   readonly random: () => number;
+  /** A retry that falls due while the app is closed waits for the next foreground's request. */
+  readonly inFront: () => boolean;
   readonly setTimer: (run: () => void, ms: number) => unknown;
   readonly clearTimer: (timer: unknown) => void;
 };
@@ -135,7 +137,7 @@ export class Sender {
     if (move.wakeAt !== null && this.timer === null) {
       this.timer = this.deps.setTimer(() => {
         this.timer = null;
-        this.request();
+        if (this.deps.inFront()) this.request();
       }, Math.max(0, move.wakeAt - this.deps.now()));
     }
     if (move.start) this.running = this.run();
