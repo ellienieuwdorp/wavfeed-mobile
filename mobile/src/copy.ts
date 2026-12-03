@@ -476,9 +476,11 @@ export const copy = {
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
     keepUp: 'Keep up while closed',
-    /** Android's foot says again what its ask says, for a switch turned on later; iOS has one only while Background App Refresh is off. */
+    /** Android's foot says what its ask says; iOS has one only for a switch that is on while Background App Refresh is off. */
     keepUpFoot: ios ? '' : KEEPING_UP,
-    refreshOff: 'Background App Refresh is off. Turn it on for wavfeed in the Settings app, under General.',
+    /** iOS greys out wavfeed's own switch while the phone's is off or Low Power Mode is on. */
+    refreshOff: 'Background App Refresh is off. If its switch for wavfeed is greyed out, check the one under General, and Low Power Mode.',
+    openSettings: 'Open the Settings app',
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', system: 'System' },
     removeAll: `Remove everything gathered on ${thisDevice}`,
@@ -508,7 +510,7 @@ export const copy = {
       `\n\n${joinMiddot([versionLine(facts.version, facts.build), facts.os, facts.code === null ? null : `code ${facts.code}`])}`,
     version: versionLine,
   },
-  /** Android's one-time ask (Play's disclosure for data fetched in the background). */
+  /** Android's ask, once by itself and again when the switch is turned on (Play's disclosure for data fetched in the background). */
   keepUpAsk: {
     title: 'Keep up while wavfeed is closed?',
     body: KEEPING_UP,

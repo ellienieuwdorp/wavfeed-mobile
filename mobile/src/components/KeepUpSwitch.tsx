@@ -1,13 +1,15 @@
 /** Settings' switch for keeping up while wavfeed is closed, with what the phone's own settings allow read afresh on every return. */
+import { openSettings } from 'expo-linking';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { copy } from '@/copy';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { wakesAllowed } from '@/state/wakes';
 
-import { Group, GroupFoot, SwitchCell } from './SettingsList';
+import { askKeepUp } from './KeepUpAsk';
+import { Cell, Group, GroupFoot, SwitchCell } from './SettingsList';
 
 const s = copy.settings;
 
@@ -24,12 +26,16 @@ export function KeepUpSwitch() {
       return () => change.remove();
     }, []),
   );
+  const blocked = on && !allowed;
+  // Play wants its disclosure straight before every yes.
+  const turn = (next: boolean) => (next && Platform.OS === 'android' ? askKeepUp(setOn) : setOn(next));
   return (
     <>
       <Group gapAbove>
-        <SwitchCell title={s.keepUp} value={on} onChange={setOn} />
+        <SwitchCell title={s.keepUp} value={on} onChange={turn} />
+        {blocked ? <Cell title={s.openSettings} tone="accent" onPress={() => void openSettings().catch(() => undefined)} /> : null}
       </Group>
-      <GroupFoot text={allowed ? s.keepUpFoot : s.refreshOff} />
+      <GroupFoot text={blocked ? s.refreshOff : s.keepUpFoot} />
     </>
   );
 }
