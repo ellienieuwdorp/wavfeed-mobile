@@ -57,7 +57,7 @@ function render({ item }: { item: Item }) {
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'shelf':
-      return <UpcomingShelf cards={item.cards} more="/releases/upcoming" />;
+      return <UpcomingShelf cards={item.cards} />;
     case 'week':
       return <WeekHead week={item.heading} range={item.detail} />;
     case 'gap':

@@ -3,6 +3,7 @@
  * Releases several people you follow bought as one-up cards, and their own words. A module with nothing in it is
  * not drawn; all three empty draw the view's empty state.
  */
+import { router, useNavigation } from 'expo-router';
 import { RefreshControl, ScrollView, View } from 'react-native';
 
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
@@ -18,6 +19,16 @@ import { useRefresh } from '@/state/refresh';
 import { readCurated } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
 
+/** Opens New releases at the top of its stack, taking off the Upcoming list a visit left there. */
+function useOpenReleases(): (people: '0' | '1') => void {
+  const navigation = useNavigation();
+  return (people) => {
+    const tab = navigation.getParent()?.getState().routes.find((route) => route.name === 'releases');
+    if (tab?.state?.key === undefined) router.navigate(`/releases?people=${people}`);
+    else navigation.dispatch({ type: 'NAVIGATE', payload: { name: 'index', params: { people }, pop: true }, target: tab.state.key });
+  };
+}
+
 export default function Feed() {
   const { c, type } = useTokens();
   const clearance = useDockClearance();
@@ -25,6 +36,7 @@ export default function Feed() {
   const curated = useLiveQuery((db) => readCurated(db));
   const { refreshing, onRefresh } = useRefresh('feed');
   const appBar = useAppBar();
+  const openReleases = useOpenReleases();
   const empty =
     curated !== null && curated.newFromPages.length === 0 && curated.boughtByFollowed.length === 0 && curated.inTheirOwnWords.length === 0;
 
@@ -42,7 +54,7 @@ export default function Feed() {
           {curated.newFromPages.length > 0 ? (
             <View>
               {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
-              <ModuleHead title={copy.feed.fromPages} more="/releases?people=0" />
+              <ModuleHead title={copy.feed.fromPages} more={() => openReleases('0')} />
               <CaptionLevel tiles={curated.newFromPages.map(releaseKey)}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: type.gutter }}>
                   {curated.newFromPages.map((item) => (
@@ -55,7 +67,7 @@ export default function Feed() {
           {curated.boughtByFollowed.length > 0 ? (
             <View>
               {/* New releases with the people filter on at 1+, the Fan's tags kept. */}
-              <ModuleHead title={copy.feed.boughtByFollowed} more="/releases?people=1" />
+              <ModuleHead title={copy.feed.boughtByFollowed} more={() => openReleases('1')} />
               <View style={{ gap: 12, paddingHorizontal: type.gutter }}>
                 {curated.boughtByFollowed.map((item) => (
                   <OverlapPanel key={releaseKey(item)} item={item} since={curated.boughtSince} now={now} />
