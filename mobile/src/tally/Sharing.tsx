@@ -150,6 +150,7 @@ export function SharingProvider({ children }: { children: ReactNode }) {
       newId: randomUUID,
       at: () => ({ t: Date.now(), signedIn: gather.current.identity !== null, walkDone: gather.current.initialWalkDone }),
       random: Math.random,
+      inFront: () => AppState.currentState === 'active',
       setTimer: (run, ms) => setTimeout(run, ms),
       clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
     });
