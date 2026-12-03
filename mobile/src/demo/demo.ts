@@ -63,7 +63,7 @@ type Release = {
 
 type Story = { readonly kind: 'fp' | 'fw' | 'nr'; readonly fan: Fan | null; readonly release: Release; readonly at: number };
 
-function readRelease(payload: unknown): Release | null {
+function readRelease(payload: unknown, now: number): Release | null {
   const page = asRecord(payload);
   const tralbum = asRecord(page?.tralbum);
   const band = asRecord(page?.band);
@@ -93,7 +93,8 @@ function readRelease(payload: unknown): Release | null {
     artId: readId(tralbum, 'art_id') ?? null,
     releaseMs: released?.getTime() ?? null,
     publishedMs: readDate(current, 'publish_date')?.getTime() ?? null,
-    preorder: tralbum.is_preorder === true,
+    // The page was read once; a pre-order whose day has come since is out.
+    preorder: tralbum.is_preorder === true && (released === undefined || released.getTime() > now),
     featured: first === undefined ? null : { id: Number(first.trackId), title: first.title, num: first.trackNum, duration: first.duration },
     streamable: playing.length,
   };
@@ -240,7 +241,7 @@ function followingBandsPayload(releases: readonly Release[], now: number): Recor
 export async function loadDemo(db: SQLiteDatabase, now: number = Date.now()): Promise<void> {
   const rng = seeded(20260929);
   const fans = FANS.map((fan, index) => ({ fanId: 9_100_000 + index * 41, ...fan }));
-  const releases = demoReleases.pages.map((page) => readRelease(page.payload)).filter((release) => release !== null);
+  const releases = demoReleases.pages.map((page) => readRelease(page.payload, now)).filter((release) => release !== null);
   const stories = makeStories(rng, fans, releases, now);
   const gatheredAt = now - 2 * 60_000;
   const documents = [

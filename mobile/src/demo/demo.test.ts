@@ -60,3 +60,12 @@ test('the Demo writes the same documents for the same moment', async () => {
   }
   assert.equal(hashes[0], hashes[1]);
 });
+
+test('a pre-order that came out since the Demo was read is a new Release on its release day', async (t) => {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  const readAt = Date.parse(demoReleases.readAt);
+  await loadDemo(db, readAt + 60 * 24 * 60 * 60_000);
+  const announced = (await listStoryRows(db)).filter((row) => row.storyType === 'new_release');
+  assert.ok(announced.some((row) => row.storyDate.getTime() > readAt));
+});
