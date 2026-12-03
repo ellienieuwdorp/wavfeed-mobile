@@ -217,11 +217,6 @@ export function backoffMs(attempt: number, random: () => number, retryAfter = 0)
   return Math.min(RETRY_AFTER_MAX_MS, Math.max(retryAfter, random() * ceiling));
 }
 
-/** The Worker sends `Retry-After` in seconds; anything else reads as none. */
-export function retryAfterMs(header: string | null): number {
-  return header !== null && /^\d+$/.test(header.trim()) ? Number(header.trim()) * 1000 : 0;
-}
-
 /** After a flush: one `tallies_dropped` per reason with drops. The counter is read and cleared in one statement. */
 export async function enqueueDropped(db: SQLiteDatabase, at: TallyAt): Promise<number> {
   const row = await db.getFirstAsync<{ value: string }>('delete from kv where key = ? returning value', [DROPPED_KEY]);

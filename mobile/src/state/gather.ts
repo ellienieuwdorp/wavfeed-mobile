@@ -1,20 +1,20 @@
 /**
- * The gather runner the app state calls: one chain of turns at a time over the store's sink, with a minute's budget
- * on open or timer and two on a pull, and the schedule's answer to whether a turn is due: always while the first walk
- * is pending or a cursor is held, else at fifteen minutes. A pending first walk chains turns in the foreground until
- * `STALL_TURNS` in a row leave the stored walk where it was, then shows as stopped until the next chain. A phone signed
- * out from Settings holds `not_connected` and runs no turn until Connect clears it, so a probe cannot turn the person's
- * own sign-out into Bandcamp's; the Demo runs none either. Each chain ends in its gather Tallies.
+ * The gather runner: one chain of turns at a time over the store's sink, and the schedule's answer to whether a turn is
+ * due: never while Bandcamp's back-off lasts (ADR-0017), always while the first walk is pending or a cursor is held,
+ * else at fifteen minutes. A pending first walk chains turns in the foreground until `STALL_TURNS` in a row leave the
+ * stored walk where it was, then shows as stopped until the next chain. A phone signed out from Settings holds
+ * `not_connected` and runs no turn until Connect clears it, so a probe cannot turn the person's own sign-out into
+ * Bandcamp's; the Demo runs none either. Each chain ends in its gather Tallies.
  */
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useCallback, useEffect } from 'react';
 import { AppState as NativeAppState } from 'react-native';
 
 import { isDemoFan } from '@/demo/fan';
+import { backedOff } from '@/fetcher/backoff';
 import { dueFrom, type Due } from '@/fetcher/cadence';
 import { useGatherSchedule } from '@/fetcher/schedule';
 import type { GatherSink, GatherState, PausedReason, WalkState } from '@/fetcher/sink';
-import { bandDetailsBreaker } from '@/fetcher/sweep';
 import { runGatherTurn, type GatherReason, type TurnSummary } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { readChainCounts } from '@/store/queries';
@@ -22,13 +22,14 @@ import { readKv } from '@/store/kv';
 import { gatherTallies, projectionSkipped, type ChainFacts } from '@/tally/tally';
 
 import { useAppState, type AppState } from './appState';
-import { createGatherSink, GATHER_KEY, readStoredIdentity, readStoredWalk, WALK_KEY } from './gatherSink';
+import { createGatherSink, GATHER_KEY, readBackoff, readStoredIdentity, readStoredWalk, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
 
-export const BUDGET_MS: Readonly<Record<GatherReason, number>> = { open: 60_000, timer: 60_000, refresh: 120_000 };
+/** iOS gives a closed app about 30 s a wake, opening the store included. */
+export const BUDGET_MS: Readonly<Record<GatherReason, number>> = { open: 60_000, timer: 60_000, refresh: 120_000, background: 20_000 };
 
 let running: Promise<TurnSummary> | null = null;
-let chain: Promise<void> | null = null;
+let chain: { readonly reason: GatherReason; readonly ended: Promise<void> } | null = null;
 
 /** Signed out from Settings, or the Demo: either way no probe may run. */
 export async function holdsNoTurn(db: RunnerDeps['db']): Promise<boolean> {
@@ -48,25 +49,31 @@ export const STALL_TURNS = 3;
 export const FAILED_RETRIES = 2;
 export const RETRY_AFTER_MS = 10_000;
 
-export async function runner(reason: GatherReason, app: RunnerDeps): Promise<void> {
+export async function runner(reason: GatherReason, app: RunnerDeps, signal?: AbortSignal): Promise<void> {
   // A caller arriving mid-chain waits for the turn on the wire, not the whole chain, then re-reads the store.
   if (chain !== null) {
-    await running?.catch(() => undefined);
+    if (reason === 'background') return;
+    const joined = chain;
+    await (joined.reason === 'background' ? joined.ended : running?.catch(() => undefined));
     app.invalidate();
+    // A background chain ends after one short turn, so what it left due is this caller's.
+    if (joined.reason !== 'background') return;
+    if (reason === 'refresh' || (await readDue(app.db, Date.now())) !== 'no') await runner(reason, app);
     return;
   }
   // A store closed under the chain (Remove all) ends it here, as a store error ends a turn inside `runGatherTurn`.
-  chain = runChain(reason, app)
+  const ended = runChain(reason, app, signal)
     .catch((error: unknown) => {
       console.warn('gather chain stopped on the store:', error instanceof Error ? error.message : String(error));
     })
     .finally(() => {
       chain = null;
     });
-  await chain;
+  chain = { reason, ended };
+  await ended;
 }
 
-async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
+async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSignal): Promise<void> {
   app.setStopped(false);
   if (await holdsNoTurn(app.db)) return;
   const sink = createGatherSink({
@@ -79,8 +86,8 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
   const startedAt = Date.now();
   const before = await sink.readGatherState();
   const walkAtStart = await readStoredWalk(app.db);
-  const openingsAtStart = bandDetailsBreaker.openings;
-  const end = await runTurns(reason, app, sink);
+  const sweepBackoff = await sink.readBackoff('band_details');
+  const end = await runTurns(reason, app, sink, signal);
   if (end === null) return;
   // One `gather_finished` per chain, after `sync_run_finished` when this chain ended the first walk.
   const endedAt = Date.now();
@@ -96,7 +103,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
     endedAt,
     walkAtStart,
     ...counts,
-    sweepBreakerOpened: bandDetailsBreaker.openings > openingsAtStart,
+    sweepBreakerOpened: (await sink.readBackoff('band_details')).openUntil !== sweepBackoff.openUntil,
   };
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
 }
@@ -110,7 +117,7 @@ export function chainStopped(end: ChainEnd, pausedReason: PausedReason | null): 
 }
 
 /** The chain's turns, with the last one's summary and the failed-turn retries it spent; null only if none ran. */
-async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink): Promise<ChainEnd | null> {
+async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink, signal?: AbortSignal): Promise<ChainEnd | null> {
   let last: TurnSummary | null = null;
   let turns = 0;
   let retriesUsed = 0;
@@ -125,7 +132,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink)
     if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app.db)))) return ran(true);
     const before = await walkSpot(app.db);
     running = runGatherTurn(app.session, sink, {
-      now: Date.now, reason, budgetMs: BUDGET_MS[reason],
+      now: Date.now, reason, signal, budgetMs: BUDGET_MS[reason],
       // A manual pull retries due lists once; continuing its feed walk retains the attempt gate.
       bypassListAttemptGate: reason === 'refresh' && turn === 0,
     }).finally(() => {
@@ -136,6 +143,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink)
     turns += 1;
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
     app.invalidate();
+    if (reason === 'background') return ran(true);
     // A turn that moves the walk resets the stall run and gives the retries back.
     if ((await walkSpot(app.db)) === before) stalled += 1;
     else {
@@ -165,11 +173,13 @@ async function walkSpot(db: AppState['db']): Promise<string | null> {
 export async function readDue(db: AppState['db'], now: number): Promise<Due> {
   const waited = running !== null;
   await running?.catch(() => undefined);
+  const at = waited ? Date.now() : now;
+  if (backedOff(await readBackoff(db, 'feed'), at)) return 'no';
   const walkHeld = (await readKv(db, WALK_KEY)) !== null;
   const state = await readKv<Partial<GatherState>>(db, GATHER_KEY);
   // A paused store is not walking; its fifteen-minute probe is how it notices a sign-in.
   const firstWalk = state?.initialWalkDone !== true && (state?.pausedReason ?? null) === null;
-  return dueFrom(walkHeld || firstWalk, state?.lastTurnAt ?? null, waited ? Date.now() : now);
+  return dueFrom(walkHeld || firstWalk, state?.lastTurnAt ?? null, at);
 }
 
 /** The turn on the wire, if any, for a press that must wait for it (removing the store). */

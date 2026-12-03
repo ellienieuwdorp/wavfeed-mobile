@@ -82,7 +82,7 @@ export const CATALOGUE = {
   gather_finished: {
     code: 6,
     props: {
-      reason: ['open', 'refresh', 'timer'],
+      reason: ['open', 'refresh', 'timer', 'background'],
       outcome: ['done', 'out_of_budget', 'paused', 'failed'],
       turns: COUNT,
       retries: COUNT,
