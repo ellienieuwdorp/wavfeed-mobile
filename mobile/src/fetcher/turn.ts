@@ -279,8 +279,8 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return 'paused';
   }
   if (probe.kind !== 'ok') {
-    // A background turn nobody answered leaves the next open due.
-    if (ctx.reason === 'background' && probe.kind === 'unreachable') await sink.patchGatherState({ lastTurnAt: before.lastTurnAt });
+    // A turn nobody answered leaves the next open due.
+    if (probe.kind === 'unreachable') await sink.patchGatherState({ lastTurnAt: before.lastTurnAt });
     return (await settle(ctx, 'probe', probe, 'probe')) === 'pending' ? 'out_of_budget' : 'failed';
   }
 
@@ -359,7 +359,9 @@ function sampleOf(count: number, oldest: number | null, newest: number | null): 
 async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise<FeedEnd> {
   const { session, sink } = ctx;
   const state = await sink.readGatherState();
-  const resumed = await sink.readWalk();
+  const held = await sink.readWalk();
+  // A poll cut before its first page starts over from now, or it would miss every Story since.
+  const resumed = held?.kind === 'feed_poll' && held.pagesDone === 0 ? null : held;
   let walk = resumed !== null && resumed.fanId === identity.fanId ? resumed : planWalk(state, identity, ctx.now());
   const catchingUp = !state.initialWalkDone;
   // A first walk probed before the walk kept samples reads them once from the answers the probe landed.

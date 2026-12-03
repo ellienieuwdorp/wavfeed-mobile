@@ -154,8 +154,8 @@ describe('the depth probe', () => {
   test('a poll stored before the probe existed resumes, through a page already held', async () => {
     rig.feed = stories(20, 1000);
     await turn();
-    // The shape a walk had before the depth probe, at the cursor the first walk's first page was asked with.
-    const poll = { kind: 'feed_poll', fanId: FAN.fanId, username: FAN.username, olderThan: START_S, pagesDone: 0, dedupedRun: 0, maxPages: POLL_MAX_PAGES, poked: true, startedAt: START, sinceTs: rig.gather.newestStoryDate, newestSeen: null };
+    // The shape a walk had before the depth probe, a page in, at the cursor the first walk's first page was asked with.
+    const poll = { kind: 'feed_poll', fanId: FAN.fanId, username: FAN.username, olderThan: START_S, pagesDone: 1, dedupedRun: 0, maxPages: POLL_MAX_PAGES, poked: true, startedAt: START, sinceTs: rig.gather.newestStoryDate, newestSeen: null };
     await writeKv(rig.db, WALK_KEY, poll);
     rig.cursors = [];
     assert.equal((await turn(600_000, 'timer')).outcome, 'done');
