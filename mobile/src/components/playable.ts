@@ -27,12 +27,10 @@ export function playableItemType(itemType: ItemType): PlayableRelease['itemType'
   return itemType === 'a' ? 'album' : 'track';
 }
 
-/** Whether `release` is the Release in the transport. */
 export function isCurrent(current: PlayableRelease | null, release: RowRelease): boolean {
   return current !== null && current.itemId === release.itemId && current.itemType === playableItemType(release.itemType);
 }
 
-/** The credit line's two names for a Release. */
 export function creditOf(item: RowRelease): CreditLine {
   return creditLine({ pageName: item.pageName, artistCredit: item.artistCredit, label: item.label ?? null });
 }

@@ -87,7 +87,6 @@ export type FeedElement = FeedItem | Burst;
 
 export type FeedSort = 'activity' | 'anchor';
 
-/** A quote for the Curated Feed's 'In their own words' module. */
 export type CuratedQuote = {
   readonly fan: FanRef;
   readonly text: string;

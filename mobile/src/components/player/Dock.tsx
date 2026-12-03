@@ -16,7 +16,6 @@ import { Notice } from '@/components/Notice';
 import { MiniPlayer, playerInAccessory } from './MiniPlayer';
 
 const GAP = Platform.OS === 'ios' ? 8 : 12;
-/** The filter button's distance above what sits under it. */
 const BUTTON_GAP = 16;
 
 const Clearance = createContext(0);

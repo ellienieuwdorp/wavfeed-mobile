@@ -13,7 +13,6 @@ import { Platform } from 'react-native';
 const GRANT_READ = 1;
 const APK_TYPE = 'application/vnd.android.package-archive';
 
-/** Whether this binary can install an APK itself. */
 export const canInstall = () =>
   Platform.OS === 'android' &&
   requireOptionalNativeModule('ExpoIntentLauncher') !== null &&

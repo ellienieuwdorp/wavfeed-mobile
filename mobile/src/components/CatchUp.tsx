@@ -90,7 +90,6 @@ function MaterialSweep({ moving, fraction }: { moving: boolean; fraction: number
   );
 }
 
-/** The hairline under the header's line. */
 export function CatchUpHairline({ line }: { line: Pick<CatchUpLine, 'moving' | 'fraction'> }) {
   return ios ? <Sweep moving={line.moving} fraction={line.fraction} /> : <MaterialSweep moving={line.moving} fraction={line.fraction} />;
 }
