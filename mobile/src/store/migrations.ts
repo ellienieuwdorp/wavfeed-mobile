@@ -277,6 +277,14 @@ const MIGRATIONS: readonly Migration[] = [
       alter table releases add column artist_credit text;
     `,
   },
+  {
+    // When the release page an artist credit came from was read; null for a feed entry's credit, which no page replaces.
+    // PROJECTION_VERSION 9 replays the held Raw Documents to fill it.
+    version: 12,
+    sql: `
+      alter table releases add column artist_credit_page_read_at text;
+    `,
+  },
 ];
 
 export async function migrate(db: SQLiteDatabase): Promise<number> {
