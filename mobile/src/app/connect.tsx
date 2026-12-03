@@ -152,7 +152,7 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
       visit.signedIn();
       if (mounted.current) closeSheet();
       await writeIdentity(app.db, probe.value);
-      await patchGather(app, { identity: probe.value, pausedReason: null, lastError: null, lastStatus: null });
+      await patchGather(app, { identity: probe.value, pausedReason: null, lastError: null, lastStatus: null, unreachedAt: null });
       app.invalidate();
       void app.runGather('open');
     } finally {
