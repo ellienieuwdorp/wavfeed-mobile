@@ -46,9 +46,9 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
   const setOn = useCallback(
     (next: boolean) => {
       setAnswer(next);
-      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(!next));
+      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(answer));
     },
-    [db],
+    [db, answer],
   );
   const value = useMemo(() => ({ answer, on, setOn }), [answer, on, setOn]);
   return <KeepUpContext.Provider value={value}>{children}</KeepUpContext.Provider>;
