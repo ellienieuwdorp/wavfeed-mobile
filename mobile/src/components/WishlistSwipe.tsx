@@ -154,7 +154,6 @@ function PanelSlot({ touched, ...panel }: PanelProps & { touched: SharedValue<bo
   return drawn ? <Panel {...panel} /> : null;
 }
 
-/** The orange panel under a moved row, with its heart and its words. */
 function Panel({ dx, armed, removing, width }: PanelProps) {
   const { c } = useTokens();
   const panel = useAnimatedStyle(() => ({ width: dx.get() }));
