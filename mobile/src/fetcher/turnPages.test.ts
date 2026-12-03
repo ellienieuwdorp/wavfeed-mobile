@@ -27,6 +27,20 @@ describe('release pages', () => {
     assert.equal(rig.releasePages.length, 2);
     assert.deepEqual((await readUndatedReleases(rig.db, 10, new Date(rig.clock))).map((release) => release.itemId), [1001, 1002]);
   });
+
+  for (const [name, answer] of [['unreachable', { kind: 'unreachable' }], ['a 5xx', { kind: 'error', status: 502 }]] as const) {
+    test(`a label's own domain that is ${name} holds up one pass, not every pass`, async () => {
+      const newest = stories(3, 1000);
+      const entries = newest.map((story, i) => ({ ...purchaseAt(story.itemId, story.at), ...(i === 0 ? { item_url: 'https://label.example/album/r1000' } : {}) }));
+      await insertRawDocument(rig.db, { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries }), fetchedAt: at() });
+      await fold(rig.db);
+      rig.releasePage = (itemId) => (itemId === 1000 ? answer : datedPage(itemId));
+      await turn();
+      assert.deepEqual(rig.releasePages, [1000], 'a refusal still ends the pass');
+      await turn(600_000, 'timer');
+      assert.deepEqual(rig.releasePages, [1000, 1001, 1002]);
+    });
+  }
 });
 
 describe('Upcoming Releases', () => {
