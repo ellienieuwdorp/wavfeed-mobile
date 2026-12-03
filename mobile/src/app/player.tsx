@@ -11,8 +11,8 @@ import { Host as ComposeHost, Slider as ComposeSlider } from '@expo/ui/jetpack-c
 import Slider from '@react-native-community/slider';
 import { openURL } from 'expo-linking';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Artwork } from '@/components/Artwork';
@@ -22,7 +22,7 @@ import { trackLine, usePlayControl } from '@/components/player/MiniPlayer';
 import { clock, usePlayer, usePlayerActions, usePlayerClock, usePlayerRelease } from '@/components/player/playerState';
 import { ROW, Tracklist, TRACKS_HEAD_LINE, TRACKS_HEAD_PAD } from '@/components/player/Tracklist';
 import { Type } from '@/components/Type';
-import { SELF_RELEASED, sep, sheetSubtitle } from '@/copy';
+import { SELF_RELEASED, sep, sheetSubtitle, spokenFacts } from '@/copy';
 import { sampleRig } from '@/dev/rig';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { formatDatePart } from '@/lib/dates';
@@ -134,14 +134,13 @@ function Times({ at, total }: { at: number; total: number }) {
 
 const SEEK_STEP_S = 5;
 
-type SeekProps = { value: number; max: number; live: boolean; label: string; onDrag: (v: number) => void; onDone: () => void; onStep: (v: number) => void };
+type SpokenSeekProps = { value: number; max: number; live: boolean; label: string; onStep: (v: number) => void; style?: ViewStyle; children: ReactNode };
 
 /**
- * Android's seek line: Compose's Material 3 slider, which draws Expressive's tall handle with the gap on each side. The
- * Compose slider takes no accessible name, so TalkBack meets a labelled adjustable View over it, stepping five seconds.
+ * What a screen reader meets for the seek line, stepping five seconds: neither platform's slider gives it a name and a
+ * position it can move. VoiceOver steps it without the named actions, which its rotor would list.
  */
-function MaterialSeek({ value, max, live, label, onDrag, onDone, onStep }: SeekProps) {
-  const { c, dark } = useTokens();
+function SpokenSeek({ value, max, live, label, onStep, style, children }: SpokenSeekProps) {
   return (
     <View
       accessible
@@ -149,26 +148,37 @@ function MaterialSeek({ value, max, live, label, onDrag, onDone, onStep }: SeekP
       accessibilityLabel={label}
       accessibilityState={{ disabled: !live }}
       accessibilityValue={{ min: 0, max: Math.round(max), now: Math.round(value), text: clock(value) }}
-      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      accessibilityActions={ios ? undefined : [{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => {
         if (!live) return;
         const step = e.nativeEvent.actionName === 'increment' ? SEEK_STEP_S : -SEEK_STEP_S;
         onStep(Math.min(max, Math.max(0, value + step)));
       }}
+      style={style}
     >
-      <ComposeHost colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent} style={{ height: 44 }}>
-        <ComposeSlider
-          value={value}
-          min={0}
-          max={max}
-          enabled={live}
-          onValueChange={onDrag}
-          onValueChangeFinished={onDone}
-          colors={{ thumbColor: c.accent, activeTrackColor: c.accent, inactiveTrackColor: c.tint }}
-          modifiers={[fillMaxWidth()]}
-        />
-      </ComposeHost>
+      <View importantForAccessibility="no-hide-descendants">{children}</View>
     </View>
+  );
+}
+
+type SeekProps = { value: number; max: number; live: boolean; onDrag: (v: number) => void; onDone: () => void };
+
+/** Android's seek line: Compose's Material 3 slider, which draws Expressive's tall handle with the gap on each side. */
+function MaterialSeek({ value, max, live, onDrag, onDone }: SeekProps) {
+  const { c, dark } = useTokens();
+  return (
+    <ComposeHost colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent} style={{ height: 44 }}>
+      <ComposeSlider
+        value={value}
+        min={0}
+        max={max}
+        enabled={live}
+        onValueChange={onDrag}
+        onValueChangeFinished={onDone}
+        colors={{ thumbColor: c.accent, activeTrackColor: c.accent, inactiveTrackColor: c.tint }}
+        modifiers={[fillMaxWidth()]}
+      />
+    </ComposeHost>
   );
 }
 
@@ -187,50 +197,52 @@ function SeekLine() {
   const drawn = track !== null && (live || status === 'loading');
   const shown = drag ?? Math.min(position, duration || position);
   const fed = drag === null ? shown : anchor;
+  const spoken = { value: drawn ? shown : 0, max: Math.max(duration, 1), live, label: track === null ? playerCopy.seekIdle : playerCopy.seek(track.title), onStep: seek };
   if (!ios) {
     return (
       <View style={{ height: SEEK, justifyContent: 'center', gap: 2 }}>
-        <MaterialSeek
-          value={drawn ? shown : 0}
-          max={Math.max(duration, 1)}
-          live={live}
-          label={track === null ? playerCopy.seekIdle : playerCopy.seek(track.title)}
-          onStep={seek}
-          onDrag={(v) => {
-            dragged.current = v;
-            setDrag(v);
-          }}
-          onDone={() => {
-            if (dragged.current !== null) seek(dragged.current);
-            dragged.current = null;
-            setDrag(null);
-          }}
-        />
+        <SpokenSeek {...spoken}>
+          <MaterialSeek
+            value={spoken.value}
+            max={spoken.max}
+            live={live}
+            onDrag={(v) => {
+              dragged.current = v;
+              setDrag(v);
+            }}
+            onDone={() => {
+              if (dragged.current !== null) seek(dragged.current);
+              dragged.current = null;
+              setDrag(null);
+            }}
+          />
+        </SpokenSeek>
         <Times at={drawn ? shown : 0} total={drawn ? duration : 0} />
       </View>
     );
   }
   return (
     <View style={{ height: SEEK, justifyContent: 'center' }}>
-      <Slider
-        value={drawn ? fed : 0}
-        minimumValue={0}
-        maximumValue={Math.max(duration, 1)}
-        disabled={!live}
-        onSlidingStart={(v) => {
-          setAnchor(v);
-          setDrag(v);
-        }}
-        onValueChange={(v) => setDrag((d) => (d === null ? d : v))}
-        onSlidingComplete={(v) => {
-          seek(v);
-          setDrag(null);
-        }}
-        minimumTrackTintColor={c.ink}
-        maximumTrackTintColor={c.border}
-        accessibilityLabel={track === null ? undefined : playerCopy.seek(track.title)}
-        style={{ height: 44, marginBottom: -SLIDER_UNDER }}
-      />
+      <SpokenSeek {...spoken} style={{ marginBottom: -SLIDER_UNDER }}>
+        <Slider
+          value={drawn ? fed : 0}
+          minimumValue={0}
+          maximumValue={Math.max(duration, 1)}
+          disabled={!live}
+          onSlidingStart={(v) => {
+            setAnchor(v);
+            setDrag(v);
+          }}
+          onValueChange={(v) => setDrag((d) => (d === null ? d : v))}
+          onSlidingComplete={(v) => {
+            seek(v);
+            setDrag(null);
+          }}
+          minimumTrackTintColor={c.ink}
+          maximumTrackTintColor={c.border}
+          style={{ height: 44 }}
+        />
+      </SpokenSeek>
       <Times at={drawn ? shown : 0} total={drawn ? duration : 0} />
     </View>
   );
@@ -310,12 +322,13 @@ function Titles({ release }: { release: PlayableRelease }) {
   const title = trackLine(player, release);
   const track = shownTrack(player);
   const label = playerCopy.openOnBandcamp(track?.title ?? release.title);
+  const subtitle = sheetSubtitle(release.artist, release.title, track?.title ?? null);
   const facts = factsLine(release);
   return (
     <View style={{ marginTop: SPACE.titles, zIndex: 1 }}>
-      <Pressable onPress={() => open(release, 'sheet_title')} accessibilityRole="link" accessibilityLabel={label} android_ripple={ripple(c.track)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
+      <Pressable onPress={() => open(release, 'sheet_title')} accessibilityRole="link" accessibilityLabel={spokenFacts([label, subtitle])} android_ripple={ripple(c.track)} style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}>
         <Type numberOfLines={1} style={{ minHeight: TITLE, fontSize: ios ? 20 : 22, lineHeight: TITLE, fontWeight: ios ? '700' : '500', color: c.ink }}>{title}</Type>
-        <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{sheetSubtitle(release.artist, release.title, track?.title ?? null)}</Type>
+        <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{subtitle}</Type>
       </Pressable>
       <View style={{ minHeight: FACTS, marginTop: FACTS_GAP, flexDirection: 'row', alignItems: 'center' }}>
         {facts === '' ? null : (
