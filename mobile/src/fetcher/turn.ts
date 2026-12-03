@@ -9,7 +9,7 @@
  */
 import type { BandcampSession } from '../bandcamp/session';
 import { parseReleasePage } from '../domain/parseReleasePage';
-import { type BandcampAnswer, type BandcampDocument, type Identity, originOf, refusedOrDown } from '../bandcamp/wire';
+import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHost, originOf, refusedOrDown } from '../bandcamp/wire';
 import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
@@ -583,11 +583,13 @@ function namesReleaseDate(payload: unknown): boolean {
   }
 }
 
-/** Books a refused answer: only a page's own 4xx counts against it, as an offline phone, a 429 or a 5xx says nothing about it. */
-async function refused(ctx: Ctx, what: string, key: ReleaseKey, answer: Refusal): Promise<void> {
-  if (answer.kind === 'error' && answer.status < 500 && answer.status !== 429) {
-    await ctx.sink.markReleasePageAttempt(key, 'failed', ctx.now());
-  }
+/**
+ * Books a refused answer. A page's own 4xx counts against it, and so does a label's own domain that is down, or its page
+ * would head every pass; on Bandcamp's hosts an offline phone, a 429 or a 5xx says nothing about the page.
+ */
+async function refused(ctx: Ctx, what: string, url: string, key: ReleaseKey, answer: Refusal): Promise<void> {
+  const down = answer.kind !== 'error' || answer.status >= 500;
+  if (down ? !onBandcampHost(url) : answer.status !== 429) await ctx.sink.markReleasePageAttempt(key, 'failed', ctx.now());
   warnAnswer(what, answer);
 }
 
@@ -596,7 +598,7 @@ async function readPublicPage(ctx: Ctx, what: string, url: string, key: ReleaseK
   const answer = await ctx.session.fetchReleasePage(url, key, { signal: ctx.signal });
   if (answer.kind === 'aborted') return 'refused';
   if (answer.kind !== 'ok') {
-    await refused(ctx, what, key, answer);
+    await refused(ctx, what, url, key, answer);
     return 'refused';
   }
   const page = answer.value;
