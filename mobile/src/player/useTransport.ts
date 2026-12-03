@@ -105,6 +105,12 @@ function resumeAt(resume: ResumeStart | null, track: Track | undefined): number 
   return resume !== null && track !== undefined && resume.trackId === track.trackId ? resume.at : 0;
 }
 
+/** The Track whose stream the player still holds after it stopped: the last one at rest, or the one that died. */
+function stoppedIndex(from: TransportState): number | null {
+  if (from.status === 'error') return from.index;
+  return from.status === 'ready' && from.index === null ? previousStreamableIndex(from.tracks, from.tracks.length) : null;
+}
+
 function releaseKey(release: PlayableRelease): string {
   return `${release.itemType}:${release.itemId}`;
 }
@@ -419,6 +425,14 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
   useEffect(() => {
     const subscription = audio.addListener('playbackStatusUpdate', (status) => {
       const from = stateRef.current;
+      const stopped = stoppedIndex(from);
+      if (stopped !== null && from.release !== null && status.playing && Date.now() >= quietUntil.current) {
+        // Media3 starts a stopped stream again on a headset's or the lock screen's play; the transport follows it.
+        resumeStart.current = null;
+        if (from.index === null) listen({ kind: 'start', release: releaseKey(from.release) });
+        apply({ ...from, status: 'ready', index: stopped, playing: true });
+        return;
+      }
       if (from.status !== 'ready' || from.index === null || resumeStart.current !== null) return;
       const target = startSeek.current;
       if (target !== null && status.isLoaded) {
@@ -439,12 +453,14 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
           startTrack(to);
           return;
         }
+        quiet();
         listen({ kind: 'end' });
         apply({ ...from, index: null, playing: false });
         tick(ZERO);
         return;
       }
       if (status.error) {
+        quiet();
         audio.pause();
         keepPlace(from);
         apply({ ...from, status: 'error', playing: false });
@@ -460,7 +476,7 @@ export function useTransport(deps: TransportDeps & TransportTallies): { transpor
       if (!status.playing && halted && from.playing) apply({ ...from, playing: false });
     });
     return () => subscription.remove();
-  }, [apply, audio, keepPlace, listen, startTrack, tick]);
+  }, [apply, audio, keepPlace, listen, quiet, startTrack, tick]);
 
   const isPlaying = useCallback(() => stateRef.current.playing, []);
 
