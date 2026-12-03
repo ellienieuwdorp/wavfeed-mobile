@@ -6,7 +6,7 @@
  * is the snackbar with its Undo and no dismiss, as the R5 swipe canvas draws it; its action
  * dismisses it, and a screen reader, which keeps it up, gets the dismiss back.
  */
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { copy } from '@/copy';
 import { useScreenReader } from '@/lib/a11y';
@@ -14,6 +14,11 @@ import { dark as darkPalette, light as lightPalette, pressedOpacity, ripple, use
 
 import { Glyph } from './Glyph';
 import { useNotice } from './noticeState';
+import { Type } from './Type';
+
+/** The sentence and its action share a line, and the action drops under a sentence that would get less than 140. */
+const WORDS = { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
+const SENTENCE = { flex: 1, minWidth: 140 } as const;
 
 function Snackbar() {
   const { c, dark, type } = useTokens();
@@ -28,21 +33,23 @@ function Snackbar() {
       accessibilityLiveRegion="polite"
       style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: 16, paddingLeft: 16, borderRadius: 4, backgroundColor: c.ink, boxShadow: '0 3px 6px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.12)' }}
     >
-      <Text numberOfLines={2} style={{ flex: 1, fontSize: type.fact, lineHeight: 20, color: c.bg, paddingVertical: 14 }}>{notice.text}</Text>
-      {act ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => {
-            act.onPress();
-            if (confirmation) dismiss();
-          }}
-          android_ripple={ripple(inverse.track)}
-          hitSlop={{ top: 4, bottom: 4 }}
-          style={{ minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, marginRight: confirmation && !screenReader ? 4 : 0, borderRadius: 20, overflow: 'hidden' }}
-        >
-          <Text style={{ fontSize: 14, fontWeight: '500', color: c.inverseAccent }}>{act.label}</Text>
-        </Pressable>
-      ) : null}
+      <View style={WORDS}>
+        <Type style={{ ...SENTENCE, fontSize: type.fact, lineHeight: 20, color: c.bg, paddingVertical: 14 }}>{notice.text}</Type>
+        {act ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              act.onPress();
+              if (confirmation) dismiss();
+            }}
+            android_ripple={ripple(inverse.track)}
+            hitSlop={{ top: 4, bottom: 4 }}
+            style={{ minHeight: 40, marginLeft: 'auto', justifyContent: 'center', paddingHorizontal: 12, marginRight: confirmation && !screenReader ? 4 : 0, borderRadius: 20, overflow: 'hidden' }}
+          >
+            <Type style={{ fontSize: 14, fontWeight: '500', color: c.inverseAccent }}>{act.label}</Type>
+          </Pressable>
+        ) : null}
+      </View>
       {confirmation && !screenReader ? null : (
         <Pressable
           accessibilityRole="button"
@@ -66,12 +73,14 @@ function Line() {
     <View
       style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: type.gutter, backgroundColor: c.raised, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }}
     >
-      <Text numberOfLines={2} style={{ flex: 1, fontSize: type.fact, color: c.ink, paddingVertical: 6 }}>{notice.text}</Text>
-      {notice.action ? (
-        <Pressable accessibilityRole="button" onPress={notice.action.onPress} hitSlop={6} style={({ pressed }) => ({ minHeight: 44, justifyContent: 'center', paddingHorizontal: 4, opacity: pressedOpacity(pressed) })}>
-          <Text style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{notice.action.label}</Text>
-        </Pressable>
-      ) : null}
+      <View style={{ ...WORDS, columnGap: 4 }}>
+        <Type style={{ ...SENTENCE, fontSize: type.fact, color: c.ink, paddingVertical: 6 }}>{notice.text}</Type>
+        {notice.action ? (
+          <Pressable accessibilityRole="button" onPress={notice.action.onPress} hitSlop={6} style={({ pressed }) => ({ minHeight: 44, marginLeft: 'auto', justifyContent: 'center', paddingHorizontal: 4, opacity: pressedOpacity(pressed) })}>
+            <Type style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{notice.action.label}</Type>
+          </Pressable>
+        ) : null}
+      </View>
       <Pressable accessibilityRole="button" accessibilityLabel={copy.notice.dismiss} onPress={dismiss} style={({ pressed }) => ({ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
         <Glyph name="dismiss" size={14} colour={c.faint} />
       </Pressable>
