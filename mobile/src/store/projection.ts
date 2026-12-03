@@ -48,9 +48,9 @@ export const REPLAY_STRETCH_MS = 1000;
  * Bumped with every parser fix; the store replays every Raw Document when it does not match (ADR-0004). Version 3 is how
  * a phone holding a pre-order dated by its feed entry mends itself after migration 5; version 4
  * writes the Drops its Raw Documents already hold after migration 6; version 5 counts the Tracks a
- * phone's page names without an id; version 6 lets the Track pages held open their Upcoming albums; version 7 validates whole membership snapshots before removals and replays catalog observations; version 8 fills the artist credit migration 11 adds.
+ * phone's page names without an id; version 6 lets the Track pages held open their Upcoming albums; version 7 validates whole membership snapshots before removals and replays catalog observations; version 8 fills the artist credit migration 11 adds; version 9 lets a later page correct one.
  */
-export const PROJECTION_VERSION = 8;
+export const PROJECTION_VERSION = 9;
 export const PROJECTION_VERSION_KEY = 'projectionVersion';
 /** Set in the transaction that empties the derived tables, cleared in the one that writes the version (ARCH-1). */
 export const PROJECTION_REBUILDING_KEY = 'projectionRebuildingTo';
@@ -232,6 +232,7 @@ const RELEASE_SHARED_SET = `
   label = coalesce(excluded.label, releases.label),
   label_id = coalesce(excluded.label_id, releases.label_id),
   artist_credit = coalesce(excluded.artist_credit, releases.artist_credit),
+  artist_credit_page_read_at = case when excluded.artist_credit is null then releases.artist_credit_page_read_at end,
   price = coalesce(excluded.price, releases.price),
   currency = coalesce(excluded.currency, releases.currency),
   featured_track_id = coalesce(excluded.featured_track_id, releases.featured_track_id),
@@ -297,13 +298,15 @@ type Enrichment = {
   readonly artistCredit: string | null;
 };
 
+/** A feed entry's credit has no read time, which compares as null, so no page takes its place. */
+const PAGE_CREDIT_TAKES = `(incoming.artist_credit is not null and (releases.artist_credit is null or
+  (incoming.seen_at, incoming.artist_credit) > (releases.artist_credit_page_read_at, releases.artist_credit)))`;
+
 /**
  * An update, never an insert: a public page states a date, not a Release, save the Upcoming album a Track page names
  * (`openUpcomingAlbum`); answers whether a held row took it. The release page and the Sweep's linkless item both name
- * themselves as the date's source. A page's artist credit fills only an uncredited row and a feed entry's replaces it,
- * so the feed's wins in any fold order.
+ * themselves as the date's source. The artist credit is the feed's, else the newest page's, in any fold order.
  */
-// The row cannot tell a page's credit from a feed entry's, so the first page to credit an uncredited row keeps it.
 async function enrichReleaseFromPage(
   run: Run,
   input: Enrichment,
@@ -317,7 +320,8 @@ async function enrichReleaseFromPage(
        num_streamable_tracks = coalesce(incoming.num_streamable_tracks, releases.num_streamable_tracks),
        num_tracks = coalesce(incoming.num_tracks, releases.num_tracks),
        is_preorder = coalesce(incoming.is_preorder, releases.is_preorder),
-       artist_credit = coalesce(releases.artist_credit, incoming.artist_credit),
+       artist_credit = case when ${PAGE_CREDIT_TAKES} then incoming.artist_credit else releases.artist_credit end,
+       artist_credit_page_read_at = case when ${PAGE_CREDIT_TAKES} then incoming.seen_at else releases.artist_credit_page_read_at end,
        last_seen_at = max(releases.last_seen_at, incoming.seen_at)
      from (select ? as release_date, ? as release_date_source, ? as release_date_read_at, ? as num_streamable_tracks,
                   ? as num_tracks, ? as is_preorder, ? as artist_credit, ? as seen_at) as incoming
