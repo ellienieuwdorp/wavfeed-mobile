@@ -55,6 +55,7 @@
         }
       ],
       "expo-sqlite",
+      "./plugins/withBackupRules",
       [
         "expo-audio",
         {
