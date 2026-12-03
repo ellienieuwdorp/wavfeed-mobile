@@ -89,22 +89,32 @@ function publishTag(name, cwd) {
       throw new Error('could not confirm the release tag on origin', { cause });
     }
   };
-  try {
+  const push = () => {
     const before = remoteObject();
     if (before && before !== object) throw new Error(`origin has a different annotated object for ${name}; no tag was replaced`);
-    if (before !== object) {
-      let pushError;
-      try {
-        execFileSync('git', ['push', '--quiet', '--no-follow-tags', 'origin', `${object}:${ref}`], { cwd, stdio: ['ignore', 'inherit', 'inherit'] });
-      } catch (cause) {
-        pushError = cause;
-      }
-      if (remoteObject() !== object) throw new Error(`origin does not advertise the release tag ${name}`, { cause: pushError });
+    if (before === object) return;
+    let pushError;
+    try {
+      execFileSync('git', ['push', '--quiet', '--no-follow-tags', 'origin', `${object}:${ref}`], { cwd, stdio: ['ignore', 'inherit', 'inherit'] });
+    } catch (cause) {
+      pushError = cause;
     }
-    console.log(`ledger: published ${name} on origin`);
-  } catch (cause) {
-    const script = `'${fileURLToPath(import.meta.url).replaceAll("'", "'\\''")}'`;
-    throw new Error(`ledger: ${cause.message}; ${name} is kept locally\nledger: resume tag publication only: node ${script} publish-tag ${name}`, { cause });
+    if (remoteObject() !== object) throw new Error(`origin does not advertise the release tag ${name}`, { cause: pushError });
+  };
+  for (const wait of [1, 3, 0]) {
+    try {
+      push();
+      console.log(`ledger: published ${name} on origin`);
+      return;
+    } catch (cause) {
+      if (wait > 0 && !cause.message.includes('no tag was replaced')) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait * 1000);
+        continue;
+      }
+      const script = `'${fileURLToPath(import.meta.url).replaceAll("'", "'\\''")}'`;
+      const record = execFileSync('git', ['cat-file', '-p', object], { cwd, encoding: 'utf8' });
+      throw new Error(`ledger: ${cause.message}; ${name} is kept locally\nledger: resume tag publication only: node ${script} publish-tag ${name}\nledger: from another checkout, pass this record to git mktag and push the result as ${ref}:\n${record}`, { cause });
+    }
   }
 }
 
