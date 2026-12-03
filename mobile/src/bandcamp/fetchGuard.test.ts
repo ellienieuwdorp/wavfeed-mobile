@@ -57,6 +57,22 @@ describe('onBandcampHost', () => {
     assert.equal(onBandcampHost('https://bandcamp.com.evil.example/'), false);
     assert.equal(onBandcampHost('https://evilbandcamp.com/'), false);
   });
+
+  test('refuses an address that only looks like Bandcamp', () => {
+    for (const url of [
+      'https://bandcamp.com@evil.example/',
+      'https://evil.example\\@bandcamp.com/',
+      'https://bandcamp.com\\.evil.example/',
+      'https://bandcamp.com%2eevil.example/',
+      'https://evil.example/https://bandcamp.com/',
+      'https://evil.example?x=.bandcamp.com',
+      'https://evil.example#.bandcamp.com',
+      'https://b\u0430ndcamp.com/',
+      'javascript://bandcamp.com/',
+    ]) {
+      assert.equal(onBandcampHost(url), false, url);
+    }
+  });
 });
 
 /** The global `fetch` answering every request with `url` as where it landed. */

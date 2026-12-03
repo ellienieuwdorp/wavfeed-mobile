@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, mock, test } from 'node:test';
 
-import { PROBE_SETTLE_MS, probeGate, type PageState } from './signInProbe';
+import { loadsInSheet, PROBE_SETTLE_MS, probeGate, type PageState } from './signInProbe';
 
 const LOGIN = 'https://bandcamp.com/login';
 const RESET = 'https://bandcamp.com/forgot_password';
@@ -71,4 +71,25 @@ test('the login page itself, and a gate cancelled with its sheet, never probe', 
   visit([...load(LANDING)]).cancel();
   mock.timers.tick(PROBE_SETTLE_MS);
   assert.equal(probes, 0);
+});
+
+test('a refused page probes though the login page settles again after it, and never once the sheet is gone', () => {
+  const gate = visit(load(LOGIN));
+  gate.refused();
+  gate.navigated({ url: LOGIN, loading: false });
+  mock.timers.tick(PROBE_SETTLE_MS);
+  assert.equal(probes, 1);
+  gate.refused();
+  gate.cancel();
+  mock.timers.tick(PROBE_SETTLE_MS);
+  assert.equal(probes, 1);
+});
+
+test("the captcha's frames load wherever they are hosted, and a page only on Bandcamp, marked as iOS does or not", () => {
+  const captcha = 'https://www.google.com/recaptcha/api2/anchor';
+  assert.equal(loadsInSheet({ url: captcha, isTopFrame: false }), true);
+  for (const mark of [{}, { isTopFrame: true }]) {
+    assert.equal(loadsInSheet({ url: captcha, ...mark }), false);
+    for (const url of [LOGIN, RESET, LANDING]) assert.equal(loadsInSheet({ url, ...mark }), true, url);
+  }
 });
