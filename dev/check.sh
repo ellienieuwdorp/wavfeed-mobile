@@ -49,7 +49,7 @@ working_tree() {
     echo ALL
     return
   fi
-  git diff --name-only "$base"
+  git diff --name-only --no-renames "$base"
   git ls-files --others --exclude-standard
 }
 
@@ -152,7 +152,7 @@ while [ $# -gt 0 ]; do
     --changed) changed=1 ;;
     --affected)
       [ $# -ge 2 ] || usage
-      if files="$(git diff --name-only "$2" HEAD 2> /dev/null)"; then
+      if files="$(git diff --name-only --no-renames "$2" HEAD 2> /dev/null)"; then
         printf 'Changed since %s:\n%s\n' "$2" "$files" >&2
       else
         echo "Cannot diff against $2: running every job." >&2
