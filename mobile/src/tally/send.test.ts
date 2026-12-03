@@ -10,6 +10,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { openTestStore } from '../../test/nodeDb';
 import type { Tally } from './catalogue';
+import { createErrorReports } from './errors';
 import { enqueueTally, readDropped, turnSharingOff, turnSharingOn } from './outbox';
 import { fetchPost, flush, IDLE, onSettled, onTrigger, Sender, type FlushDeps, type Post, type SenderDeps } from './send';
 import type { BatchBody } from './wire';
@@ -56,6 +57,24 @@ beforeEach(async () => {
 });
 
 describe('flush', () => {
+  test('an Error Report names the app copy that wrote it, not the update that sends it', async () => {
+    await turnSharingOn(db, INSTALL, NOW);
+    await queue(2);
+    const reports = createErrorReports(() => NOW);
+    reports.setSink(db);
+    reports.setContext({ ...CTX, update: 'aaaaaaaa-0000-4000-8000-000000000000' });
+    reports.report(new Error('before the update'), 'global', true);
+    reports.setContext(CTX);
+    reports.report(new Error('after it'), 'global', false);
+    const w = worker();
+    await flush(deps(w.post), live());
+    assert.deepEqual(
+      w.bodies.map((body) => [body.ctx.update, body.errors.map((report) => report.fatal), body.tallies.length]),
+      [['aaaaaaaa-0000-4000-8000-000000000000', [true], 0], ['embedded', [false], 2]],
+    );
+    assert.ok(w.bodies.every((body) => body.errors.every((report) => !('ctx' in report))));
+  });
+
   test('without a yes nothing is posted', async () => {
     await queue(30);
     const w = worker();
