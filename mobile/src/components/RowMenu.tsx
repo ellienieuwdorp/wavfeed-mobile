@@ -34,7 +34,7 @@ const ios = Platform.OS === 'ios';
 export type OpenMenu = () => void;
 
 /** The menu's items, its play item saying Pause when `pause`; `paused` reads that as the menu opens. */
-function useRowActions(release: RowRelease): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
+function useRowActions(release: RowRelease, from: string | null | undefined): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
   const play = usePlay();
   const { isPlaying } = usePlayerActions();
   // The transport's Release changes only when another one plays, as PlayArt's useInTransport reads it.
@@ -47,7 +47,7 @@ function useRowActions(release: RowRelease): { items: (pause: boolean) => readon
   const key = { itemType: release.itemType, itemId: release.itemId };
   const target: WishlistTarget = { ...key, release: key };
   const items = (pause: boolean): readonly RowAction[] => [
-    playAction(pause, () => play(release)),
+    playAction(pause, () => play(release, pause ? null : from)),
     {
       key: 'wishlist',
       label: on ? copy.rowMenu.remove : copy.rowMenu.add,
@@ -164,12 +164,14 @@ type RowMenuProps = {
   release: RowRelease;
   /** The Fans the row's faces name, which a screen reader reaches as the Bought by action. */
   boughtBy?: readonly FanRef[];
+  /** The Track the row starts at, a Drop's newest. */
+  from?: string | null | undefined;
   /** Draws the row, handing `open` to its own Pressable's `onLongPress` and `spoken` to its screen reader element. */
   children: (open: OpenMenu, spoken: SpokenActions) => ReactElement;
 };
 
-export function RowMenu({ release, boughtBy, children }: RowMenuProps) {
-  const { items, paused } = useRowActions(release);
+export function RowMenu({ release, boughtBy, from, children }: RowMenuProps) {
+  const { items, paused } = useRowActions(release, from);
   // The screen reader leaves the play item to the control's activation, so its label does not matter there.
   const spoken = spokenActions(items(false), boughtBy ?? [], openBoughtBy);
   const menu = ios
