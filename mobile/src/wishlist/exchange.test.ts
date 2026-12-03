@@ -5,6 +5,8 @@ import { mock, test, type TestContext } from 'node:test';
 
 import type { BandcampDocument } from '../bandcamp/wire';
 import { COLLECT_ITEM_ENDPOINT } from '../bandcamp/wire';
+import { WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
+import { putRaw } from '../state/land';
 import type { WishlistWriteOutcome } from '../bandcamp/wishlist';
 import { emptyStore } from '../store/schema';
 import { IDENTITY_KEY, writeKv } from '../store/kv';
@@ -63,6 +65,26 @@ test('an active confirmed add persists its response and membership', async (t) =
   const sent = await exchange(app, TARGET, 'add', wishlistLifetime(db));
   assert.equal(sent?.failure, null);
   assert.deepEqual(await counts(), { raw: 1, wishlist: 1 });
+});
+
+test('a heart removed while a gather reads the wishlist stays removed', async (t) => {
+  const { db, app } = await fixture(t);
+  const landing = { ...app, putRaw: (document: BandcampDocument) => putRaw({ db, invalidate: () => undefined }, document) };
+  // An earlier removal on this phone, whose answer the next one repeats byte for byte.
+  await landing.putRaw(DOCUMENT);
+  await insertRawDocument(db, {
+    endpoint: WISHLIST_ITEMS_ENDPOINT,
+    fetchedAt: '2026-10-12T12:01:00Z',
+    payload: {
+      snapshot_started_at: '2026-10-12T12:01:00Z',
+      request: { fan_id: 23, older_than_token: '1::a::', count: 100 },
+      response: { items: [{ tralbum_type: 'a', tralbum_id: 1001 }, { tralbum_type: 'a', tralbum_id: 1002 }], more_available: true, last_token: 'next' },
+    },
+  });
+  assert.equal((await exchange(landing, TARGET, 'remove', wishlistLifetime(db)))?.failure, null);
+  await fold(db);
+  const hearts = await db.getAllAsync<{ item_id: number }>('select item_id from wishlist_items');
+  assert.deepEqual(hearts.map((row) => row.item_id), [1002]);
 });
 
 for (const ok of [true, false]) {
