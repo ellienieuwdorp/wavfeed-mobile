@@ -35,6 +35,7 @@ import { enterHistory, type History } from '../../test/history';
 import { openTestStore } from '../../test/nodeDb';
 import { buildCurated } from '../domain/curate';
 import { filterNewReleases, PEOPLE_MIN } from '../domain/releaseFilter';
+import { WALK_KEY, writeKv } from './kv';
 import { fold } from './projection';
 import {
   listUpcomingReleases,
@@ -416,4 +417,21 @@ test("a gather chain's counts: every feed page held, and only the release pages 
   await markReleasePageAttempt(db, { itemType: 'a', itemId: 12 }, 'gone', later);
   await markReleasePageAttempt(db, { itemType: 'a', itemId: 13 }, 'dated', later);
   assert.deepEqual(await readChainCounts(db, start), { feedPages: 3, releasePagesFailed: 1 });
+});
+
+test('while the first walk runs, a purchase older than its place in the feed shows once the walk has passed its answer', async () => {
+  const { db, close } = await openTestStore();
+  const at = Date.parse('2026-09-25T10:00:00.000Z');
+  const oldestStoryDate = at / 1000 - 3600;
+  // Bought in August, in the feed an hour before the walk started.
+  const payload = feedPayload({ entries: [fpEntry({ why: 'Every track holds up.' })], oldestStoryDate });
+  await insertRawDocument(db, { endpoint: 'fan_dash_feed_updates', payload, fetchedAt: new Date(at).toISOString() });
+  await fold(db);
+  const quotes = async (olderThan: number) => {
+    await writeKv(db, WALK_KEY, { kind: 'feed_walk', startedAt: at, olderThan });
+    return (await readCurated(db)).inTheirOwnWords.map((quote) => quote.text);
+  };
+  assert.deepEqual(await quotes(at / 1000), []);
+  assert.deepEqual(await quotes(oldestStoryDate), ['Every track holds up.']);
+  close();
 });

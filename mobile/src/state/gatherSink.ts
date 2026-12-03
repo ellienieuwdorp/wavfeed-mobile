@@ -16,7 +16,7 @@ import { type Backoff, type BackoffFamily, NO_BACKOFF } from '@/fetcher/backoff'
 import { EMPTY_GATHER_STATE, ForeignFanError, type GatherSink, type GatherState, type WalkState } from '@/fetcher/sink';
 import { devLog } from '@/lib/devLog';
 import { fanAvatarUrl } from '@/lib/format';
-import { deleteKv, IDENTITY_KEY, readKv, type StoredIdentity, writeKv } from '@/store/kv';
+import { deleteKv, GATHER_KEY, IDENTITY_KEY, readKv, type StoredIdentity, WALK_KEY, writeKv } from '@/store/kv';
 import { feedAnswerSpans, insertRawDocument } from '@/store/rawDocuments';
 import { markSwept, readFollowedBands, readSweepDue } from '@/store/queries';
 import {
@@ -31,8 +31,7 @@ import { reportCode } from '@/tally/errors';
 
 import { foldReported } from './land';
 
-export const WALK_KEY = 'walk';
-export const GATHER_KEY = 'gather';
+export { GATHER_KEY, WALK_KEY };
 
 export type SinkDeps = {
   readonly db: SQLiteDatabase;
