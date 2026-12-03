@@ -11,6 +11,7 @@ import type { GatherState } from '../fetcher/sink';
 import { GATHER_KEY } from '../state/gatherSink';
 import { IDENTITY_KEY, readKv, type StoredIdentity } from '../store/kv';
 import { listStoryRows, listUpcomingReleases, readOverview } from '../store/queries';
+import { countRawDocuments } from '../store/rawDocuments';
 import { loadDemo } from './demo';
 import { DEMO_FAN_ID, isDemoFan } from './fan';
 import { demoReleases } from './releases';
@@ -44,6 +45,16 @@ test('the Demo fills a store with real Releases, made-up Fans and a finished fir
   } finally {
     close();
   }
+});
+
+test('a Demo load cut short leaves a store that still names the Demo Fan, so a sign-in empties it', async (t) => {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  t.mock.method(db, 'withExclusiveTransactionAsync', async () => { throw new Error('cut short'); });
+  await assert.rejects(loadDemo(db, NOW), /cut short/);
+  assert.ok((await countRawDocuments(db)) > 0, 'the load had begun');
+  assert.equal((await readKv<StoredIdentity>(db, IDENTITY_KEY))?.fanId, DEMO_FAN_ID);
+  assert.equal(await readKv<GatherState>(db, GATHER_KEY), null, 'the first screen stays until the Demo is whole');
 });
 
 test('the Demo writes the same documents for the same moment', async () => {
