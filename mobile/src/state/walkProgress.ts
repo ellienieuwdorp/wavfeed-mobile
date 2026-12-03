@@ -7,6 +7,7 @@
  * `forwardOnly` keeps it from moving back while the app runs.
  */
 import type { StorySample, WalkState } from '@/fetcher/sink';
+import { DEPTH_PROBE_RESOLUTION_S } from '@/fetcher/turn';
 
 const FILL_CAP = 0.99;
 
@@ -28,6 +29,14 @@ function knotOf(samples: readonly StorySample[], at?: number): Knot | null {
   const count = samples.reduce((sum, s) => sum + s.count, 0);
   const span = newest - oldest;
   return span > 0 && count > 0 ? { at: at ?? (newest + oldest) / 2, rate: count / span } : null;
+}
+
+/** The rate at the cursor: the walk's last pages, which a Burst swings, averaged with the probe's nearest answer. */
+function steadied(cursor: Knot | null, probed: readonly Knot[]): Knot | null {
+  if (cursor === null || probed.length === 0) return cursor;
+  const away = (knot: Knot): number => Math.abs(knot.at - cursor.at);
+  const nearest = probed.reduce((best, knot) => (away(knot) < away(best) ? knot : best));
+  return { at: cursor.at, rate: Math.sqrt(cursor.rate * nearest.rate) };
 }
 
 /** `knots` sorted by time, at least one. */
@@ -68,15 +77,17 @@ export function walkProgress(walk: WalkState | null, storiesSoFar: number): Walk
   const reachedAt = walk.olderThan;
   const floor = walk.floor;
   if (floor === null || floor >= Math.floor(walk.startedAt / 1000)) return { reachedAt, fraction: null };
+  // Past the floor by more than the probe's own error, a stray empty answer set it, and nothing says how much is left.
+  if (walk.olderThan < floor - DEPTH_PROBE_RESOLUTION_S) return { reachedAt, fraction: null };
 
-  const cursor = knotOf(walk.recent ?? [], walk.olderThan);
   const probed = (walk.samples ?? []).flatMap((s) => knotOf([s]) ?? []);
+  const cursor = steadied(knotOf(walk.recent ?? [], walk.olderThan), probed);
   const knots = [...(cursor === null ? probed : probed.filter((k) => k.at < cursor.at)), ...(cursor === null ? [] : [cursor])]
     .sort((a, b) => a.at - b.at);
   if (knots.length === 0) return { reachedAt, fraction: null };
 
-  const toCome = floor < walk.olderThan ? storiesBetween(knots, floor, walk.olderThan) : 0;
-  if (toCome <= 0) return { reachedAt, fraction: FILL_CAP };
+  if (walk.olderThan <= floor) return { reachedAt, fraction: FILL_CAP };
+  const toCome = storiesBetween(knots, floor, walk.olderThan);
   // No count yet, as when a turn dies between landing a page and counting it: a share of nothing sweeps.
   if (storiesSoFar <= 0) return { reachedAt, fraction: null };
   return { reachedAt, fraction: Math.min(storiesSoFar / (storiesSoFar + toCome), FILL_CAP) };
