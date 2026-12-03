@@ -1,6 +1,6 @@
 /**
  * What a gather chain runs on and reports to. Its state, invalidations and Tallies go to the app state provider mounted
- * when each one is made, so a tree that mounts while a chain runs follows it and a chain with no tree reports to nobody.
+ * when each one is made, so a tree that mounts while a chain runs follows it. A background gather keeps its own Tallies.
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 

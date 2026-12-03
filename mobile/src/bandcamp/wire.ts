@@ -38,12 +38,12 @@ export type BandcampDocument = {
   readonly fetchedAt: string;
 };
 
-/** `logged_out` is decided from the body; `error.status` is 0 when no HTTP status explains it (ADR-0003). */
+/** `logged_out` is decided from the body; `error.status` is 0 when no HTTP status explains it (ADR-0003), and `retryAfterMs` is the wait Bandcamp named. */
 export type BandcampAnswer<T> =
   | { readonly kind: 'ok'; readonly value: T }
   | { readonly kind: 'logged_out' }
   | { readonly kind: 'unreachable' }
-  | { readonly kind: 'error'; readonly status: number };
+  | { readonly kind: 'error'; readonly status: number; readonly retryAfterMs?: number };
 
 export type Identity = {
   readonly fanId: number;
@@ -57,6 +57,7 @@ export type Wire = {
   readonly contentType: string;
   readonly url: string;
   readonly text: string;
+  readonly retryAfterMs?: number;
 };
 
 /** Bandcamp asking for fewer requests; the Sweep breaker opens on one (ADR-0017). */
@@ -65,6 +66,10 @@ export const REFUSAL_STATUSES: readonly number[] = [403, 429];
 /** A 5xx or a refusal status is Bandcamp's state, not the session's, so no answer carrying one reads as signed out. */
 export function refusedOrDown(status: number): boolean {
   return status >= 500 || REFUSAL_STATUSES.includes(status);
+}
+
+export function errorOf({ status, retryAfterMs }: Wire): Extract<BandcampAnswer<never>, { kind: 'error' }> {
+  return { kind: 'error', status, ...(retryAfterMs ? { retryAfterMs } : {}) };
 }
 
 export function parseJson(text: string): unknown {
@@ -78,7 +83,7 @@ export function parseJson(text: string): unknown {
 /** The identity probe's answer: JSON with a numeric `fan_id` is signed in, any other readable answer signed out. */
 export function readProbe(wire: Wire | null): BandcampAnswer<Identity> {
   if (wire === null) return { kind: 'unreachable' };
-  if (refusedOrDown(wire.status)) return { kind: 'error', status: wire.status };
+  if (refusedOrDown(wire.status)) return errorOf(wire);
   if (!wire.ok || !wire.contentType.includes('json')) return { kind: 'logged_out' };
 
   const body = asRecord(parseJson(wire.text));

@@ -5,6 +5,7 @@
 import type { BandcampDocument, Identity } from '../bandcamp/wire';
 import type { ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage, ReleaseDateCounts, ReleasePageOutcome, UndatedRelease } from '../store/enrichment';
+import type { Backoff, BackoffFamily } from './backoff';
 
 export type WalkKind = 'feed_walk' | 'feed_poll';
 
@@ -104,6 +105,8 @@ export type GatherSink = {
   writeWalk(w: WalkState | null): Promise<void>;
   readGatherState(): Promise<GatherState>;
   patchGatherState(p: Partial<GatherState>): Promise<void>;
+  readBackoff(family: BackoffFamily): Promise<Backoff>;
+  writeBackoff(family: BackoffFamily, backoff: Backoff): Promise<void>;
   readFollowedBands(): Promise<{ bandId: number; name: string }[]>;
   /** Never-swept first. */
   readSweepDue(nowMs: number, limit: number): Promise<{ bandId: number }[]>;
