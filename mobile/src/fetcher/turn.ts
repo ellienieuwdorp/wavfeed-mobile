@@ -13,7 +13,7 @@ import { type BandcampAnswer, type BandcampDocument, type Identity, originOf, re
 import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
-import { GATHER_INTERVAL_MS } from './cadence';
+import { elapsed, GATHER_INTERVAL_MS } from './cadence';
 import { ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type StorySample, type WalkState } from './sink';
 
 export type GatherSession = Pick<
@@ -525,14 +525,10 @@ async function finishWalk(ctx: Ctx, walk: WalkState): Promise<FeedEnd> {
   return 'done';
 }
 
-function isDue(fetchedAt: number | null, nowMs: number): boolean {
-  return fetchedAt === null || nowMs - fetchedAt >= LIST_INTERVAL_MS;
-}
-
 /** Incomplete reads stay due, with automatic attempts spaced by the gather cadence. */
 function listDue(ctx: Ctx, fetchedAt: number | null, askedAt: number | null): boolean {
-  return isDue(fetchedAt, ctx.now()) &&
-    (ctx.bypassListAttemptGate || askedAt === null || ctx.now() - askedAt >= GATHER_INTERVAL_MS);
+  return elapsed(fetchedAt, ctx.now(), LIST_INTERVAL_MS) &&
+    (ctx.bypassListAttemptGate || elapsed(askedAt, ctx.now(), GATHER_INTERVAL_MS));
 }
 
 async function runLists(ctx: Ctx, identity: Identity): Promise<Step> {
