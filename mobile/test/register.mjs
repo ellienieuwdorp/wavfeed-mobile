@@ -1,8 +1,8 @@
 /**
  * Lets `node --test` load the app's TypeScript as Metro would: Node strips the types, and this hook resolves the `@/`
  * alias and extensionless imports to `.ts` files. `expo-sqlite` is the native module a store import reaches; its
- * stand-in refuses to open, since tests hand the store a `node:sqlite` database (test/nodeDb.ts), and deletes only
- * through a `globalThis.__deleteDatabaseAsync` a test sets to answer as the native module would. The
+ * stand-in refuses to open and to delete, since tests hand the store a `node:sqlite` database (test/nodeDb.ts), unless
+ * a test sets `globalThis.__openDatabaseAsync` or `__deleteDatabaseAsync` to answer as the native module would. The
  * Bandcamp session reaches `react-native` for `Platform.select`, whose stand-in answers the `default` case; the gather
  * runner reaches it for `AppState`, whose `currentState` a test may move, and reaches `expo-keep-awake`, stood in as a
  * no-op. The accessibility settings (lib/a11y.ts) name `AccessibilityInfo` only inside the closures a test replaces,
@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 const NATIVE_STORE = `data:text/javascript,${encodeURIComponent(
-  "export function openDatabaseAsync() { throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }",
+  "export function openDatabaseAsync(name) { if (globalThis.__openDatabaseAsync) return globalThis.__openDatabaseAsync(name); throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }",
 )}`;
 const NATIVE_PLATFORM = `data:text/javascript,${encodeURIComponent(
   'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active" }; export const AccessibilityInfo = {};',

@@ -21,8 +21,9 @@ import { readChainCounts } from '@/store/queries';
 import { readKv } from '@/store/kv';
 import { gatherTallies, projectionSkipped, type ChainFacts } from '@/tally/tally';
 
-import { useAppState, type AppState, type RunnerDeps } from './appState';
+import { useAppState, type AppState } from './appState';
 import { createGatherSink, GATHER_KEY, readStoredIdentity, readStoredWalk, WALK_KEY } from './gatherSink';
+import type { RunnerDeps } from './mountedScreens';
 
 export const BUDGET_MS: Readonly<Record<GatherReason, number>> = { open: 60_000, timer: 60_000, refresh: 120_000 };
 
@@ -30,10 +31,10 @@ let running: Promise<TurnSummary> | null = null;
 let chain: Promise<void> | null = null;
 
 /** Signed out from Settings, or the Demo: either way no probe may run. */
-async function holdsNoTurn(app: RunnerDeps): Promise<boolean> {
-  const identity = await readStoredIdentity(app.db);
+export async function holdsNoTurn(db: RunnerDeps['db']): Promise<boolean> {
+  const identity = await readStoredIdentity(db);
   if (isDemoFan(identity?.fanId)) return true;
-  const state = await readKv<Partial<GatherState>>(app.db, GATHER_KEY);
+  const state = await readKv<Partial<GatherState>>(db, GATHER_KEY);
   return state?.pausedReason === 'not_connected' && identity !== null;
 }
 
@@ -67,7 +68,7 @@ export async function runner(reason: GatherReason, app: RunnerDeps): Promise<voi
 
 async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
   app.setStopped(false);
-  if (await holdsNoTurn(app)) return;
+  if (await holdsNoTurn(app.db)) return;
   const sink = createGatherSink({
     ...app,
     onFold: (skipped) => {
@@ -118,10 +119,10 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink)
   const ran = (cut = false): ChainEnd | null =>
     last === null ? null : { last, turns, retries: retriesUsed, cut, stalled: stalled >= STALL_TURNS };
   for (let turn = 0; ; turn += 1) {
-    // iOS freezes JS in the background and Android gathers in the foreground only, so a chain
+    // iOS freezes JS in the background and a background gather is one turn, so a chain
     // ends when the app leaves the foreground and the schedule's 'open' wake resumes it. A sign-out from
     // Settings mid-chain ends it too, before the next probe can turn it into Bandcamp's.
-    if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app)))) return ran(true);
+    if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app.db)))) return ran(true);
     const before = await walkSpot(app.db);
     running = runGatherTurn(app.session, sink, {
       now: Date.now, reason, budgetMs: BUDGET_MS[reason],

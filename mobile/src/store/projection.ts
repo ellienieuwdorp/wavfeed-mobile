@@ -63,27 +63,26 @@ async function readVersion(db: SQLiteDatabase, key: string): Promise<number | nu
   return row === null ? null : Number(JSON.parse(row.value));
 }
 
+/** Whether the next launch rebuilds the Projection or resumes a rebuild, read without starting it; a newer one stays (ARCH-13). */
+export async function rebuildDue(db: SQLiteDatabase): Promise<boolean> {
+  const held = await readVersion(db, PROJECTION_VERSION_KEY);
+  return held === null || held < PROJECTION_VERSION || (await readVersion(db, PROJECTION_REBUILDING_KEY)) !== null;
+}
+
 /**
  * Launch drains pending observations on the main connection even when the version matches. An older
  * Projection rebuilds and an interrupted replay resumes; a newer one stays (ARCH-13). Answers whether it replayed.
  */
 export async function ensureProjectionVersion(db: SQLiteDatabase, onProgress?: ReplayProgress): Promise<boolean> {
-  const held = await readVersion(db, PROJECTION_VERSION_KEY);
-  const rebuilding = await readVersion(db, PROJECTION_REBUILDING_KEY);
-  if (rebuilding === PROJECTION_VERSION) {
-    await replay(db, onProgress);
+  if (await rebuildDue(db)) {
+    if ((await readVersion(db, PROJECTION_REBUILDING_KEY)) === PROJECTION_VERSION) await replay(db, onProgress);
+    else await rebuild(db, onProgress);
     return true;
   }
-  if (rebuilding === null && held === PROJECTION_VERSION) {
-    await foldStretches(db, { stretchMs: REPLAY_STRETCH_MS, connection: 'main', onProgress });
-    return false;
-  }
-  if (rebuilding === null && held !== null && held > PROJECTION_VERSION) {
-    reportCode('projection_newer', new Error(`projection version ${held} is newer than the code's ${PROJECTION_VERSION}`));
-    return false;
-  }
-  await rebuild(db, onProgress);
-  return true;
+  const held = await readVersion(db, PROJECTION_VERSION_KEY);
+  if (held === PROJECTION_VERSION) await foldStretches(db, { stretchMs: REPLAY_STRETCH_MS, connection: 'main', onProgress });
+  else reportCode('projection_newer', new Error(`projection version ${held} is newer than the code's ${PROJECTION_VERSION}`));
+  return false;
 }
 
 /** `per-user` may open a shared row and fill empty detail; only `catalog` (band_details) overwrites name, url and band (ADR-0018). */
