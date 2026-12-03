@@ -1,6 +1,6 @@
 {
   "name": "wavfeed-mobile",
-  "main": "expo-router/entry",
+  "main": "src/entry.ts",
   "version": "1.0.0",
   "dependencies": {
     "@expo/ui": "~58.0.29",
@@ -10,6 +10,7 @@
     "expo-application": "~58.1.2",
     "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
+    "expo-background-task": "~58.0.14",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.8",
@@ -28,6 +29,7 @@
     "expo-status-bar": "~58.0.5",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-task-manager": "~58.0.15",
     "expo-updates": "~58.0.22",
     "react": "19.3.0",
     "react-dom": "19.3.0",
@@ -54,6 +56,13 @@
     "test": "node --import ./test/register.mjs --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test 'src/**/*.test.ts' 'scripts/**/*.test.mjs'",
     "test:coverage": "node --import ./test/register.mjs --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-exclude='src/**/*.test.ts' 'src/**/*.test.ts'",
     "perf": "node --import ./test/register.mjs --disable-warning=MODULE_TYPELESS_PACKAGE_JSON src/store/__checks__/perf.check.ts"
+  },
+  "expo": {
+    "autolinking": {
+      "ios": {
+        "exclude": ["expo-background-task", "expo-task-manager", "unimodules-app-loader"]
+      }
+    }
   },
   "private": true
 }

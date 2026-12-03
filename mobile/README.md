@@ -66,6 +66,15 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
 - Expo Go on Android has no lock screen service, so a play there warns where
   the dev build does not. The emulator lags its input while Gradle builds.
 
+## Keeping up while closed
+
+`src/entry.ts` registers the wake handler before expo-router loads, since a
+wake starts the JavaScript with no screen. On Android WorkManager wakes it
+through `expo-background-task`, which `package.json` keeps out of the iOS
+build. To force a wake, close the app, find the `JOB` number under
+`adb shell dumpsys jobscheduler com.wavfeed.app`, and run
+`adb shell cmd jobscheduler run -f com.wavfeed.app <number>`.
+
 ## Usage Tallies against a local Worker
 
 A development bundle sends Tallies only with `EXPO_PUBLIC_TALLY_DEV=1` and
