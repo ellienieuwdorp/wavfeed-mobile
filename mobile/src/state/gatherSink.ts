@@ -12,6 +12,7 @@ import type { Identity } from '@/bandcamp/wire';
 import { BAND_DETAILS_ENDPOINT } from '@/domain/endpoints';
 import type { SkippedCounts } from '@/domain/types';
 import { asRecord } from '@/domain/wire';
+import { type Backoff, type BackoffFamily, NO_BACKOFF } from '@/fetcher/backoff';
 import { EMPTY_GATHER_STATE, ForeignFanError, type GatherSink, type GatherState, type WalkState } from '@/fetcher/sink';
 import { devLog } from '@/lib/devLog';
 import { fanAvatarUrl } from '@/lib/format';
@@ -124,6 +125,10 @@ export async function readStoredWalk(db: SQLiteDatabase): Promise<WalkState | nu
   return stored === null ? null : ({ probed: false, floor: null, probeOldest: [], ...stored } as WalkState);
 }
 
+export async function readBackoff(db: SQLiteDatabase, family: BackoffFamily): Promise<Backoff> {
+  return (await readKv<Backoff>(db, `backoff_${family}`)) ?? NO_BACKOFF;
+}
+
 export function createGatherSink(deps: SinkDeps): GatherSink {
   const { db, invalidate } = deps;
   const details = new Map<number, unknown>();
@@ -160,6 +165,8 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
       }
       await patchGather(deps, patch);
     },
+    readBackoff: (family) => readBackoff(db, family),
+    writeBackoff: (family, backoff) => writeKv(db, `backoff_${family}`, backoff),
     async readFollowedBands() {
       return (await readFollowedBands(db)).map((band) => ({ bandId: band.bandId, name: band.name ?? '' }));
     },

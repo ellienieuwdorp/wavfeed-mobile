@@ -8,7 +8,9 @@
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { backoffMs, countQueued, enqueueDropped, readDropped, readSharing, retryAfterMs, settleBatch, takeBatch, verdict } from './outbox';
+import { retryAfterMs } from '@/lib/retryAfter';
+
+import { backoffMs, countQueued, enqueueDropped, readDropped, readSharing, settleBatch, takeBatch, verdict } from './outbox';
 import { batchBody, type TallyAt, type TallyContext } from './wire';
 
 /** 20 queued rows or every 60 s while active, the PostHog and Segment defaults. */
@@ -55,7 +57,7 @@ export async function flush(deps: FlushDeps, signal: AbortSignal): Promise<Flush
     if (signal.aborted) return { kind: 'stopped' };
     const outcome = verdict(answer === null ? 'network' : answer.status);
     await settleBatch(db, taken.batch, outcome);
-    if (outcome === 'retry') return { kind: 'retry', retryAfter: retryAfterMs(answer?.retryAfter ?? null) };
+    if (outcome === 'retry') return { kind: 'retry', retryAfter: retryAfterMs(answer?.retryAfter ?? null, deps.now()) };
     batches += 1;
   }
   const dropped = await readDropped(db);
