@@ -313,6 +313,47 @@ test('a seek before a restored stream loads is not pulled back to the saved posi
   assert.deepEqual(at.calls, [`replace ${NEW_URI}`, 'seek 30', 'play', 'seek 70']);
 });
 
+test('a Track paused past its stream URLs starts again where it was paused', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const at = await rig(t);
+  at.controls.play(RELEASE, '102');
+  await settle();
+  at.emit({ currentTime: 40 });
+  at.controls.toggle();
+  t.mock.timers.tick(25 * 60 * 60_000);
+  const refreshed = `${NEW_URI}?token=renewed`;
+  at.fetchWith(async () => ({ kind: 'ok', value: { kind: 'page', document: page(1, new Date().toISOString(), true, [OLD_URI, refreshed]) } }));
+  at.controls.toggle();
+  await settle();
+  assert.deepEqual(at.calls.slice(-3), [`replace ${refreshed}`, 'seek 40', 'play']);
+  const started = at.tallies.filter((tally) => tally.name === 'playback_started');
+  assert.deepEqual(started.map((tally) => tally.props.retried), [false, true]);
+});
+
+test('a Track whose stream dies starts again where it stopped, from its retry and from the art', async (t) => {
+  for (const wanted of ['102', null]) {
+    const at = await rig(t);
+    at.controls.play(RELEASE, '102');
+    await settle();
+    at.emit({ currentTime: 40 });
+    at.emit({ currentTime: 0, error: 'network' });
+    assert.equal(at.read().status, 'error');
+    at.controls.play(RELEASE, wanted);
+    await settle();
+    assert.deepEqual(at.calls.slice(-3), [`replace ${NEW_URI}`, 'seek 40', 'play']);
+  }
+});
+
+test('a restored Track that could not load starts again where it was left', async (t) => {
+  const at = await rig(t);
+  await restored(at);
+  at.controls.toggle();
+  at.emit({ isLoaded: false, playing: false, currentTime: 0, error: 'offline' });
+  at.controls.play(RELEASE);
+  await settle();
+  assert.deepEqual(at.calls.slice(-3), [`replace ${NEW_URI}`, 'seek 30', 'play']);
+});
+
 test('forgetting empties the transport and stops what plays', async (t) => {
   const at = await rig(t);
   at.controls.play(RELEASE, '101');
