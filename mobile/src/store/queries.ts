@@ -26,8 +26,10 @@ import { intervalFor, readDiscographyDates, type SweepTier, tierFor } from '../d
 import { readTralbumTracks } from '../domain/tralbumTracks';
 import type { ItemType, StoryType } from '../domain/types';
 import { aheadFrom, handoffFloor, UPCOMING_MAX_RELEASES } from '../domain/upcoming';
+import type { GatherState, WalkState } from '../fetcher/sink';
 import { DAY_MS } from '../lib/time';
 import { trackIds } from './drops';
+import { GATHER_KEY, readKv, WALK_KEY } from './kv';
 import { lastFetchedAt, latestReleasePageDocument } from './rawDocuments';
 
 /** The diagnostic raw Story listing's default bound; selected-Release view reads keep every Story. */
@@ -132,6 +134,40 @@ function storiesOfItems(items: readonly ItemPair[]): StoryScope {
   return {
     where: `(s.item_type, s.item_id) in (select json_extract(value, '$[0]'), json_extract(value, '$[1]') from json_each(?))`,
     params: [JSON.stringify(items)],
+  };
+}
+
+/**
+ * How far back the running first walk has come, or null when none runs: none is stored, its turns stopped or paused, or
+ * it replaced an earlier walk, so the store holds feed answers from before it.
+ */
+async function walkedBackTo(db: SQLiteDatabase): Promise<number | null> {
+  const walk = await readKv<WalkState>(db, WALK_KEY);
+  if (walk === null) return null;
+  const gather = await readKv<Partial<GatherState>>(db, GATHER_KEY);
+  if (gather?.initialWalkDone === true || (gather?.pausedReason ?? null) !== null || gather?.walkStoppedAt === walk.olderThan) return null;
+  const first = await db.getFirstAsync<{ at: string | null }>(
+    'select min(fetched_at) as at from raw_document_observations where endpoint = ?',
+    [FEED_UPDATES_ENDPOINT],
+  );
+  if (first?.at != null && Date.parse(first.at) < walk.startedAt) return null;
+  return walk.olderThan;
+}
+
+/**
+ * `scope` less the Stories the first walk has yet to reach: the depth probe folds some ahead of it. A purchase's date can
+ * be older than its place in the feed, so a Story also counts as reached once its whole feed answer is.
+ */
+async function reachedByWalk(db: SQLiteDatabase, scope: StoryScope): Promise<StoryScope> {
+  const cursor = await walkedBackTo(db);
+  if (cursor === null) return scope;
+  const back = new Date(cursor * 1000).toISOString();
+  return {
+    ...scope,
+    where: `(${scope.where}) and (s.story_date >= ? or s.raw_document_id in (
+      select d.id from raw_documents d where d.id in (select e.raw_document_id from stories e where e.story_date < ?)
+        and json_extract(d.payload, '$.stories.oldest_story_date') >= ?))`,
+    params: [...scope.params, back, back, cursor],
   };
 }
 
@@ -494,7 +530,7 @@ export async function readNewReleases(db: SQLiteDatabase, options: { readonly no
   const upcoming = await listUpcomingReleases(db, options.now);
   const drops = await listDrops(db);
   const listed = [...upcoming, ...drops.map((drop) => drop.release)].map((release): ItemPair => [release.itemType, release.itemId]);
-  const stories = await loadStoryRows(db, newReleasesScope(listed));
+  const stories = await loadStoryRows(db, await reachedByWalk(db, newReleasesScope(listed)));
   return newReleasesOf({ stories, upcoming, drops, now: options.now });
 }
 
@@ -536,7 +572,7 @@ async function curatedCandidates(db: SQLiteDatabase): Promise<readonly ItemPair[
 /** The Curated rules keep their own clock, the newest Story held, so `now` is accepted and not read. */
 export async function readCurated(db: SQLiteDatabase, _options: { readonly now?: Date } = {}): Promise<CuratedFeed> {
   const candidates = await curatedCandidates(db);
-  return buildCurated(candidates === null ? [] : await loadStoryRows(db, storiesOfItems(candidates)));
+  return buildCurated(candidates === null ? [] : await loadStoryRows(db, await reachedByWalk(db, storiesOfItems(candidates))));
 }
 
 export type WishlistKey = { readonly itemType: ItemType; readonly itemId: string };
