@@ -27,6 +27,7 @@ export function WideButton({
     <Pressable
       onPress={busy ? undefined : onPress}
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ busy }}
       android_ripple={ripple(kind === 'filled' ? c.onAccent : c.track)}
       style={({ pressed }) => ({ minHeight: ios ? 52 : 48, alignItems: 'center', justifyContent: 'center', borderRadius: ios ? 16 : 24, overflow: ios ? undefined : 'hidden', backgroundColor: fill, opacity: pressedOpacity(pressed) })}

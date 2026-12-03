@@ -128,6 +128,7 @@ export function ListButton({ label, kind, busy = false, onPress }: { label: stri
       onPress={enabled ? onPress : undefined}
       disabled={!enabled}
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ disabled: !enabled, busy }}
       android_ripple={ripple(kind === 'filled' ? c.onAccent : c.track)}
       hitSlop={{ top: 4, bottom: 4 }}
