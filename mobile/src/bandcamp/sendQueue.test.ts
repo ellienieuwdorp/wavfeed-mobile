@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 
-import { BandcampSession, PACING_MIN_MS } from './session';
+import { BandcampSession, PACING_MAX_MS, PACING_MIN_MS } from './session';
 
 const KEY = { itemType: 'a', itemId: 1 } as const;
 const url = (name: string) => `https://page.bandcamp.com/album/${name}`;
@@ -56,6 +56,18 @@ test('a queued request withdrawn before it goes out is never sent and costs the 
   assert.deepEqual(at.sent, ['first', 'third'], 'one gap after the first, none for the withdrawn one');
   await at.answer('third');
   assert.deepEqual(await third, GONE);
+});
+
+test('a request waits no longer than a gap after the phone\'s clock is set back', async (t) => {
+  const at = bandcamp(t);
+  void at.session.fetchReleasePage(url('first'), KEY);
+  await settle();
+  await at.answer('first');
+  t.mock.timers.setTime(1_000);
+  void at.session.fetchReleasePage(url('second'), KEY);
+  await settle();
+  await at.tick(PACING_MAX_MS);
+  assert.deepEqual(at.sent, ['first', 'second']);
 });
 
 test('a request already aborted is never queued', async (t) => {

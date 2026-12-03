@@ -177,6 +177,14 @@ describe('the order of a turn', () => {
     assert.deepEqual(rig.asked, ['feed', 'wishlist', 'follows']);
   });
 
+  test('lists read a day ahead, before the clock was set back, are due now', async () => {
+    await turn();
+    rig.clock -= 86_400_000;
+    rig.asked = [];
+    await turn(600_000, 'refresh');
+    assert.deepEqual(rig.asked, ['feed', 'wishlist', 'follows']);
+  });
+
   test('a walk still held after the first is done keeps the lists before the feed', async () => {
     rig.feed = stories(3, 1000);
     await turn();
