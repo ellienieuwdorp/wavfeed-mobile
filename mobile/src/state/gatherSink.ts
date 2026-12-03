@@ -50,7 +50,7 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function readStoredGather(db: SQLiteDatabase): Promise<GatherState> {
+export async function readStoredGather(db: SQLiteDatabase): Promise<GatherState> {
   return { ...EMPTY_GATHER_STATE, ...(await readKv<Partial<GatherState>>(db, GATHER_KEY)) };
 }
 

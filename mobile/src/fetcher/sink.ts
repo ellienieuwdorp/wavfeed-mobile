@@ -62,6 +62,8 @@ export type GatherState = {
   readonly lastStatus: number | null;
   readonly lastTurnAt: number | null;
   readonly lastSuccessAt: number | null;
+  /** When the last turn ended because Bandcamp never answered; null once one ends any other way. */
+  readonly unreachedAt: number | null;
   readonly initialWalkDone: boolean;
   readonly storiesSoFar: number;
   readonly phase: GatherPhase;
@@ -84,6 +86,7 @@ export const EMPTY_GATHER_STATE: GatherState = {
   lastStatus: null,
   lastTurnAt: null,
   lastSuccessAt: null,
+  unreachedAt: null,
   initialWalkDone: false,
   storiesSoFar: 0,
   phase: 'idle',

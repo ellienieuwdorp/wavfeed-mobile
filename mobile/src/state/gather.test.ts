@@ -33,7 +33,7 @@ registerHooks({
   },
 });
 const { chainStopped, FAILED_RETRIES, runner, STALL_TURNS } = await import('./gather');
-const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string } };
+const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string; heard?: (next: string) => void } };
 
 const START = Date.UTC(2026, 8, 25, 12, 0, 0);
 const PAGE_SIZE = 5;
@@ -315,6 +315,39 @@ test('a chain Bandcamp ends with a status carries the failure and its class, and
   await patchGather(app(), { pausedReason: 'not_connected' });
   await gather();
   assert.deepEqual(names(), []);
+});
+
+test('only a turn Bandcamp never answered reads as unreached, until one ends any other way', async () => {
+  const reads = async () => {
+    mock.timers.tick(GATHER_INTERVAL_MS);
+    await gather('refresh');
+    return typeof (await readKv<GatherState>(db, GATHER_KEY))?.unreachedAt === 'number';
+  };
+  assert.equal(await reads(), false);
+  const others = [{ kind: 'error', status: 403 }, { kind: 'error', status: 429 }, { kind: 'logged_out' }, ok(FAN)] as const;
+  for (const answer of others) {
+    identity = { kind: 'unreachable' };
+    assert.equal(await reads(), true);
+    identity = answer;
+    assert.equal(await reads(), false, JSON.stringify(answer));
+    identity = ok(FAN);
+    await reads();
+  }
+  feedPage = () => ({ kind: 'unreachable' });
+  assert.equal(await reads(), true);
+});
+
+test('a turn the app was put away during does not read as unreached', async (t) => {
+  await gather();
+  mock.timers.tick(GATHER_INTERVAL_MS);
+  t.mock.method(session, 'probeIdentity', async () => {
+    foreground.heard?.('background');
+    return { kind: 'unreachable' };
+  });
+  await gather('refresh');
+  const state = await readKv<GatherState>(db, GATHER_KEY);
+  assert.equal(state?.lastError, 'bandcamp_unreachable');
+  assert.equal(state.unreachedAt, null);
 });
 
 test('only a chain that stalled or failed unanswered, with the walk pending and unpaused, is stopped', () => {

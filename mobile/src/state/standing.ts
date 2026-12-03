@@ -5,7 +5,7 @@
  * from this, and a heart press refuses up front on anything but `connected` (ADR-0016 amendment 2026-10-02).
  */
 import { isDemoFan } from '@/demo/fan';
-import type { PausedReason } from '@/fetcher/sink';
+import type { GatherState, PausedReason } from '@/fetcher/sink';
 
 export type Standing = 'connected' | 'signedOut' | 'notConnected' | 'demo';
 
@@ -13,4 +13,8 @@ export function standingOf(identity: { readonly fanId: number } | null, pausedRe
   if (isDemoFan(identity?.fanId)) return 'demo';
   if (identity === null || pausedReason === 'not_connected') return 'notConnected';
   return pausedReason === 'logged_out' ? 'signedOut' : 'connected';
+}
+
+export function unreached({ unreachedAt, lastSuccessAt, pausedReason }: GatherState): boolean {
+  return unreachedAt !== null && pausedReason === null && unreachedAt > (lastSuccessAt ?? 0);
 }

@@ -11,7 +11,7 @@ import { Platform, View } from 'react-native';
 import { FilterEaseLine } from '@/components/filter/FilterEase';
 import { FilteredBy } from '@/components/filter/FilteredBy';
 import { FilterLineSlot } from '@/components/filter/FilterLineSlot';
-import { catchUpHeader, countedHeader } from '@/copy';
+import { catchUpHeader, copy, countedHeader } from '@/copy';
 import { useGatherStatus } from '@/state/status';
 import { useTokens } from '@/theme/tokens';
 
@@ -48,7 +48,8 @@ function HeaderLines({ quiet, count, filteredBy, filterable }: Required<Lines>) 
     </FilterEaseLine>
   );
   if (line === null) {
-    const note = count === null || header === null ? header : countedHeader(count, header);
+    // One line holds the count and the failure, not the age too.
+    const note = count === null || header === null ? header : countedHeader(count, status.unreached ? copy.notice.unreachable : header);
     if (android) return <AppBarTitle subtitle={note} pill={pill} filterable={filterable} barSubtitle={pill === null ? note : filteredBy} />;
     const quietLine = note === null ? null : <Type style={{ fontSize: type.sub, color: c.sub }}>{note}</Type>;
     if (filterable) {
