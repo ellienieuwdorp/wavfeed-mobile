@@ -3,10 +3,10 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
-import { rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
+import { DAY_S, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
 import { createGatherSink } from '../state/gatherSink';
 import { type GatherState } from './sink';
-import { LIST_INTERVAL_MS, POLL_MAX_PAGES } from './turn';
+import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES } from './turn';
 
 beforeEach(resetRig);
 
@@ -32,6 +32,30 @@ describe('the feed walk', () => {
     rig.feed = [...stories(newer, 5000, 60), ...rig.feed];
     assert.equal((await turn(600_000, 'timer')).outcome, 'done');
     assert.equal(await storyCount(), 3 + newer);
+  });
+
+  test('a first walk 500 pages in goes on to the last page', async () => {
+    rig.feed = stories(40, 1000);
+    await turn(3_500);
+    const held = await rig.sink.readWalk();
+    assert.ok(held !== null);
+    assert.equal(held.maxPages, Number.MAX_SAFE_INTEGER, 'an older bundle the phone rolls back to goes on too');
+    await rig.sink.writeWalk({ ...held, pagesDone: 500, maxPages: 500 });
+    assert.equal((await turn()).outcome, 'done');
+    assert.equal(await storyCount(), 40);
+  });
+
+  test('a poll with nothing held takes the whole feed', async () => {
+    await turn();
+    rig.feed = stories((POLL_MAX_PAGES + 2) * PAGE_SIZE, 1000);
+    assert.equal((await turn(600_000, 'timer')).outcome, 'done');
+    assert.equal(await storyCount(), rig.feed.length);
+  });
+
+  test('a feed that goes on past its own start ends the walk there', async () => {
+    rig.feed = stories(80, 1000, 3600, 182 * DAY_S);
+    assert.equal((await turn()).outcome, 'done');
+    assert.ok(rig.cursors.every((cursor) => cursor > DEPTH_PROBE_LOWER));
   });
 
   test('a window Bandcamp serves again ends the walk instead of running to the cap', async () => {

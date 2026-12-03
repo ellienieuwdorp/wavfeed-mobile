@@ -61,8 +61,7 @@ export type TurnSummary = {
 /** Feed pages between folds. */
 export const PAGES_PER_BATCH = 5;
 export const DEDUP_STOP_RUN = 2;
-/** A first walk, or a poll that ran past its cap, ends after 500 feed pages and marks the walk done. */
-export const WALK_MAX_PAGES = 500;
+/** A poll still short of what the store holds after this many pages goes on as a walk. */
 export const POLL_MAX_PAGES = 10;
 export const LIST_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export const SWEEP_TURN_MAX = 12;
@@ -73,10 +72,10 @@ export const RELEASE_PAGES_WALKING = 5;
 export const RELEASE_PAGES_CAUGHT_UP = 25;
 /** Held back from the walk per queued release page: the pacing gap and a slow answer. */
 export const RELEASE_PAGE_RESERVE_MS = 2_000;
-/** The depth probe: requests per first walk, the date it starts from and how close it gets. */
-export const DEPTH_PROBE_MAX = 8;
-/** 2008-01-01 UTC, before Bandcamp's feed existed. */
+/** 2008-01-01 UTC, before Bandcamp's feed existed: the depth probe starts from it and no walk goes past it. */
 export const DEPTH_PROBE_LOWER = 1199145600;
+/** The depth probe: requests per first walk and how close it gets. */
+export const DEPTH_PROBE_MAX = 8;
 export const DEPTH_PROBE_RESOLUTION_S = 30 * 24 * 60 * 60;
 /** The walk's own last pages its rate at the cursor is read over. */
 export const RATE_PAGES = 5;
@@ -338,7 +337,7 @@ function planWalk(state: GatherState, identity: Identity, nowMs: number): WalkSt
     olderThan: Math.floor(nowMs / 1000),
     pagesDone: 0,
     dedupedRun: 0,
-    maxPages: walk ? WALK_MAX_PAGES : POLL_MAX_PAGES,
+    maxPages: Number.MAX_SAFE_INTEGER,
     poked: false,
     startedAt: nowMs,
     sinceTs: walk ? null : state.newestStoryDate,
@@ -392,14 +391,10 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
 
   let sinceFold = 0;
   for (;;) {
-    if (walk.pagesDone >= walk.maxPages) {
-      // A poll capped short of what we hold keeps walking, so it leaves no gap (audit B1).
-      if (walk.kind === 'feed_poll' && walk.sinceTs !== null) {
-        walk = { ...walk, kind: 'feed_walk', maxPages: walk.pagesDone + WALK_MAX_PAGES };
-        await sink.writeWalk(walk);
-        continue;
-      }
-      return await finishWalk(ctx, walk);
+    // A poll capped short of what we hold keeps walking, so it leaves no gap (audit B1).
+    if (walk.kind === 'feed_poll' && walk.pagesDone >= POLL_MAX_PAGES) {
+      walk = { ...walk, kind: 'feed_walk' };
+      await sink.writeWalk(walk);
     }
     if (outOfBudget(ctx, reserveMs)) {
       await sink.afterDocuments();
@@ -441,8 +436,9 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
       // Nothing left down there, or no cursor to ask the next page with.
       entryCount === 0 ||
       oldest === null ||
-      // Bandcamp replayed the same window; following it loops to the cap.
+      // Bandcamp replayed the same window; following it never ends. Nor would a feed that goes on past its own start.
       oldest >= walk.olderThan ||
+      oldest <= DEPTH_PROBE_LOWER ||
       // Already held: the walk has reached what we have.
       walk.dedupedRun >= DEDUP_STOP_RUN ||
       // Older than the newest Story a finished walk reached (server feed.ts, stop condition 3).

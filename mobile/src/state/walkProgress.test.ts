@@ -34,7 +34,6 @@ function walk(overrides: Partial<WalkState>): WalkState {
     olderThan: AT_520,
     pagesDone: 26,
     dedupedRun: 0,
-    maxPages: 500,
     poked: true,
     startedAt: STARTED_AT,
     sinceTs: null,
@@ -54,24 +53,20 @@ const near = (actual: number | null, expected: number, name: string) =>
 test("the author's walk fills by Stories, at 520 and at about 3,000, where a share of time stayed under 1 percent", () => {
   const timeShare = (START - AT_520) / (START - FLOOR);
   assert.ok(timeShare < 0.004);
-  // Sixteen years of history hold more Stories than 500 pages carry, so the pages left bound what is still to come.
-  near(walkProgress(walk({}), 520).fraction, 520 / (520 + 474 * 20), 'at 520');
-  const june = utc(2026, 5, 15);
-  const at3000 = walk({ olderThan: june, pagesDone: 150, recent: pagesTo(june, 0.8) });
-  near(walkProgress(at3000, 3000).fraction, 3000 / (3000 + 350 * 20), 'at 3,000');
-  assert.equal(walkProgress(at3000, 3000).reachedAt, june);
-});
-
-test('with room for every page, the estimate integrates the rate between the samples', () => {
-  const roomy = walk({ maxPages: 100_000 });
-  const fraction = walkProgress(roomy, 520).fraction;
+  const fraction = walkProgress(walk({}), 520).fraction;
   // About 46,000 Stories still to come: the rate grows from under 0.1 a day in 2012 to 5 in 2017 and 27 at the cursor.
   assert.ok(fraction !== null && fraction > 0.009 && fraction < 0.014, `fraction ${fraction}`);
   assert.ok(fraction > 3 * ((START - AT_520) / (START - FLOOR)), 'far ahead of the share of time');
+  const june = utc(2026, 5, 15);
+  const at3000 = walkProgress(walk({ olderThan: june, pagesDone: 150, recent: pagesTo(june, 0.8) }), 3000);
+  assert.ok(at3000.fraction !== null && at3000.fraction > 0.05 && at3000.fraction < 0.08, `fraction ${at3000.fraction}`);
+  assert.equal(at3000.reachedAt, june);
+});
 
+test('the estimate integrates the rate between the samples', () => {
   // A flat rate: 20 Stories a day, 100 days down to the floor, 2,000 still to come.
   const flat = [{ newest: AT_520 - 40 * DAY, oldest: AT_520 - 41 * DAY, count: 20 }];
-  const even = walk({ maxPages: 100_000, floor: AT_520 - 100 * DAY, samples: flat, recent: pagesTo(AT_520, 1) });
+  const even = walk({ floor: AT_520 - 100 * DAY, samples: flat, recent: pagesTo(AT_520, 1) });
   near(walkProgress(even, 2000).fraction, 0.5, 'a flat rate');
 });
 
@@ -85,7 +80,6 @@ test('the fill has nothing to say, or says almost done, at the edges', () => {
     ['no sample at all', walk({ samples: undefined, recent: undefined }), 520, { reachedAt: AT_520, fraction: null }],
     ['only samples with no span', walk({ samples: [PROBE[3] as StorySample], recent: [] }), 520, { reachedAt: AT_520, fraction: null }],
     ['past the floor', walk({ olderThan: FLOOR - DAY }), 9000, { reachedAt: FLOOR - DAY, fraction: 0.99 }],
-    ['at the page cap', walk({ pagesDone: 500 }), 10_000, { reachedAt: AT_520, fraction: 0.99 }],
   ];
   for (const [name, stored, soFar, expected] of cases) assert.deepEqual(walkProgress(stored, soFar), expected, name);
 
