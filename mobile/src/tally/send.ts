@@ -48,7 +48,7 @@ export async function flush(deps: FlushDeps, signal: AbortSignal): Promise<Flush
   for (;;) {
     if (await stopped()) return { kind: 'stopped' };
     if ((await countQueued(db)) === 0) break;
-    const taken = await takeBatch(db, deps.newId, deps.now());
+    const taken = await takeBatch(db, deps.newId, deps.now(), deps.ctx);
     if (taken === null) break;
     // An off or a removed store during the take lands here: the rows read before it never leave.
     if (await stopped()) return { kind: 'stopped' };
