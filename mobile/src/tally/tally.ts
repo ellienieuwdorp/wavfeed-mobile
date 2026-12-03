@@ -17,6 +17,7 @@ import {
   type DurationBucket,
   type Env,
   type Screen,
+  type StoreSizeBucket,
   type Tally,
   type TallyPlatform,
   type TallyProps,
@@ -41,6 +42,14 @@ export function durationBucket(ms: number): DurationBucket {
   if (ms < MINUTE) return '10 to 60s';
   if (ms < 10 * MINUTE) return '1 to 10m';
   return '10m+';
+}
+
+const MB = 1_000_000;
+
+export function storeSizeBucket(bytes: number): StoreSizeBucket {
+  if (!(bytes >= 0)) return 'unknown';
+  if (bytes < 50 * MB) return '<50MB';
+  return bytes < 250 * MB ? '50 to 250MB' : '250MB+';
 }
 
 export function crumbReplaysBucket(n: number): '0' | '1' | '2+' {

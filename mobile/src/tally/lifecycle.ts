@@ -8,7 +8,9 @@
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import type { StoreSizeBucket } from './catalogue';
 import { FOREGROUND_KEY, SHARING_ON } from './outbox';
+import { storeSizeBucket } from './tally';
 
 /** `coldFor` is the Install that has had its `cold` open in this process. */
 export type Life = { readonly coldFor: string | null; readonly backgrounded: boolean };
@@ -32,6 +34,14 @@ export function lifeStep(life: Life, phase: string, install: string | null): Lif
   }
   const marker = phase === 'background' || phase === 'inactive' ? 'clear' : null;
   return { life: { ...life, backgrounded }, launch: null, checkEnded: false, marker };
+}
+
+/** SQLite keeps the page count in the file's header, so this scans nothing; a failed read must not cost the open. */
+export async function readStoreSize(db: Pick<SQLiteDatabase, 'getFirstAsync'>): Promise<StoreSizeBucket> {
+  const row = await db
+    .getFirstAsync<{ bytes: number }>('select page_count * page_size as bytes from pragma_page_count, pragma_page_size')
+    .catch(() => null);
+  return storeSizeBucket(row?.bytes ?? Number.NaN);
 }
 
 export async function setForegroundMarker(db: SQLiteDatabase, now: number): Promise<void> {

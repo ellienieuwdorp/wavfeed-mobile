@@ -10,7 +10,7 @@ import { describe, test } from 'node:test';
 
 import { DEMO_FAN_ID } from '../demo/fan';
 import { SCREENS, WIRE } from './catalogue';
-import { buildContext, countBucket, durationBucket, gateOpen, isLocalTallyUrl, screenFor, screenForRoute, sendEnv, usageAskDue, type AskState, type BuildFacts } from './tally';
+import { buildContext, countBucket, durationBucket, gateOpen, isLocalTallyUrl, screenFor, screenForRoute, sendEnv, storeSizeBucket, usageAskDue, type AskState, type BuildFacts } from './tally';
 
 describe('buckets', () => {
   test('counts fall into their bucket at each edge', () => {
@@ -27,6 +27,14 @@ describe('buckets', () => {
       [59_999, '10 to 60s'], [60_000, '1 to 10m'], [599_999, '1 to 10m'], [600_000, '10m+'], [Number.NaN, '<1s'],
     ];
     for (const [ms, bucket] of cases) assert.equal(durationBucket(ms), bucket, `${ms} ms`);
+  });
+
+  test('store sizes hold their lower edge', () => {
+    const cases: [number, string][] = [
+      [0, '<50MB'], [49_999_999, '<50MB'], [50_000_000, '50 to 250MB'], [249_999_999, '50 to 250MB'],
+      [250_000_000, '250MB+'], [Number.NaN, 'unknown'],
+    ];
+    for (const [bytes, bucket] of cases) assert.equal(storeSizeBucket(bytes), bucket, `${bytes} bytes`);
   });
 });
 
