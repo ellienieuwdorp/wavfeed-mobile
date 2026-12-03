@@ -221,7 +221,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
   const body: ViewStyle = { ...BODY, paddingTop: BODY_PAD + top, paddingBottom: BODY_PAD + bottom };
   return (
     <BodyPress.Provider value={progress}>
-      <RowMenu release={release} boughtBy={buyers}>
+      <RowMenu release={release} boughtBy={buyers} from={from}>
         {(openMenu, actions) => {
           const art = (
             <PlayArt
