@@ -16,6 +16,7 @@ import { openTestStore } from '../../test/nodeDb';
 import { DEMO_FAN_ID } from '../demo/fan';
 import { withFoldLock } from '../store/foldLock';
 import { IDENTITY_KEY, writeKv } from '../store/kv';
+import { retryAfterMs } from '../lib/retryAfter';
 import { emptyStore } from '../store/schema';
 import { WIRE, type Tally } from './catalogue';
 import { buildErrorReport, type ErrorReport } from './errorReport';
@@ -27,7 +28,6 @@ import {
   MAX_AGE_MS,
   readDropped,
   readSharing,
-  retryAfterMs,
   settleBatch,
   SHARING_KEY,
   takeBatch,
@@ -352,11 +352,11 @@ describe('verdicts and backoff', () => {
     assert.equal(backoffMs(7, top), 600_000, 'the cap arrives at the seventh retry');
     assert.equal(backoffMs(30, top), 600_000);
     assert.equal(backoffMs(3, () => 0), 0);
-    assert.equal(backoffMs(0, () => 0, retryAfterMs('60')), 60_000);
-    assert.equal(backoffMs(0, top, retryAfterMs('3600')), 3_600_000);
-    assert.equal(backoffMs(0, top, retryAfterMs('7200')), 3_600_000, 'no longer than an hour');
-    assert.equal(retryAfterMs('Wed, 30 Sep 2026 12:00:00 GMT'), 0);
-    assert.equal(retryAfterMs(null), 0);
+    assert.equal(backoffMs(0, () => 0, retryAfterMs('60', NOW)), 60_000);
+    assert.equal(backoffMs(0, top, retryAfterMs('3600', NOW)), 3_600_000);
+    assert.equal(backoffMs(0, top, retryAfterMs('7200', NOW)), 3_600_000, 'no longer than an hour');
+    assert.equal(retryAfterMs(new Date(NOW + 90_000).toUTCString(), NOW), 90_000);
+    assert.equal(retryAfterMs(null, NOW), 0);
   });
 });
 

@@ -80,6 +80,26 @@ test('a request on the wire is cut through its fetch signal and answers aborted'
   assert.deepEqual(at.sent, ['pressed', 'next']);
 });
 
+test('every request a gather makes is cut by its signal, and reads as unanswered', async (t) => {
+  const at = bandcamp(t);
+  const asks: ((signal: AbortSignal) => Promise<unknown>)[] = [
+    (signal) => at.session.probeIdentity(signal),
+    (signal) => at.session.pokeFeedPage('diggerfan', signal),
+    (signal) => at.session.fetchFeedUpdates(1, 1_000, signal),
+    (signal) => at.session.fetchWishlistItems(1, async () => undefined, signal),
+    (signal) => at.session.fetchFollowingBands(1, 'diggerfan', async () => undefined, signal),
+    (signal) => at.session.fetchBandDetails(1, signal),
+  ];
+  for (const [i, ask] of asks.entries()) {
+    const cut = new AbortController();
+    const asked = ask(cut.signal);
+    await at.tick(PACING_MIN_MS);
+    assert.equal(at.sent.length, i + 1);
+    cut.abort();
+    assert.deepEqual(await asked, { kind: 'unreachable' });
+  }
+});
+
 test('a press waits for the request on the wire, then goes ahead of the waiting ones without the gap', async (t) => {
   const at = bandcamp(t);
   void at.session.fetchReleasePage(url('turn'), KEY);

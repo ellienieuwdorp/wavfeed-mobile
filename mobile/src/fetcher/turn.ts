@@ -1,20 +1,20 @@
 /**
- * One gather turn in the foreground: the probe; while a walk is pending, the due lists and a small band details sweep
- * (ADR-0017), so hearts and Upcoming hold truth while history fills; a depth probe before a first walk's first page;
- * the feed walk or poll to `sinceTs`; once caught up, the due lists; then public pages for undated Releases
- * (ADR-0011), owed Drop Tracks and due Upcoming Releases, with time held back for all three. A failed list is noted
- * and the turn goes on; a feed or depth answer of 403, 429 or 5xx fails the turn (ADR-0017), and any other non-page
- * asks the probe and, signed in, retries once. The cursor is written after every page and the store folds after every
- * batch, so a killed turn resumes. `lastSuccessAt` moves once per turn to the last feed answer (state/refresh.ts).
+ * One gather turn: the probe; while a walk is pending, the due lists and a small band details sweep (ADR-0017), so
+ * hearts and Upcoming hold truth while history fills; a depth probe before a first walk's first page; the feed walk or
+ * poll to `sinceTs`; once caught up, the due lists; then public pages for undated Releases (ADR-0011), owed Drop Tracks
+ * and due Upcoming Releases, with time held back for all three. A failed list is noted and the turn goes on; a feed or
+ * depth answer of 403, 429 or 5xx fails the turn (ADR-0017), and any other non-page asks the probe and, signed in,
+ * retries once. The cursor is written after every page and the store folds after every batch, so a killed turn resumes.
+ * `lastSuccessAt` moves once per turn to the last feed answer (state/refresh.ts).
  */
 import type { BandcampSession } from '../bandcamp/session';
 import { parseReleasePage } from '../domain/parseReleasePage';
 import { type BandcampAnswer, type BandcampDocument, type Identity, originOf, refusedOrDown } from '../bandcamp/wire';
 import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
+import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
 import { GATHER_INTERVAL_MS } from './cadence';
 import { ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type StorySample, type WalkState } from './sink';
-import { bandDetailsBreaker, SWEEP_TURN_MAX } from './sweep';
 
 export type GatherSession = Pick<
   BandcampSession,
@@ -27,7 +27,7 @@ export type GatherSession = Pick<
   | 'fetchReleasePage'
 >;
 
-export type GatherReason = 'open' | 'refresh' | 'timer';
+export type GatherReason = 'open' | 'refresh' | 'timer' | 'background';
 
 export type GatherOptions = {
   readonly now: () => number;
@@ -35,6 +35,8 @@ export type GatherOptions = {
   readonly budgetMs: number;
   /** A new pull may retry incomplete lists; its chain continuations retain the attempt gate. */
   readonly bypassListAttemptGate?: boolean;
+  /** Ends the turn at its next step, with any request on the wire withdrawn. */
+  readonly signal?: AbortSignal;
   /** The pause before the feed's one retry; a timer unless a test passes its own clock. */
   readonly wait?: (ms: number) => Promise<void>;
 };
@@ -56,13 +58,14 @@ export type TurnSummary = {
   readonly feedRetried: boolean;
 };
 
-/** The batch of feed pages between folds; the budget ends a turn. */
+/** Feed pages between folds. */
 export const PAGES_PER_BATCH = 5;
 export const DEDUP_STOP_RUN = 2;
 /** A first walk, or a poll that ran past its cap, ends after 500 feed pages and marks the walk done. */
 export const WALK_MAX_PAGES = 500;
 export const POLL_MAX_PAGES = 10;
 export const LIST_INTERVAL_MS = 6 * 60 * 60 * 1000;
+export const SWEEP_TURN_MAX = 12;
 /** Due Pages swept before the feed while the first walk is pending; the rest of `SWEEP_TURN_MAX` follows the feed. */
 export const PRE_WALK_SWEEP = 6;
 /** Release pages per turn while the first walk is pending, and once it is done. */
@@ -84,16 +87,14 @@ type Ctx = {
   readonly session: GatherSession;
   readonly sink: GatherSink;
   readonly now: () => number;
+  readonly reason: GatherReason;
+  readonly signal: AbortSignal | undefined;
   readonly budgetMs: number;
   readonly bypassListAttemptGate: boolean;
   deadline: number;
-  /**
-   * When this turn's last feed answer landed, a `fan_dash_feed_updates` page or a depth probe answer; published as
-   * `lastSuccessAt` once the feed step ends `done` or `pending`.
-   */
+  /** When this turn's last feed answer landed: `lastSuccessAt` once the feed step ends `done` or `pending`. */
   feedReadAt: number | null;
   readonly wait: (ms: number) => Promise<void>;
-  /** Set once a suspect feed answer has asked the probe, which a turn does once. */
   rechecked: boolean;
   feedRetried: boolean;
   failedStep: FailedStep | null;
@@ -117,16 +118,25 @@ export function runGatherTurn(
   return turnInFlight;
 }
 
+function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, signal?.aborted === true ? 0 : ms);
+    signal?.addEventListener('abort', () => resolve());
+  });
+}
+
 async function turn(session: GatherSession, sink: GatherSink, options: GatherOptions): Promise<TurnSummary> {
   const ctx: Ctx = {
     session,
     sink,
     now: options.now,
+    reason: options.reason,
+    signal: options.signal,
     budgetMs: options.budgetMs,
     bypassListAttemptGate: options.bypassListAttemptGate ?? options.reason === 'refresh',
     deadline: options.now() + options.budgetMs,
     feedReadAt: null,
-    wait: options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    wait: options.wait ?? ((ms) => pause(ms, options.signal)),
     rechecked: false,
     feedRetried: false,
     failedStep: null,
@@ -160,6 +170,7 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
  * `reserveMs` ends a step early, keeping that much for the steps after it.
  */
 function outOfBudget(ctx: Ctx, reserveMs = 0): boolean {
+  if (ctx.signal?.aborted === true) return true;
   const at = ctx.now();
   if (at - ctx.deadline > ctx.budgetMs) ctx.deadline = at + ctx.budgetMs;
   return at >= ctx.deadline - reserveMs;
@@ -176,8 +187,28 @@ function warnAnswer(what: string, answer: Refusal): void {
   console.warn(`${what} answered ${answer.kind}${answer.kind === 'error' ? ` ${answer.status}` : ''}`);
 }
 
+function withdrawn(ctx: Ctx, answer: Refusal): boolean {
+  return answer.kind === 'unreachable' && ctx.signal?.aborted === true;
+}
+
+/** Books an answer in its family's back-off, in the store before the turn asks again. */
+async function booked<T>(ctx: Ctx, family: BackoffFamily, answer: BandcampAnswer<T>): Promise<BandcampAnswer<T>> {
+  const held = await ctx.sink.readBackoff(family);
+  const next = afterAnswer(held, family, answer, ctx.now());
+  if (next !== held) await ctx.sink.writeBackoff(family, next);
+  return answer;
+}
+
+async function probeIdentity(ctx: Ctx): Promise<BandcampAnswer<Identity>> {
+  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal));
+}
+
 /** `step` names a request whose failure fails the turn; the lists' failures do not. */
 async function settle(ctx: Ctx, what: string, answer: Refusal, step?: FailedStep): Promise<FeedEnd> {
+  if (withdrawn(ctx, answer)) {
+    await ctx.sink.patchGatherState({ lastError: null, lastStatus: null });
+    return 'pending';
+  }
   warnAnswer(what, answer);
   if (answer.kind === 'logged_out') {
     await ctx.sink.patchGatherState({ pausedReason: 'logged_out' });
@@ -210,13 +241,14 @@ function unexplained(answer: Refusal): Refusal {
  * pauses a turn as signed out; signed in, the request is asked once more after FEED_RETRY_AFTER_MS. Once per turn, so a
  * turn adds at most two requests; a refusal is never asked again (ADR-0017).
  */
-async function askFeed<T>(ctx: Ctx, ask: () => Promise<BandcampAnswer<T>>): Promise<BandcampAnswer<T>> {
+async function askFeed<T>(ctx: Ctx, request: () => Promise<BandcampAnswer<T>>): Promise<BandcampAnswer<T>> {
+  const ask = async () => booked(ctx, 'feed', await request());
   const answer = await ask();
   if (!suspect(answer)) return answer;
   if (ctx.rechecked) return unexplained(answer);
   ctx.rechecked = true;
   warnAnswer('feed request before the recheck', answer);
-  const probe = await ctx.session.probeIdentity();
+  const probe = await probeIdentity(ctx);
   if (probe.kind !== 'ok') return probe;
   await ctx.wait(FEED_RETRY_AFTER_MS);
   ctx.feedRetried = true;
@@ -232,11 +264,11 @@ async function store(ctx: Ctx, doc: BandcampDocument): Promise<boolean> {
 }
 
 async function gather(ctx: Ctx): Promise<TurnOutcome> {
-  const { session, sink } = ctx;
+  const { sink } = ctx;
   const before = await sink.readGatherState();
   await sink.patchGatherState({ lastTurnAt: ctx.now(), phase: 'probing' });
 
-  const probe = await session.probeIdentity();
+  const probe = await probeIdentity(ctx);
   if (probe.kind === 'logged_out') {
     // The probe answered, so no failure stands; `gather_finished` reads `lastError` as this turn's.
     await sink.patchGatherState({
@@ -246,15 +278,10 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     });
     return 'paused';
   }
-  if (probe.kind === 'unreachable') {
-    ctx.failedStep = 'probe';
-    await note(ctx, 'bandcamp_unreachable');
-    return 'failed';
-  }
-  if (probe.kind === 'error') {
-    ctx.failedStep = 'probe';
-    await note(ctx, 'bandcamp_error', probe.status);
-    return 'failed';
+  if (probe.kind !== 'ok') {
+    // A background turn nobody answered leaves the next open due.
+    if (ctx.reason === 'background' && probe.kind === 'unreachable') await sink.patchGatherState({ lastTurnAt: before.lastTurnAt });
+    return (await settle(ctx, 'probe', probe, 'probe')) === 'pending' ? 'out_of_budget' : 'failed';
   }
 
   const identity = probe.value;
@@ -348,7 +375,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
     if (walk.username !== null) {
       if (outOfBudget(ctx, reserveMs)) return 'pending';
       const username = walk.username;
-      const poke = await askFeed(ctx, () => session.pokeFeedPage(username));
+      const poke = await askFeed(ctx, () => session.pokeFeedPage(username, ctx.signal));
       if (poke.kind !== 'ok') return await settle(ctx, 'feed poke', poke, 'feed_poke');
       await store(ctx, poke.value);
     }
@@ -380,7 +407,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
     }
 
     const { fanId, olderThan } = walk;
-    const page = await askFeed(ctx, () => session.fetchFeedUpdates(fanId, olderThan));
+    const page = await askFeed(ctx, () => session.fetchFeedUpdates(fanId, olderThan, ctx.signal));
     if (page.kind !== 'ok') {
       await sink.afterDocuments();
       return await settle(ctx, 'feed page', page, 'feed_page');
@@ -456,7 +483,7 @@ async function probeDepth(ctx: Ctx, walk: WalkState, reserveMs: number): Promise
       break;
     }
     const cursor = Math.floor((lo + (known ?? walk.olderThan)) / 2);
-    const answer = await askFeed(ctx, () => ctx.session.fetchFeedUpdates(walk.fanId, cursor));
+    const answer = await askFeed(ctx, () => ctx.session.fetchFeedUpdates(walk.fanId, cursor, ctx.signal));
     if (answer.kind === 'logged_out' || answer.kind === 'error') {
       cut = answer;
       break;
@@ -520,7 +547,7 @@ async function runLists(ctx: Ctx, identity: Identity): Promise<Step> {
 
   // The wishlist first: until it answers once, every heart is not asked yet.
   if (listDue(ctx, state.wishlistFetchedAt, state.wishlistAskedAt) && !outOfBudget(ctx)) {
-    const wishlist = await session.fetchWishlistItems(identity.fanId, onDocument);
+    const wishlist = await session.fetchWishlistItems(identity.fanId, onDocument, ctx.signal);
     if (wishlist.kind === 'ok') {
       // An admitted partial walk enables hearts, but only a complete read starts the six-hour gate.
       await sink.patchGatherState({ wishlistAskedAt: ctx.now(), ...(wishlist.value.complete ? { wishlistFetchedAt: ctx.now() } : {}) });
@@ -534,7 +561,7 @@ async function runLists(ctx: Ctx, identity: Identity): Promise<Step> {
 
   // The follow page is addressed by handle; a Fan Bandcamp did not name waits for one.
   if (identity.username !== null && listDue(ctx, state.followsFetchedAt, state.followsAskedAt) && !outOfBudget(ctx)) {
-    const follows = await session.fetchFollowingBands(identity.fanId, identity.username, onDocument);
+    const follows = await session.fetchFollowingBands(identity.fanId, identity.username, onDocument, ctx.signal);
     await sink.patchGatherState({ followsAskedAt: ctx.now() });
     if (follows.kind === 'ok') {
       if (follows.value.complete) await sink.patchGatherState({ followsFetchedAt: ctx.now() });
@@ -566,7 +593,8 @@ async function refused(ctx: Ctx, what: string, key: ReleaseKey, answer: Refusal)
 
 /** One public page, stored before anything reads it and booked in the attempts; `refused` ends the pass. */
 async function readPublicPage(ctx: Ctx, what: string, url: string, key: ReleaseKey): Promise<BandcampDocument | 'none' | 'refused'> {
-  const answer = await ctx.session.fetchReleasePage(url, key);
+  const answer = await ctx.session.fetchReleasePage(url, key, { signal: ctx.signal });
+  if (answer.kind === 'aborted') return 'refused';
   if (answer.kind !== 'ok') {
     await refused(ctx, what, key, answer);
     return 'refused';
@@ -666,10 +694,11 @@ async function runReleasePages(ctx: Ctx, quota: number): Promise<void> {
   }
 }
 
-/** Up to `quota` due followed Pages; answers how many were asked, so the turn can spend the rest later. */
+/** Up to `quota` due followed Pages; answers how many were asked. */
 async function runSweep(ctx: Ctx, quota: number): Promise<number> {
   const { session, sink } = ctx;
-  if (quota <= 0 || bandDetailsBreaker.isOpen(ctx.now())) return 0;
+  const waits = async () => backedOff(await sink.readBackoff('band_details'), ctx.now());
+  if (quota <= 0 || (await waits())) return 0;
   await sink.patchGatherState({ phase: 'sweeping' });
 
   // Only Pages the Fan follows are swept (ADR-0017), whatever the queue holds.
@@ -681,13 +710,14 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
   let asked = 0;
 
   for (const band of due) {
-    if (outOfBudget(ctx) || bandDetailsBreaker.isOpen(ctx.now())) break;
+    if (outOfBudget(ctx)) break;
     asked += 1;
-    const answer = await session.fetchBandDetails(band.bandId);
+    const answer = await session.fetchBandDetails(band.bandId, ctx.signal);
+    if (answer.kind !== 'ok' && withdrawn(ctx, answer)) break;
     const at = ctx.now();
+    await booked(ctx, 'band_details', answer);
 
     if (answer.kind === 'ok') {
-      bandDetailsBreaker.recordSuccess();
       if (answer.value.kind === 'details') {
         await store(ctx, answer.value.document);
         wrote = true;
@@ -697,14 +727,12 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
     }
 
     await sink.markSwept(band.bandId, at, false);
-    const status = answer.kind === 'error' ? answer.status : 0;
-    const opened = bandDetailsBreaker.recordFailure(at, status);
     if (answer.kind === 'unreachable') {
       await note(ctx, 'bandcamp_unreachable');
       break;
     }
-    if (opened) {
-      await note(ctx, 'bandcamp_error', status);
+    if (await waits()) {
+      await note(ctx, 'bandcamp_error', answer.kind === 'error' ? answer.status : 0);
       break;
     }
   }
