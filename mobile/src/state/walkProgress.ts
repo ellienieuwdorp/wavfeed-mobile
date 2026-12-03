@@ -31,6 +31,14 @@ function knotOf(samples: readonly StorySample[], at?: number): Knot | null {
   return span > 0 && count > 0 ? { at: at ?? (newest + oldest) / 2, rate: count / span } : null;
 }
 
+/** The rate at the cursor: the walk's last pages, which a Burst swings, averaged with the probe's nearest answer. */
+function steadied(cursor: Knot | null, probed: readonly Knot[]): Knot | null {
+  if (cursor === null || probed.length === 0) return cursor;
+  const away = (knot: Knot): number => Math.abs(knot.at - cursor.at);
+  const nearest = probed.reduce((best, knot) => (away(knot) < away(best) ? knot : best));
+  return { at: cursor.at, rate: Math.sqrt(cursor.rate * nearest.rate) };
+}
+
 /** `knots` sorted by time, at least one. */
 function rateAt(knots: readonly Knot[], t: number): number {
   const first = knots[0] as Knot;
@@ -69,14 +77,16 @@ export function walkProgress(walk: WalkState | null, storiesSoFar: number): Walk
   const reachedAt = walk.olderThan;
   const floor = walk.floor;
   if (floor === null || floor >= Math.floor(walk.startedAt / 1000)) return { reachedAt, fraction: null };
+  // A stray empty answer set the floor too high, so only the page cap says how much is left.
+  if (walk.olderThan < floor) return { reachedAt, fraction: Math.min(walk.pagesDone / walk.maxPages, FILL_CAP) };
 
-  const cursor = knotOf(walk.recent ?? [], walk.olderThan);
   const probed = (walk.samples ?? []).flatMap((s) => knotOf([s]) ?? []);
+  const cursor = steadied(knotOf(walk.recent ?? [], walk.olderThan), probed);
   const knots = [...(cursor === null ? probed : probed.filter((k) => k.at < cursor.at)), ...(cursor === null ? [] : [cursor])]
     .sort((a, b) => a.at - b.at);
   if (knots.length === 0) return { reachedAt, fraction: null };
 
-  // Nothing left: the cursor is at or past the floor, or the walk is at its page cap.
+  // Nothing left: the cursor is at the floor, or the walk is at its page cap.
   const estimate = floor < walk.olderThan ? storiesBetween(knots, floor, walk.olderThan) : 0;
   const pagesLeft = Math.max(walk.maxPages - walk.pagesDone, 0);
   if (estimate <= 0 || pagesLeft === 0) return { reachedAt, fraction: FILL_CAP };

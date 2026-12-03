@@ -75,6 +75,19 @@ test('with room for every page, the estimate integrates the rate between the sam
   near(walkProgress(even, 2000).fraction, 0.5, 'a flat rate');
 });
 
+test('a walk past a floor set too high is measured by its pages left', () => {
+  const past = walk({ floor: AT_520 + DAY });
+  near(walkProgress(past, 520).fraction, 26 / 500, 'the pages done of the pages allowed');
+  assert.equal(walkProgress({ ...past, samples: [], recent: [] }, 520).fraction, walkProgress(past, 520).fraction, 'with no rate to go by');
+});
+
+test('a Burst in the last pages moves the fill by half its size, on the scale the rates are read on', () => {
+  // 100 days to the floor at 20 Stories a day, where a Burst takes the last five pages at 16 times that.
+  const steady = [{ newest: AT_520 + 2 * DAY, oldest: AT_520 + DAY, count: 20 }];
+  const burst = walk({ maxPages: 100_000, floor: AT_520 - 100 * DAY, samples: steady, recent: pagesTo(AT_520, 1 / 16) });
+  near(walkProgress(burst, 2000).fraction, 2000 / (2000 + 4 * 2000), 'four times the rate, not sixteen');
+});
+
 test('the fill has nothing to say, or says almost done, at the edges', () => {
   const cases: [string, WalkState | null, number, { reachedAt: number | null; fraction: number | null }][] = [
     ['no walk stored', null, 0, { reachedAt: null, fraction: null }],
@@ -84,7 +97,7 @@ test('the fill has nothing to say, or says almost done, at the edges', () => {
     ['a floor at the start', walk({ floor: START }), 520, { reachedAt: AT_520, fraction: null }],
     ['no sample at all', walk({ samples: undefined, recent: undefined }), 520, { reachedAt: AT_520, fraction: null }],
     ['only samples with no span', walk({ samples: [PROBE[3] as StorySample], recent: [] }), 520, { reachedAt: AT_520, fraction: null }],
-    ['past the floor', walk({ olderThan: FLOOR - DAY }), 9000, { reachedAt: FLOOR - DAY, fraction: 0.99 }],
+    ['at the floor', walk({ olderThan: FLOOR }), 9000, { reachedAt: FLOOR, fraction: 0.99 }],
     ['at the page cap', walk({ pagesDone: 500 }), 10_000, { reachedAt: AT_520, fraction: 0.99 }],
   ];
   for (const [name, stored, soFar, expected] of cases) assert.deepEqual(walkProgress(stored, soFar), expected, name);
