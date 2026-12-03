@@ -54,7 +54,6 @@ const SCREEN_READER = liveSetting(
   (set) => AccessibilityInfo.addEventListener('screenReaderChanged', set),
 );
 
-/** VoiceOver or TalkBack on. */
 export function useScreenReader(): boolean {
   return useLiveSetting(SCREEN_READER, false);
 }
