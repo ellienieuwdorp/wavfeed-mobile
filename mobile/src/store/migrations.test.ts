@@ -43,6 +43,7 @@ import { countForProjection, insertRawDocument, listForProjection, type RawDocum
 
 /** Undoes the migrations after `version`, so a test starts from the store a device held then. */
 async function heldAt(db: SQLiteDatabase, version: number): Promise<void> {
+  if (version < 12) await db.execAsync('alter table releases drop column artist_credit_page_read_at;');
   if (version < 11) await db.execAsync('alter table releases drop column artist_credit;');
   if (version < 10) await db.execAsync('drop trigger raw_document_observed; drop table projection_snapshots; drop table projection_observation_progress; drop table raw_document_observations;');
   if (version < 9) await db.execAsync('drop index releases_album_id;');
@@ -114,7 +115,7 @@ test('migration 4 adds the Tally outbox to a store at version 3, whose rows are 
   await heldAt(db, 3);
   await insertLegacyRaw(db, { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [] }), fetchedAt: FETCHED_AT });
 
-  assert.equal(await migrate(db), 11);
+  assert.equal(await migrate(db), 12);
 
   await db.runAsync("insert into tally_outbox (kind, body, created_at) values ('tally', '[]', 1)");
   await assert.rejects(db.runAsync("insert into tally_outbox (kind, body, created_at) values ('note', '[]', 1)"), /CHECK/);
@@ -320,7 +321,7 @@ test('a store a newer bundle migrated past the code opens as it is, reported as 
   errorReports.setSink(db);
   await db.execAsync("create table later (x); insert into schema_migrations (version, applied_at) values (99, '2026-10-01')");
 
-  assert.equal(await migrate(db), 11);
+  assert.equal(await migrate(db), 12);
 
   assert.ok(await db.getFirstAsync("select name from sqlite_master where name = 'later'"));
   const rows = await db.getAllAsync<{ body: string }>("select body from tally_outbox where kind = 'error'");

@@ -19,6 +19,7 @@ import {
   preorderNrEntry,
   preorderTralbumBlob,
   releasePagePayload,
+  tralbumBlob,
 } from '../../test/fixtures';
 import { openTestStore } from '../../test/nodeDb';
 import { BandcampSession } from '../bandcamp/session';
@@ -37,8 +38,8 @@ function feedRead(fetchedAt: string, collected: number): RawDocumentInput {
   return { endpoint: FEED_UPDATES_ENDPOINT, payload: feedPayload({ entries: [nrEntry({ also_collected_count: collected })] }), fetchedAt };
 }
 
-function pageRead(fetchedAt: string): RawDocumentInput {
-  return { endpoint: RELEASE_PAGE_ENDPOINT, payload: releasePagePayload(), fetchedAt };
+function pageRead(fetchedAt: string, tralbum?: unknown): RawDocumentInput {
+  return { endpoint: RELEASE_PAGE_ENDPOINT, payload: releasePagePayload({ tralbum }), fetchedAt };
 }
 
 function sweepRead(fetchedAt: string): RawDocumentInput {
@@ -143,6 +144,26 @@ test("the feed's artist credit wins over a release page's in either fold order, 
   assert.equal(await credit([uncredited, page]), 'Nightgraft');
   assert.equal(await credit([uncredited, page, recredited]), 'Jay Mitta');
   assert.equal(await credit([credited, sweep]), 'Jay Mitta', 'the Sweep states no credit and erases none');
+});
+
+test('a later page corrects the artist credit an earlier one gave, in either fold order, and a rebuild holds the same', async () => {
+  const uncredited = creditedFeedRead('2026-09-01T00:00:00.000Z', null);
+  const first = pageRead('2026-09-02T00:00:00.000Z');
+  const corrected = pageRead('2026-09-03T00:00:00.000Z', { ...tralbumBlob(), artist: 'Nightgraft & Jay Mitta' });
+  const credited = creditedFeedRead('2026-09-01T12:00:00.000Z', 'Jay Mitta');
+  const cases: [string, RawDocumentInput[]][] = [
+    ['Nightgraft & Jay Mitta', [uncredited, first, corrected]],
+    ['Nightgraft & Jay Mitta', [uncredited, corrected, first]],
+    ['Jay Mitta', [uncredited, first, credited, corrected]],
+  ];
+  for (const [credit, reads] of cases) {
+    const { db, close } = await foldEach(reads);
+    const held = async () => (await listStoryRows(db))[0]?.artistCredit;
+    assert.equal(await held(), credit);
+    await rebuild(db);
+    assert.equal(await held(), credit);
+    close();
+  }
 });
 
 test('a pre-order whose feed entry is rewritten as out waits undated for its release page, in either fold order', async () => {
