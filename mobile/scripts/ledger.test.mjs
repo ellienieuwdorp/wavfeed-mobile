@@ -50,6 +50,7 @@ test('a refused tag push fails the CLI, keeps the release record and resumes onl
   assert.equal(git(remote, 'for-each-ref', '--format=%(objectname)', ref), '');
   const recovery = /ledger: resume tag publication only: (.+)/.exec(failed.stderr)?.[1];
   assert.ok(recovery, 'failure must give an executable tag-only recovery command');
+  assert.ok(failed.stderr.includes(git(repo, 'cat-file', '-p', object)), 'the log keeps the record when the checkout goes');
   rmSync(hook);
   git(repo, 'commit', '--quiet', '--allow-empty', '-m', 'New source after release');
   const resumed = spawnSync('sh', ['-c', recovery], { cwd: repo, env, encoding: 'utf8' });
@@ -62,6 +63,14 @@ test('a refused tag push fails the CLI, keeps the release record and resumes onl
   const repeated = cli('publish-tag', name);
   assert.equal(repeated.status, 0, repeated.stderr);
   assert.equal(git(remote, 'rev-parse', ref), object);
+});
+
+test('a tag push that fails once is tried again', (t) => {
+  const { remote, git, cli } = repository(t);
+  writeFileSync(join(remote, 'hooks/pre-receive'), '#!/bin/sh\n[ -e tried ] || { touch tried; exit 1; }\n', { mode: 0o755 });
+  const tagged = cli('tag', 'ios/build-9', 'iOS build 9', `Runtime=${RUNTIME}`);
+  assert.equal(tagged.status, 0, tagged.stderr);
+  assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/tags'), 'refs/tags/ios/build-9');
 });
 
 test('tag publication refuses a different remote annotation even when both tags name the same commit', (t) => {
