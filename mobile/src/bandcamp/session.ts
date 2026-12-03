@@ -279,6 +279,8 @@ export class BandcampSession {
       for (;;) {
         const ticket = this.waiting.find((waiting) => waiting.press) ?? this.waiting[0];
         if (ticket === undefined) return;
+        // Never further off than a gap, or a clock set back would hold every request until it caught up.
+        this.readyAt = Math.min(this.readyAt, Date.now() + PACING_MAX_MS);
         const wait = this.readyAt - Date.now();
         if (!ticket.press && wait > 0) {
           await this.nap(wait);
