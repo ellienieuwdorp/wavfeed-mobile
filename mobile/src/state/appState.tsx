@@ -1,29 +1,28 @@
 /**
  * The one context every screen reads: the open store, the Bandcamp session, the gather state and a version that moves
  * at most every two seconds when the Projection folds, so a screen re-reads its query. `putRaw` and `putRawFoldLater`
- * are the only ways a response outside a gather turn enters the phone: verbatim into raw_documents, then folded
- * (ADR-0004, `land.ts`). `removeStore` deletes the store
- * file and opens a fresh one, remounting everything below. A store that will not open shows the failure screen with
- * "Try again" and "Start over" (REL-4); a long replay shows its progress in place of the app (ARCH-1). A screen's
- * query that throws is reported and rethrown while drawing, for the tab's boundary (ARCH-2).
+ * are the only ways a response outside a gather turn enters the phone (ADR-0004, `land.ts`). `removeStore` opens a
+ * fresh store, remounting everything below. A store that will not open shows the failure screen (REL-4); a long replay
+ * shows its progress in place of the app (ARCH-1). A screen's query that throws is rethrown for the tab's boundary (ARCH-2).
  */
 import { useIsFocused } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { BandcampSession } from '@/bandcamp/session';
+import type { BandcampSession } from '@/bandcamp/session';
 import type { BandcampDocument } from '@/bandcamp/wire';
 import { StoreFailed } from '@/components/Failed';
 import { Replaying } from '@/components/Replaying';
 import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import type { GatherReason } from '@/fetcher/turn';
-import { deleteStoreFile, emptyStore, openStore } from '@/store/schema';
 import type { Tally } from '@/tally/catalogue';
-import { errorReports, reportCode } from '@/tally/errors';
+import { reportCode } from '@/tally/errors';
 import { retireWishlist } from '@/wishlist/membership';
 
-import { loadGatherState, replayAtLaunch } from './gatherSink';
+import { loadGatherState } from './gatherSink';
 import * as land from './land';
+import { bindScreens, runnerDeps, type RunnerDeps, type TallyTrack } from './mountedScreens';
+import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
 export type AppState = {
   readonly db: SQLiteDatabase;
@@ -40,8 +39,6 @@ export type AppState = {
   readonly bindTally: (track: TallyTrack | null) => void;
 };
 
-export type TallyTrack = (tally: Tally) => void;
-
 const AppStateContext = createContext<AppState | null>(null);
 
 /** Stores "Remove everything gathered" has closed, whose reads still racing it fail with nothing to report (ARCH-2). */
@@ -52,12 +49,6 @@ export const INVALIDATE_EVERY_MS = 2_000;
 /** A screen out of view follows the version once it has held still this long, or at once when it comes back into view. */
 export const UNFOCUSED_SETTLE_MS = 10_000;
 
-/** What a gather turn needs from the app state: the store, the session, the two ways it reports back and its Tallies. */
-export type RunnerDeps = Pick<AppState, 'db' | 'session' | 'setGather' | 'invalidate'> & {
-  readonly track: TallyTrack;
-  readonly setStopped: (stopped: boolean) => void;
-};
-
 type Runner = (reason: GatherReason, app: RunnerDeps) => Promise<void>;
 
 export function AppStateProvider({ children, runner }: { children: ReactNode; runner?: Runner }) {
@@ -66,22 +57,19 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   const [stopped, setStopped] = useState(false);
   const shown = useMemo(() => ({ ...gather, stopped }), [gather, stopped]);
   const [version, setVersion] = useState(0);
-  const session = useMemo(() => new BandcampSession(), []);
   const [generation, setGeneration] = useState(0);
   const [failed, setFailed] = useState<{ readonly error: unknown } | null>(null);
   const [replaying, setReplaying] = useState<{ done: number; total: number } | null>(null);
 
   useEffect(() => {
     let alive = true;
-    void openStore().then(
+    void openSharedStore().then(
       async (store) => {
-        errorReports.setSink(store.db);
-        const deps = { db: store.db, setGather, invalidate: () => undefined };
-        await replayAtLaunch(deps, (done, total) => alive && setReplaying({ done, total }));
-        await loadGatherState(deps).catch(() => undefined);
+        await replayOnce(store, (done, total) => alive && setReplaying({ done, total }));
+        await loadGatherState({ db: store, setGather, invalidate: () => undefined }).catch(() => undefined);
         if (!alive) return;
         setReplaying(null);
-        setDb(store.db);
+        setDb(store);
       },
       (error: unknown) => alive && setFailed({ error }),
     );
@@ -133,11 +121,13 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   }, []);
   const track = useCallback((tally: Tally) => tallyTo.current?.(tally), []);
 
+  useEffect(() => bindScreens({ setGather, invalidate, setStopped, track }), [invalidate, track]);
+
   const runGather = useCallback(
     async (reason: GatherReason) => {
-      if (runner && db) await runner(reason, { db, session, setGather, invalidate, track, setStopped });
+      if (runner && db) await runner(reason, runnerDeps(db));
     },
-    [runner, db, session, invalidate, track],
+    [runner, db],
   );
 
   const removeStore = useCallback(async () => {
@@ -145,16 +135,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     await retireWishlist(db);
     removed.add(db);
     setDb(null);
-    errorReports.setSink(null);
-    await db.closeAsync().catch(() => undefined);
-    try {
-      await deleteStoreFile();
-    } catch {
-      // The file would not go (a connection still open): empty every table of a fresh open instead.
-      const { db: fresh } = await openStore();
-      await emptyStore(fresh);
-      await fresh.closeAsync();
-    }
+    await removeSharedStore();
     setGather(EMPTY_GATHER_STATE);
     setStopped(false);
     setGeneration((g) => g + 1);
@@ -167,13 +148,13 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     };
     // A store that fails the same way on every open is deleted and opened empty (review REL-4).
     const startOver = async () => {
-      await deleteStoreFile();
+      await removeSharedStore();
       reopen();
     };
     return <StoreFailed error={failed.error} onRetry={reopen} onStartOver={startOver} />;
   }
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
-  const value: AppState = { db, session, gather: shown, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally };
+  const value: AppState = { db, session: bandcampSession, gather: shown, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally };
   return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
 }
 
