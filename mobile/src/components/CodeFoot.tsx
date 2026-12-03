@@ -86,6 +86,7 @@ export function CodeFoot({ line, code }: { line: CodeLine; code: string }) {
       accessible
       accessibilityLabel={codeSentence(line, code)}
       accessibilityHint={ios ? s.copyCode : undefined}
+      onAccessibilityTap={copyCode}
       accessibilityActions={[{ name: 'activate', label: s.copyCode }]}
       onAccessibilityAction={(e) => {
         if (e.nativeEvent.actionName === 'activate') copyCode();
