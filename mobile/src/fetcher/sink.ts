@@ -25,7 +25,8 @@ export type WalkState = {
   readonly olderThan: number;
   readonly pagesDone: number;
   readonly dedupedRun: number;
-  readonly maxPages: number;
+  /** Read only by an older bundle an update can roll back to, which stops there and measures the fill by it. */
+  readonly maxPages?: number;
   readonly poked: boolean;
   readonly startedAt: number;
   readonly sinceTs: number | null;

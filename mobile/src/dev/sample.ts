@@ -667,10 +667,10 @@ export async function loadSampleData(db: SQLiteDatabase): Promise<void> {
   await writeKv(db, GATHER_KEY, gather);
 }
 
-/** The author's first walk, at 2,960 Stories and back to 15 June 2026. */
+/** A first walk at 2,960 Stories and back to 15 June 2026, of a feed that starts a year before. */
 const WALK_STARTED_AT = 1790701174376;
 const WALK_CURSOR = Date.UTC(2026, 5, 15) / 1000;
-const WALK_FLOOR = 1281827215;
+const WALK_FLOOR = Date.UTC(2025, 5, 15) / 1000;
 export const SAMPLE_WALK_STORIES = 2960;
 
 function day(y: number, m: number, d: number): number {
@@ -692,7 +692,6 @@ export function sampleWalk(): WalkState {
     olderThan: WALK_CURSOR,
     pagesDone: 148,
     dedupedRun: 0,
-    maxPages: 500,
     poked: true,
     startedAt: WALK_STARTED_AT,
     sinceTs: null,
@@ -701,8 +700,7 @@ export function sampleWalk(): WalkState {
     floor: WALK_FLOOR,
     probeOldest: [],
     samples: [
-      { newest: day(2017, 4, 20), oldest: day(2017, 4, 16), count: 20 },
-      { newest: day(2012, 5, 1), oldest: day(2012, 5, 1) - 293 * DAY_S, count: 20 },
+      { newest: day(2025, 11, 20), oldest: day(2025, 11, 19), count: 20 },
       { newest: WALK_FLOOR, oldest: WALK_FLOOR, count: 1 },
     ],
     recent: WALK_RECENT,
