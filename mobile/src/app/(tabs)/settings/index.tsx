@@ -1,9 +1,10 @@
 /**
  * Settings in the order of DESIGN-UI section 11, live on the store: the account card, Bandcamp on this phone with its
- * custody foot, appearance, the usage switch with its sharing code (hidden in a build that can never send and in the
- * Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing everything gathered here
- * (which sends `store_removed` first while sharing is on). Android draws the status as one list item and its actions as
- * Material buttons; a development build adds the store's facts under the version. The Demo has Sign in and no account.
+ * custody foot, keeping up while closed, appearance, the usage switch with its sharing code (hidden in a build that can
+ * never send and in the Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing
+ * everything gathered here (which sends `store_removed` first while sharing is on). Android draws the status as one list
+ * item and its actions as Material buttons; a development build adds the store's facts under the version. The Demo has
+ * Sign in and no account.
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
@@ -15,11 +16,11 @@ import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
 import { CodeFoot } from '@/components/CodeFoot';
 import { Glyph } from '@/components/Glyph';
-import { NativeSwitch } from '@/components/NativeSwitch';
+import { KeepUpSwitch } from '@/components/KeepUpSwitch';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { ButtonRow, Cell, Group, GroupFoot, GroupHead, ListButton } from '@/components/SettingsList';
+import { ButtonRow, Cell, Group, GroupFoot, GroupHead, ListButton, SwitchCell } from '@/components/SettingsList';
 import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
@@ -260,6 +261,8 @@ export default function Settings() {
       )}
       {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
 
+      {hasSignOut ? <KeepUpSwitch /> : null}
+
       <GroupHead label={s.appearanceHead} />
       {ios ? (
         <Group>
@@ -273,14 +276,7 @@ export default function Settings() {
         <>
           <GroupHead label={s.usageHead} />
           <Group>
-            <Cell
-              title={s.share}
-              trailing={<NativeSwitch value={sharingOn} onChange={setSharing} label={s.share} />}
-              ownsFocus={ios}
-              role={ios ? undefined : 'switch'}
-              checked={ios ? undefined : sharingOn}
-              onPress={ios ? undefined : () => setSharing(!sharingOn)}
-            />
+            <SwitchCell title={s.share} value={sharingOn} onChange={setSharing} />
           </Group>
           {usageFoot}
         </>
