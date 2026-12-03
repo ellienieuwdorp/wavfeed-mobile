@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.." || exit 1
 PORT=8082
 LOG=/tmp/wavfeed-sim-metro.log
 SHOTS="$PWD/dev/shots"
-BUNDLE="http://localhost:$PORT/node_modules/expo-router/entry.bundle?platform=ios&dev=true&hot=false&lazy=false&transform.routerRoot=src%2Fapp"
+BUNDLE="http://localhost:$PORT/src/entry.ts.bundle?platform=ios&dev=true&hot=false&lazy=false&transform.routerRoot=src%2Fapp"
 # WAVFEED_SIM_CLIENT=dev sends serve, open, play and reload to the dev build (`build`) instead of Expo Go.
 if [ "${WAVFEED_SIM_CLIENT:-go}" = dev ]; then
   APP=com.wavfeed.app; LAUNCH="wavfeed://expo-development-client/?url=http%3A%2F%2Flocalhost%3A$PORT"; LINK=wavfeed://
