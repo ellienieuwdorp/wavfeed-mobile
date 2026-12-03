@@ -49,15 +49,21 @@ export type BatchBody = {
   readonly errors: readonly ErrorReport[];
 };
 
-/** A row as the outbox hands it out: its `body` is the stored JSON of one `TallyWire` or one `ErrorReport`. */
+/** A row as the outbox hands it out: its `body` is the stored JSON of one `TallyWire`, or of one `ErrorReport` with the `ctx` that wrote it. */
 export type OutboxRow = { readonly seq: number; readonly kind: 'tally' | 'error'; readonly body: string };
 
 export function batchBody(envelope: Envelope, rows: readonly OutboxRow[]): BatchBody {
   const tallies: TallyWire[] = [];
   const errors: ErrorReport[] = [];
+  let ctx = envelope.ctx;
   for (const row of rows) {
     if (row.kind === 'tally') tallies.push(JSON.parse(row.body) as TallyWire);
-    else errors.push(JSON.parse(row.body) as ErrorReport);
+    else {
+      const { ctx: wrote, ...report } = JSON.parse(row.body) as ErrorReport & { readonly ctx?: TallyContext };
+      errors.push(report);
+      // The key answers for the sender's env, and the sender built this body.
+      if (wrote !== undefined) ctx = { ...wrote, env: envelope.ctx.env, schema: envelope.ctx.schema };
+    }
   }
   return {
     v: WIRE.version,
@@ -65,7 +71,7 @@ export function batchBody(envelope: Envelope, rows: readonly OutboxRow[]): Batch
     install: envelope.install,
     batch: envelope.batch,
     sent_at: envelope.sentAt,
-    ctx: envelope.ctx,
+    ctx,
     tallies,
     errors,
   };

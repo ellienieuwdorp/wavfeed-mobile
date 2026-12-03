@@ -16,6 +16,7 @@ import { readStoredIdentity } from '@/state/gatherSink';
 
 import { APP } from './appFacts';
 import type { Tally } from './catalogue';
+import { errorReports } from './errors';
 import { clearForegroundMarker, lifeStep, NEW_LIFE, setForegroundMarker, takeEndedUnexpectedly, type Life } from './lifecycle';
 import { enqueueTally, readSharing, turnSharingOff, turnSharingOn } from './outbox';
 import { fetchPost, FLUSH_EVERY_MS, REMOVE_FLUSH_MS, Sender } from './send';
@@ -33,6 +34,7 @@ const BUILD: BuildFacts = {
 const ENV = sendEnv(BUILD);
 
 const CTX = ENV === null ? null : buildContext(APP, ENV);
+if (CTX !== null) errorReports.setContext(CTX);
 
 function onPhase(changed: () => void): () => void {
   const subscription = AppState.addEventListener('change', changed);
