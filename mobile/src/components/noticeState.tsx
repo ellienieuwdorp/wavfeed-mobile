@@ -24,9 +24,10 @@ import { usePlayer } from './player/playerState';
 
 /**
  * A null `code` is a confirmation of the Fan's own swipe (Android's snackbar): its press already
- * makes its Tally, so the line makes none, it leaves after four seconds and its action dismisses it.
+ * makes its Tally, so the line makes none, it leaves after four seconds and its action dismisses it. `unreachable` makes
+ * none either: the turn's `gather_finished` names it.
  */
-export type NoticeLine = { code: TallyProps<'notice_shown'>['code'] | null; text: string; action?: { label: string; onPress: () => void } };
+export type NoticeLine = { code: TallyProps<'notice_shown'>['code'] | 'unreachable' | null; text: string; action?: { label: string; onPress: () => void } };
 
 export type Notices = { notice: NoticeLine | null; show: (line: NoticeLine) => void; dismiss: () => void };
 
@@ -85,7 +86,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       const lifetime = noticeLifetime(reading.current, next.code === null);
       if (lifetime !== null) timer.current = setTimeout(() => setLine(null), lifetime);
       speakLine(next.text);
-      if (next.code !== null) track({ name: 'notice_shown', props: { code: next.code } });
+      if (next.code !== null && next.code !== 'unreachable') track({ name: 'notice_shown', props: { code: next.code } });
     },
     [track],
   );
