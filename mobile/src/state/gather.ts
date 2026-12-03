@@ -85,6 +85,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
   const endedAt = Date.now();
   const after = await sink.readGatherState();
   app.setStopped(chainStopped(end, after.pausedReason));
+  await leaveWalk(app);
   const counts = await readChainCounts(app.db, new Date(startedAt));
   const facts: ChainFacts = {
     reason,
@@ -98,6 +99,15 @@ async function runChain(reason: GatherReason, app: RunnerDeps): Promise<void> {
     sweepBreakerOpened: bandDetailsBreaker.openings > openingsAtStart,
   };
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
+}
+
+/** With the app in front and no turn to come, the views stop waiting for the held walk; the next open resumes any other. */
+async function leaveWalk(app: Pick<AppState, 'db' | 'setGather' | 'invalidate'>): Promise<void> {
+  const sink = createGatherSink(app);
+  const walk = await sink.readWalk();
+  if (walk === null || NativeAppState.currentState !== 'active') return;
+  await sink.patchGatherState({ walkStoppedAt: walk.olderThan });
+  app.invalidate();
 }
 
 type ChainEnd = Pick<ChainFacts, 'last' | 'turns' | 'retries'> & { readonly cut: boolean; readonly stalled: boolean };
@@ -178,8 +188,15 @@ export function turnRunning(): Promise<TurnSummary> | null {
 
 /** Mounted once under the app state; renders nothing. */
 export function GatherSchedule() {
-  const { db, runGather, gather } = useAppState();
-  const due = useCallback((now: number) => readDue(db, now), [db]);
+  const { db, runGather, gather, setGather, invalidate } = useAppState();
+  const due = useCallback(
+    async (now: number) => {
+      const answer = await readDue(db, now);
+      if (answer === 'no') await leaveWalk({ db, setGather, invalidate });
+      return answer;
+    },
+    [db, setGather, invalidate],
+  );
   useGatherSchedule(runGather, due);
   // iOS suspends a locked phone, so the screen stays on while a turn runs and the first walk is still pending.
   const busy = gather.phase !== 'idle';

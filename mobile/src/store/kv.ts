@@ -13,6 +13,8 @@ export type StoredIdentity = {
 };
 
 export const IDENTITY_KEY = 'identity';
+export const WALK_KEY = 'walk';
+export const GATHER_KEY = 'gather';
 
 export async function readKv<T>(db: SQLiteDatabase, key: string): Promise<T | null> {
   const row = await db.getFirstAsync<{ value: string }>('select value from kv where key = ?', [key]);

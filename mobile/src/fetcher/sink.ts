@@ -63,6 +63,8 @@ export type GatherState = {
   readonly lastTurnAt: number | null;
   readonly lastSuccessAt: number | null;
   readonly initialWalkDone: boolean;
+  /** The held walk's cursor when no turn was left to move it; the next page moves the cursor off it. */
+  readonly walkStoppedAt: number | null;
   readonly storiesSoFar: number;
   readonly phase: GatherPhase;
   readonly newestStoryDate: number | null;
@@ -85,6 +87,7 @@ export const EMPTY_GATHER_STATE: GatherState = {
   lastTurnAt: null,
   lastSuccessAt: null,
   initialWalkDone: false,
+  walkStoppedAt: null,
   storiesSoFar: 0,
   phase: 'idle',
   newestStoryDate: null,
