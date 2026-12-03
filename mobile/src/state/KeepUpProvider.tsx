@@ -1,0 +1,61 @@
+/** The switch as the screens read it, asking for wakes or stopping them as what it says and who is signed in change. */
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+
+import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { writeKv } from '@/store/kv';
+
+import { useAppState } from './appState';
+import { KEEP_UP_KEY, keepsUp, readKeepUp, wakesWanted } from './keepUp';
+import { startWakes, stopWakes } from './wakes';
+
+export type KeepUp = {
+  /** Null before an answer, undefined until the store has been read. */
+  readonly answer: boolean | null | undefined;
+  readonly on: boolean;
+  readonly setOn: (on: boolean) => void;
+};
+
+const KeepUpContext = createContext<KeepUp | null>(null);
+
+/** Each start or stop waits for the one before, so the last one asked for holds. */
+let settled: Promise<void> = Promise.resolve();
+
+function wakes(wanted: boolean): void {
+  settled = settled.then(wanted ? startWakes : stopWakes).catch((error: unknown) => {
+    console.warn('wakes did not change:', error instanceof Error ? error.message : String(error));
+  });
+}
+
+export function KeepUpProvider({ children }: { children: ReactNode }) {
+  const { db, gather } = useAppState();
+  const [answer, setAnswer] = useState<boolean | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    readKeepUp(db).then((held) => alive && setAnswer(held), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [db]);
+
+  const on = answer !== undefined && keepsUp(answer);
+  const wanted = answer === undefined ? null : wakesWanted(answer, gather);
+  useEffect(() => {
+    if (wanted !== null && !SAMPLE_MODE) wakes(wanted);
+  }, [wanted]);
+
+  const setOn = useCallback(
+    (next: boolean) => {
+      setAnswer(next);
+      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(!next));
+    },
+    [db],
+  );
+  const value = useMemo(() => ({ answer, on, setOn }), [answer, on, setOn]);
+  return <KeepUpContext.Provider value={value}>{children}</KeepUpContext.Provider>;
+}
+
+export function useKeepUp(): KeepUp {
+  const held = useContext(KeepUpContext);
+  if (!held) throw new Error('useKeepUp needs a KeepUpProvider above it');
+  return held;
+}
