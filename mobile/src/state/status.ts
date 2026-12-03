@@ -5,12 +5,13 @@
  * state a view with no rows draws. The first walk counts as running between turns until it finishes or Bandcamp pauses
  * it; only a turn in flight moves the sweep. The Demo says it is a sample in the header line instead.
  */
-import { backTo, soFar, updatedAgo, copy } from '@/copy';
+import { backTo, soFar, unreachedSince, updatedAgo, copy } from '@/copy';
 import { isDemoFan } from '@/demo/fan';
 import { useNow } from '@/lib/useNow';
 
 import { useAppState, useLiveQuery } from './appState';
 import { readStoredIdentity, readStoredWalk } from './gatherSink';
+import { unreached } from './standing';
 import { forwardOnly, walkProgress } from './walkProgress';
 
 export type CatchUpLine = {
@@ -29,6 +30,7 @@ export type GatherStatus = {
   readonly catchingUp: boolean;
   /** The quiet line under each large title. */
   readonly header: string | null;
+  readonly unreached: boolean;
   readonly catchUp: CatchUpLine | null;
 };
 
@@ -59,6 +61,6 @@ export function useGatherStatus(): GatherStatus {
   let header: string | null = null;
   if (isDemoFan(gather.identity?.fanId)) header = copy.demo.header;
   else if (catchingUp) header = gather.pausedReason === null ? (gather.stopped ? copy.catchUp.stopped : copy.catchUp.keepOpen) : null;
-  else if (gather.lastSuccessAt !== null) header = updatedAgo(gather.lastSuccessAt, now);
-  return { loaded: held !== null, hasIdentity, catchingUp, header, catchUp };
+  else if (gather.lastSuccessAt !== null) header = (unreached(gather) ? unreachedSince : updatedAgo)(gather.lastSuccessAt, now);
+  return { loaded: held !== null, hasIdentity, catchingUp, header, unreached: unreached(gather), catchUp };
 }

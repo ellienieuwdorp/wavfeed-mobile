@@ -144,11 +144,12 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     // Settings mid-chain ends it too, before the next probe can turn it into Bandcamp's.
     if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app.db)))) return ran(true);
     const before = await walkSpot(app.db);
+    const startedAt = Date.now();
     running = runGatherTurn(app.session, sink, {
       now: Date.now, reason, signal, budgetMs: BUDGET_MS[reason],
       // A manual pull retries due lists once; continuing its feed walk retains the attempt gate.
       bypassListAttemptGate: reason === 'refresh' && turn === 0,
-    }).finally(() => {
+    }).then((summary) => noteUnreached(sink, summary, startedAt)).finally(() => {
       running = null;
     });
     const summary = await running;
@@ -174,6 +175,19 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     }
     if (summary.outcome !== 'out_of_budget' || !summary.walkPending) return ran();
   }
+}
+
+let putAwayAt = 0;
+NativeAppState.addEventListener('change', (next) => {
+  if (next === 'background') putAwayAt = Date.now();
+});
+
+/** The OS cuts the requests of an app put away mid-turn, so that turn going unanswered says nothing about Bandcamp. */
+async function noteUnreached(sink: GatherSink, summary: TurnSummary, startedAt: number): Promise<TurnSummary> {
+  // A store error names no step, and an answer has a status.
+  const unanswered = summary.outcome === 'failed' && summary.failedStep !== null && summary.status === null;
+  if (!unanswered || putAwayAt < startedAt) await sink.patchGatherState({ unreachedAt: unanswered ? Date.now() : null });
+  return summary;
 }
 
 /** The stored walk's page count and depth probe bounds as one comparable key, or null while no walk is held. A poll that starts over moves its cursor alone. */

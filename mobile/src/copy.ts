@@ -278,6 +278,11 @@ export function updatedAgo(at: number, now: Date): string {
   return `Updated ${agoPhrase(at, now)}`;
 }
 
+/** "Couldn't reach Bandcamp · updated 2 hours ago", in its place after a turn Bandcamp never answered. */
+export function unreachedSince(at: number, now: Date): string {
+  return joinMiddot([copy.notice.unreachable, `updated ${agoPhrase(at, now)}`]);
+}
+
 export function soFar(count: number): string {
   return `${new Intl.NumberFormat().format(count)} so far`;
 }
@@ -554,6 +559,7 @@ export const copy = {
   notice: {
     signedOut: `Bandcamp signed you out on ${thisDevice}, so your feed has stopped updating.`,
     signInAgain: 'Sign in again',
+    unreachable: "Couldn't reach Bandcamp",
     dismiss: 'Dismiss',
   },
   /** The store build banner: build numbers, never "version". */
