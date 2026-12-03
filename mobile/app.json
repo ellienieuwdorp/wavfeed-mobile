@@ -38,6 +38,11 @@
     },
     "android": {
       "package": "com.wavfeed.app",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#fafbfc",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
