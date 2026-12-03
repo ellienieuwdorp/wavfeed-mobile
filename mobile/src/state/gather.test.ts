@@ -214,6 +214,16 @@ test('a chain whose turns fail unanswered stops with the walk pending, and the n
   assert.equal(stopped(), 'stopped:false');
 });
 
+test('a caught-up chain whose feed stays unreachable ends after its retries, though each turn starts its poll over', async () => {
+  feed = feed.slice(0, PAGE_SIZE);
+  await gather();
+  turns = 0;
+  // Past twenty turns the feed answers, so a chain that lost its limit still ends here.
+  feedPage = (olderThan) => (turns > 20 ? servedPage(olderThan) : { kind: 'unreachable' });
+  await gather('refresh');
+  assert.equal(turns, 1 + FAILED_RETRIES);
+});
+
 test('a failed turn uses a retry only until a turn moves the walk again', async () => {
   let asked = 0;
   feedPage = (olderThan) => ((asked += 1) % 15 === 0 ? { kind: 'unreachable' } : servedPage(olderThan));

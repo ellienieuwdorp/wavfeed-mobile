@@ -41,6 +41,29 @@ describe('the probe', () => {
   });
 });
 
+describe('a turn the phone was offline for', () => {
+  test('leaves the next one due when no probe was answered', async () => {
+    await turn();
+    const { lastTurnAt } = rig.gather;
+    rig.clock += 3_600_000;
+    rig.probe = { kind: 'unreachable' };
+    await turn();
+    assert.equal(rig.gather.lastTurnAt, lastTurnAt);
+  });
+
+  test('hands the next poll no old cursor, so it finds what was published since', async () => {
+    rig.feed = stories(3, 1000);
+    await turn();
+    rig.refuseFeed = () => ({ kind: 'unreachable' });
+    await turn();
+    rig.refuseFeed = () => null;
+    rig.clock += 8 * 3_600_000;
+    rig.feed = [...rig.feed, { itemId: 2000, at: Math.floor(rig.clock / 1000) - 3600 }];
+    assert.equal((await turn(600_000, 'refresh')).outcome, 'done');
+    assert.equal(await storyCount(), 4);
+  });
+});
+
 describe('a feed page Bandcamp fails', () => {
   test('fails the turn with its status, and keeps the status beside the failure until a probe answers again', async () => {
     rig.feed = stories(3, 1000);
