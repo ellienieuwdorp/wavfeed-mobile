@@ -5,7 +5,9 @@
 import { deleteDatabaseAsync, openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
 import { BUSY_TIMEOUT_MS } from './foldLock';
+import { writeKv } from './kv';
 import { migrate } from './migrations';
+import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from './projection';
 
 export type Store = { readonly db: SQLiteDatabase };
 
@@ -54,10 +56,11 @@ function storeFileMissing(error: unknown): boolean {
   return code === 'E_SQLITE_DELETE_DATABASE' && typeof message === 'string' && /\bDatabaseNotFoundException\b| not found$/m.test(message);
 }
 
-/** "Remove everything gathered" when the file will not go: every table emptied but the migration record. */
+/** Every table emptied but the migration record. The Projection of nothing is this version's, so no rebuild is due. */
 export async function emptyStore(db: SQLiteDatabase): Promise<void> {
   const tables = await db.getAllAsync<{ name: string }>(
     "select name from sqlite_master where type = 'table' and name not in ('schema_migrations') and name not like 'sqlite_%'",
   );
   for (const { name } of tables) await db.execAsync(`delete from "${name}"`);
+  await writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION);
 }
