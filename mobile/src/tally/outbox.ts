@@ -15,7 +15,7 @@ import { IDENTITY_KEY, readKv } from '@/store/kv';
 import { WIRE, type Tally } from './catalogue';
 import type { ErrorReport } from './errorReport';
 import { countBucket, type Sharing } from './tally';
-import { tallyWire, type OutboxRow, type TallyAt } from './wire';
+import { tallyWire, type OutboxRow, type TallyAt, type TallyContext } from './wire';
 
 export const SHARING_KEY = 'tally_sharing';
 export const DROPPED_KEY = 'tally_dropped';
@@ -126,8 +126,8 @@ export async function countQueued(db: SQLiteDatabase): Promise<number> {
   return (await db.getFirstAsync<{ n: number }>('select count(*) as n from tally_outbox'))?.n ?? 0;
 }
 
-/** Error Reports written so far in this launch, held by the caller for the life of the process. */
-export type Launch = { errorsWritten: number };
+/** Error Reports written so far in this launch and the app copy writing them, held by the caller for the life of the process. */
+export type Launch = { errorsWritten: number; ctx?: TallyContext };
 
 /** The one call an Error Report's synchronous write makes on the store. */
 export type ErrorSink = Pick<SQLiteDatabase, 'runSync'>;
@@ -140,7 +140,7 @@ export function enqueueErrorSync(db: ErrorSink, launch: Launch, report: ErrorRep
       ? db.runSync(
           `insert into tally_outbox (kind, body, created_at) select 'error', ?, ? where ${SHARING_ON}
              and (select count(*) from tally_outbox where kind = 'error') < ?`,
-          [JSON.stringify(report), report.t, MAX_ERROR_ROWS],
+          [JSON.stringify({ ...report, ctx: launch.ctx }), report.t, MAX_ERROR_ROWS],
         )
       : { changes: 0 };
     if (changes === 1) {
@@ -156,6 +156,9 @@ export function enqueueErrorSync(db: ErrorSink, launch: Launch, report: ErrorRep
 
 export type OutboxBatch = { readonly batch: string; readonly rows: readonly OutboxRow[] };
 
+/** The app copy a report was written by, null for the one sending (?5) and for a row that names none. */
+const OTHER_CTX = `nullif(json_extract(body, '$.ctx'), ?5)`;
+
 const STAMP = `
   update tally_outbox set batch = ?1 where seq in (
     select seq from (
@@ -163,16 +166,18 @@ const STAMP = `
         row_number() over (order by seq) as n,
         sum(kind = 'error') over (order by seq) as errors,
         sum(length(cast(body as blob))) over (order by seq) as bytes
-      from tally_outbox where batch is null
+      from tally_outbox where batch is null and ${OTHER_CTX} is (
+        select ${OTHER_CTX} from tally_outbox where batch is null order by ${OTHER_CTX} is null, seq limit 1)
     ) where n = 1 or (n <= ?2 and errors <= ?3 and bytes <= ?4)
   )`;
 
 /**
  * The batch to send: rows already stamped by a send that got no answer go again under the same id, so the Worker's
  * guard makes the retry idempotent; otherwise the oldest rows are stamped with `newId()`, as many as the Worker takes.
- * Rows past the age cap are dropped first. Null when nothing is queued.
+ * Rows past the age cap are dropped first. Null when nothing is queued. A batch has one `ctx`, so reports written before
+ * an update go out apart, and first.
  */
-export async function takeBatch(db: SQLiteDatabase, newId: () => string, now: number): Promise<OutboxBatch | null> {
+export async function takeBatch(db: SQLiteDatabase, newId: () => string, now: number, ctx?: TallyContext): Promise<OutboxBatch | null> {
   const old = await db.runAsync('delete from tally_outbox where created_at < ?', [now - MAX_AGE_MS]);
   await bump(db, 'old', old.changes);
   const held = await db.getFirstAsync<{ batch: string }>(
@@ -181,7 +186,7 @@ export async function takeBatch(db: SQLiteDatabase, newId: () => string, now: nu
   let batch = held?.batch ?? null;
   if (batch === null) {
     batch = newId();
-    const { changes } = await db.runAsync(STAMP, [batch, WIRE.maxTallies, WIRE.maxErrors, BATCH_BYTES]);
+    const { changes } = await db.runAsync(STAMP, [batch, WIRE.maxTallies, WIRE.maxErrors, BATCH_BYTES, ctx === undefined ? null : JSON.stringify(ctx)]);
     if (changes === 0) return null;
   }
   const rows = await db.getAllAsync<OutboxRow>(

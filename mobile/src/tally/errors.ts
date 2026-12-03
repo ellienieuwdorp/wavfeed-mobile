@@ -14,6 +14,7 @@ import { foldHoldsLock, onFoldLockFree } from '@/store/foldLock';
 import type { ErrorCode, ErrorSource, Screen } from './catalogue';
 import { buildErrorReport, type ErrorReport, type ReportAt } from './errorReport';
 import { enqueueErrorSync, MAX_ERRORS_PER_LAUNCH, type ErrorSink, type Launch } from './outbox';
+import type { TallyContext } from './wire';
 
 export type ErrorReports = {
   /** Never throws, since every caller is on its way to something that must still run. */
@@ -26,6 +27,8 @@ export type ErrorReports = {
   /** The open store, or null while it is being removed; the reports waiting for it are written or dropped with it. */
   readonly setSink: (db: ErrorSink | null) => void;
   readonly setScreen: (screen: Screen) => void;
+  /** The running app copy, which a report names however late it is sent. */
+  readonly setContext: (ctx: TallyContext) => void;
 };
 
 export function createErrorReports(now: () => number): ErrorReports {
@@ -76,6 +79,9 @@ export function createErrorReports(now: () => number): ErrorReports {
     },
     setScreen(next) {
       screen = next;
+    },
+    setContext(ctx) {
+      launch.ctx = ctx;
     },
   };
 }
