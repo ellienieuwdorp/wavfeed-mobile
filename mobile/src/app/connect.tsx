@@ -7,6 +7,7 @@
  * "Sign in again" that loads the form afresh. The sample bundle never opens the login page (ADR-0001). Each visit counts its door
  * (`connect_opened`) and ends in one `sign_in_finished` (`src/tally/actions.ts`).
  */
+import { openURL } from 'expo-linking';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, View } from 'react-native';
@@ -100,6 +101,8 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
   const probing = useRef(false);
   // A page that settles while a probe runs asks once more after it, so the landing behind a detour is never dropped.
   const again = useRef(false);
+  // A page the sheet did not load opens in the browser once the probe finds nobody signed in.
+  const leaving = useRef<string | null>(null);
   // A probe outlives a Cancel: once the sheet is gone it neither asks again nor closes, since a second router.back()
   // would pop the screen under the sheet. A Fan it finds is still written, as the session is already in the jar.
   const mounted = useRef(true);
@@ -125,6 +128,8 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
     try {
       const probe = await app.session.probeIdentity();
       if (probe.kind === 'logged_out') {
+        if (leaving.current !== null && mounted.current) openURL(leaving.current).catch(() => undefined);
+        leaving.current = null;
         // A page past the form with no Fan behind it, such as Bandcamp's check by email: its link approves this phone
         // from outside the sheet, and only a second pass through the form puts the session in the jar.
         setLine({ text: copy.connect.emailCheck, label: copy.connect.signInAgain, retry: retry(() => setPage((n) => n + 1)) });
@@ -192,6 +197,9 @@ function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
         <SignInWebView
           key={page}
           onMaybeSignedIn={() => void onMaybeSignedIn()}
+          onLeave={(url) => {
+            leaving.current = url;
+          }}
           onError={(failure) => {
             visit.fail(failure);
             setLine({ text: copy.connect.pageFailed, retry: retry(() => setPage((n) => n + 1)) });
