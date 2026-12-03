@@ -10,7 +10,7 @@ import { WebView } from 'react-native-webview';
 
 import { useTokens } from '@/theme/tokens';
 
-import { probeGate, type ProbeGate } from './signInProbe';
+import { loadsInSheet, probeGate, type ProbeGate } from './signInProbe';
 
 export const BANDCAMP_LOGIN_URL = 'https://bandcamp.com/login';
 export const BANDCAMP_LOGOUT_URL = 'https://bandcamp.com/logout';
@@ -19,13 +19,15 @@ export const BANDCAMP_LOGOUT_URL = 'https://bandcamp.com/logout';
 export type SignInFailure = 'page_failed';
 
 type SignInProps = {
-  /** Called once for each page that settles anywhere but `/login`. */
+  /** Called once for each page that settles anywhere but `/login`, and after `onLeave`. */
   readonly onMaybeSignedIn: () => void;
+  /** Called with a page the sheet does not load. */
+  readonly onLeave: (url: string) => void;
   /** Called when a load fails below HTTP (offline, no DNS, TLS); redirects the WebView cancels do not count. */
   readonly onError: (failure: SignInFailure) => void;
 };
 
-export function SignInWebView({ onMaybeSignedIn, onError }: SignInProps) {
+export function SignInWebView({ onMaybeSignedIn, onLeave, onError }: SignInProps) {
   const { c } = useTokens();
   const latest = useRef(onMaybeSignedIn);
   useEffect(() => {
@@ -50,6 +52,14 @@ export function SignInWebView({ onMaybeSignedIn, onError }: SignInProps) {
       thirdPartyCookiesEnabled
       onContentProcessDidTerminate={() => setLoad((n) => n + 1)}
       onRenderProcessGone={() => setLoad((n) => n + 1)}
+      onShouldStartLoadWithRequest={(request) => {
+        const loads = loadsInSheet(request);
+        if (!loads) {
+          onLeave(request.url);
+          gate.current?.refused();
+        }
+        return loads;
+      }}
       onNavigationStateChange={(state) => gate.current?.navigated(state)}
       onError={() => onError('page_failed')}
       // The library's error view prints the platform's error domain, code and text; the caller's line speaks instead.
