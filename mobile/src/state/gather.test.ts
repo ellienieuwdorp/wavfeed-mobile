@@ -236,6 +236,21 @@ test('a sign-out from Settings mid-chain ends the chain before the next probe an
   assert.equal(stopped(), 'stopped:false');
 });
 
+test('a sign-out from Settings during a turn stays one when Bandcamp then answers that turn as signed out', async () => {
+  feedPage = async () => {
+    if (identity.kind === 'ok') {
+      identity = { kind: 'logged_out' };
+      await patchGather(app(), { pausedReason: 'not_connected' });
+    }
+    return { kind: 'error', status: 400 };
+  };
+  await gather();
+  assert.equal((await readKv<GatherState>(db, GATHER_KEY))?.pausedReason, 'not_connected');
+  const before = turns;
+  await gather();
+  assert.equal(turns, before, 'no later turn probes for a Fan who signed out');
+});
+
 test('a store holding the Demo runs no turn, so no probe can call it signed out', async () => {
   await loadDemo(db, START);
   identity = { kind: 'logged_out' };
