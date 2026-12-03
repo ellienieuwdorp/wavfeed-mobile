@@ -35,7 +35,7 @@ const native = new Map([
     export const useState = (initial) => [initial, () => {}];`],
   ['react/jsx-runtime', `export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx;`],
   ['react-native', `export const Platform = { get OS() { return globalThis.__bannerFixture.platform; } };
-    export const Pressable = 'Pressable'; export const View = 'View'; export const AppState = {}; export const LayoutAnimation = {};`],
+    export const Pressable = 'Pressable'; export const View = 'View'; export const AppState = {};`],
   ['expo-application', `export const nativeBuildVersion = '3';`],
   ['expo-updates', `export const runtimeVersion = '${OLD}'; export const isEnabled = true;
     export const channel = globalThis.__bannerFixture.channel;`],
@@ -48,7 +48,6 @@ const native = new Map([
     export const getContentUriAsync = async () => 'content://wavfeed/cache/wavfeed-10.apk';
     export const deleteAsync = async () => {};`],
   ['expo-intent-launcher', `export async function startActivityAsync(action, params) { globalThis.__bannerFixture.intents.push({ action, params }); }`],
-  ['@/player/motion', `export const useReduceMotion = () => false;`],
   ['@/state/appState', `export const useAppState = () => ({ db: {} });`],
   ['@/store/kv', `export const readKv = async () => null; export const writeKv = async () => {};`],
   ['@/theme/tokens', `export const useTokens = () => ({ c: {} }); export const type = {}; export const ripple = () => ({}); export const pressedOpacity = () => 1;`],

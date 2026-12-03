@@ -1,25 +1,20 @@
 /**
- * The store build banner: a card under each view's header when only
- * TestFlight or Google Play can bring this install up to date. It draws from the last `store-builds.json` answer kept
- * in `kv`, recomputed with `verdictOf` at mount, so it arrives with the rows; a fresh answer that differs waits for the
- * next launch or return to the app, except an install's first, which animates in at once. One read per launch and per
- * return after six hours, shared by every banner through a module store. It hides on the collection tabs until a newer
- * build is named; Settings keeps it. A store build's card opens TestFlight or Play; a website APK's downloads and
- * installs the next APK, or opens the download where the binary cannot install. Only builds
- * with updates enabled and a channel `distributionOf` knows check; a development bundle has neither.
+ * The store build banner: a card under each view's header when only a new build can bring this install up to date. It
+ * draws from the last `store-builds.json` answer kept in `kv`, so it arrives with the rows; a fresh answer that differs
+ * waits for the next launch or return to the app, except an install's first, which shows at once. Hidden on the
+ * collection tabs, it stays hidden until a newer build is named; Settings keeps it.
  */
 import * as Application from 'expo-application';
 import { openURL } from 'expo-linking';
 import * as Updates from 'expo-updates';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { AppState, LayoutAnimation, Platform, Pressable, View } from 'react-native';
+import { AppState, Platform, Pressable, View } from 'react-native';
 
 import { copy } from '@/copy';
 import { canInstall, downloadAndInstall } from '@/lib/apkInstall';
 import { listeners } from '@/lib/listeners';
 import { distributionOf, newerBuild, readStoreBuilds, STORE_URLS, type Installed, type NewerBuild } from '@/lib/storeBuild';
-import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
 import { readKv, writeKv } from '@/store/kv';
 import { pressedOpacity, ripple, type, useTokens } from '@/theme/tokens';
@@ -46,13 +41,11 @@ let shown: Shown | null = null;
 let pending: unknown = null;
 let started = false;
 let checkedAt = 0;
-let animate = true;
 /** The store the hook last handed over: "Remove everything gathered" opens a new one under the same banners. */
 let latestDb: SQLiteDatabase | null = null;
 const { subscribe, notify } = listeners();
 
-function set(next: Shown, animated: boolean): void {
-  if (animated && animate) LayoutAnimation.configureNext(LayoutAnimation.create(200, 'easeInEaseOut', 'opacity'));
+function set(next: Shown): void {
   shown = next;
   notify();
 }
@@ -64,7 +57,7 @@ async function check(db: () => SQLiteDatabase, first: boolean): Promise<void> {
   const fresh = await readStoreBuilds();
   if (fresh === null) return;
   await writeKv(db(), ANSWER_KEY, fresh).catch(() => undefined);
-  if (first) set({ answer: fresh, hidden: shown?.hidden ?? null }, true);
+  if (first) set({ answer: fresh, hidden: shown?.hidden ?? null });
   else pending = same(fresh, shown?.answer) ? null : fresh;
 }
 
@@ -72,10 +65,10 @@ async function check(db: () => SQLiteDatabase, first: boolean): Promise<void> {
 async function start(db: () => SQLiteDatabase): Promise<void> {
   started = true;
   const [answer, hidden] = await Promise.all([readKv<unknown>(db(), ANSWER_KEY), readKv<number>(db(), HIDDEN_KEY)]).catch(() => [null, null] as const);
-  set({ answer, hidden }, false);
+  set({ answer, hidden });
   AppState.addEventListener('change', (next) => {
     if (next !== 'active') return;
-    if (pending !== null && shown !== null) set({ ...shown, answer: pending }, true);
+    if (pending !== null && shown !== null) set({ ...shown, answer: pending });
     pending = null;
     if (Date.now() - checkedAt > RECHECK_MS) void check(db, false);
   });
@@ -87,11 +80,7 @@ const read = () => shown;
 /** `hideable` is false in Settings, where a hidden banner shows again. */
 export function UpdateBanner({ hideable }: { hideable: boolean }) {
   const { db } = useAppState();
-  const reduceMotion = useReduceMotion();
   const state = useSyncExternalStore(subscribe, read);
-  useEffect(() => {
-    animate = !reduceMotion;
-  }, [reduceMotion]);
   useEffect(() => {
     latestDb = db;
     if (ENABLED && !started) void start(() => latestDb ?? db);
@@ -138,7 +127,7 @@ function Card({ newer, hideable, db }: { newer: NewerBuild; hideable: boolean; d
     setOutcome('openFailed');
   };
   const hide = () => {
-    if (shown !== null) set({ ...shown, hidden: build }, true);
+    if (shown !== null) set({ ...shown, hidden: build });
     void writeKv(db, HIDDEN_KEY, build).catch(() => undefined);
   };
   return (
