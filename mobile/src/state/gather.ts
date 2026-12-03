@@ -116,6 +116,19 @@ export function chainStopped(end: ChainEnd, pausedReason: PausedReason | null): 
   return end.stalled || (end.last.outcome === 'failed' && end.last.status === null);
 }
 
+/**
+ * How many turns Bandcamp failed at the same step, with the same status and the walk at the same spot, this one
+ * included. Counted in the store, since a status ends its chain.
+ */
+async function failedAlike(sink: GatherSink, { status, failedStep, walkPending }: TurnSummary, spot: string | null): Promise<number> {
+  if (status === null || !walkPending) return 0;
+  const way = `${failedStep}:${status}:${spot}`;
+  const held = (await sink.readGatherState()).walkFailure;
+  const turns = held?.way === way ? held.turns + 1 : 1;
+  await sink.patchGatherState({ walkFailure: { way, turns } });
+  return turns;
+}
+
 /** The chain's turns, with the last one's summary and the failed-turn retries it spent; null only if none ran. */
 async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink, signal?: AbortSignal): Promise<ChainEnd | null> {
   let last: TurnSummary | null = null;
@@ -144,12 +157,14 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
     app.invalidate();
     if (reason === 'background') return ran(true);
+    const spot = await walkSpot(app.db);
     // A turn that moves the walk resets the stall run and gives the retries back.
-    if ((await walkSpot(app.db)) === before) stalled += 1;
+    if (spot === before) stalled += 1;
     else {
       stalled = 0;
       retries = 0;
     }
+    stalled = Math.max(stalled, await failedAlike(sink, summary, spot));
     if (stalled >= STALL_TURNS) return ran();
     if (summary.outcome === 'failed' && summary.status === null && summary.walkPending && retries < FAILED_RETRIES) {
       retries += 1;

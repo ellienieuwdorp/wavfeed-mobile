@@ -77,6 +77,8 @@ export type GatherState = {
   /** Releases a Story or a wishlist item reaches, with and without a release date, as the last turn left them. */
   readonly releasesDated: number;
   readonly releasesUndated: number;
+  /** The way Bandcamp last failed a pending walk's turn, where the walk stood, and how many turns it failed so. */
+  readonly walkFailure: { readonly way: string; readonly turns: number } | null;
 };
 
 export const EMPTY_GATHER_STATE: GatherState = {
@@ -96,6 +98,7 @@ export const EMPTY_GATHER_STATE: GatherState = {
   wishlistAskedAt: null,
   releasesDated: 0,
   releasesUndated: 0,
+  walkFailure: null,
 };
 
 export type GatherSink = {

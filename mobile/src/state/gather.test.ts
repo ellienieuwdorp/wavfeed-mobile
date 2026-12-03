@@ -244,6 +244,23 @@ test('a store holding the Demo runs no turn, so no probe can call it signed out'
   assert.equal((await readKv<GatherState>(db, GATHER_KEY))?.pausedReason, null);
 });
 
+test('a first walk Bandcamp fails the same way three turns running shows as stopped, until it moves', async () => {
+  const ended: (string | undefined)[] = [];
+  const open = async () => {
+    await gather();
+    ended.push(stopped());
+  };
+  feedPage = () => ({ kind: 'error', status: 503 });
+  for (let i = 0; i < STALL_TURNS; i += 1) await open();
+  assert.deepEqual(ended, ['stopped:false', 'stopped:false', 'stopped:true']);
+
+  // Each turn lands pages before it fails.
+  let asked = 0;
+  feedPage = (olderThan) => ((asked += 1) % 3 === 0 ? { kind: 'error', status: 503 } : servedPage(olderThan));
+  for (let i = 0; i < STALL_TURNS; i += 1) await open();
+  assert.deepEqual(ended.slice(STALL_TURNS), ['stopped:false', 'stopped:false', 'stopped:false']);
+});
+
 test('a store closed under the chain ends it without a rejection', async () => {
   feedPage = (olderThan) => {
     if (turns === 2) close();
@@ -310,7 +327,7 @@ test('a chain Bandcamp ends with a status carries the failure and its class, and
   assert.equal(finished()?.outcome, 'failed');
   assert.equal(finished()?.failure, 'bandcamp_error');
   assert.equal(finished()?.status_class, '5xx');
-  assert.equal(stopped(), 'stopped:false', 'a status asks for fewer requests, not a pull');
+  assert.equal(stopped(), 'stopped:false', 'one status asks for fewer requests, not a pull');
   tallies = [];
   await patchGather(app(), { pausedReason: 'not_connected' });
   await gather();
