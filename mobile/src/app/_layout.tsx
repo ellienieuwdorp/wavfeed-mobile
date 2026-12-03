@@ -105,7 +105,10 @@ export default function RootLayout() {
   );
 }
 
-/** The routes a phone with no Fan may not reach sit behind `hasFan`; the first screen only before one. */
+/**
+ * The routes a phone with no Fan may not reach sit behind `hasFan`; the first screen only before one. Without
+ * `redirectTo` the router picks the first free route itself, which is Connect.
+ */
 function GuardedStack() {
   const { c, dark } = useTokens();
   const hasFan = useAppState().gather.identity !== null;
@@ -114,7 +117,7 @@ function GuardedStack() {
       <Stack.Protected guard={!hasFan}>
         <Stack.Screen name="welcome" options={{ animation: 'fade', gestureEnabled: false }} />
       </Stack.Protected>
-      <Stack.Protected guard={hasFan}>
+      <Stack.Protected guard={hasFan} redirectTo="/welcome">
         <Stack.Screen name="(tabs)" />
         <Stack.Screen
           name="player"
