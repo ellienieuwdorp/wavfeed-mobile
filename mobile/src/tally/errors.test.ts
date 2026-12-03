@@ -84,9 +84,11 @@ describe('the global handler', () => {
     assert.equal(utils.reached.length, 1);
   });
 
-  test('a second install, as Fast Refresh runs, still writes each error once', async () => {
+  test('a second install, under a handler expo-router added since, still writes each error once', async () => {
     const utils = errorUtils();
     installErrorCapture(reports, { errorUtils: utils, hermes: undefined, dev: true });
+    const ours = utils.getGlobalHandler();
+    utils.setGlobalHandler((error, isFatal) => ours(error, isFatal));
     assert.equal(installErrorCapture(reports, { errorUtils: utils, hermes: undefined, dev: true }).handler, false);
     utils.getGlobalHandler()(new Error('once'), false);
     assert.equal((await written()).length, 1);
