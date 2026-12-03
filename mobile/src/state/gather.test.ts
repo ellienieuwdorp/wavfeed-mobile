@@ -12,7 +12,7 @@ import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { FAN_ID, feedPayload, purchaseAt } from '../../test/fixtures';
+import { FAN_ID, feedPayload, nrEntry, purchaseAt } from '../../test/fixtures';
 import { openTestStore } from '../../test/nodeDb';
 import type { FeedUpdatesPage } from '../bandcamp/session';
 import type { BandcampAnswer, Identity } from '../bandcamp/wire';
@@ -20,7 +20,8 @@ import { loadDemo } from '../demo/demo';
 import type { GatherState, WalkState } from '../fetcher/sink';
 import { GATHER_INTERVAL_MS } from '../fetcher/cadence';
 import type { GatherReason, GatherSession } from '../fetcher/turn';
-import { readKv } from '../store/kv';
+import { deleteKv, readKv } from '../store/kv';
+import { readCurated, readNewReleases } from '../store/queries';
 import type { Tally } from '../tally/catalogue';
 import { GATHER_KEY, patchGather, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
@@ -51,16 +52,18 @@ let slowProbe: (turn: number) => boolean;
 let tallies: Tally[];
 /** `probe` per identity probe and `stopped:<value>` per `setStopped`, in order. */
 let events: string[];
+/** What a screen does when the store changed under it. */
+let invalidated: () => void;
 const stopped = () => events.filter((event) => event.startsWith('stopped:')).at(-1);
 
 const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
 const at = (): string => new Date(Date.now()).toISOString();
 
-function servedPage(olderThan: number): BandcampAnswer<FeedUpdatesPage> {
+function servedPage(olderThan: number, entryAt = purchaseAt): BandcampAnswer<FeedUpdatesPage> {
   const page = feed.filter((story) => story.at < olderThan).slice(0, PAGE_SIZE);
   const dates = page.map((story) => story.at);
   return ok({
-    document: { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: page.map((story) => purchaseAt(story.itemId, story.at)) }), fetchedAt: at() },
+    document: { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: page.map((story) => entryAt(story.itemId, story.at)), oldestStoryDate: page.at(-1)?.at, newestStoryDate: page[0]?.at }), fetchedAt: at() },
     entryCount: page.length,
     oldestStoryDate: page.length === 0 ? null : Math.min(...dates),
     newestStoryDate: page.length === 0 ? null : Math.max(...dates),
@@ -91,7 +94,7 @@ const app = (): RunnerDeps => ({
   db,
   session: session as RunnerDeps['session'],
   setGather: () => undefined,
-  invalidate: () => undefined,
+  invalidate: () => invalidated(),
   track: (tally) => tallies.push(tally),
   setStopped: (value) => events.push(`stopped:${value}`),
 });
@@ -126,6 +129,7 @@ beforeEach(async () => {
   slowProbe = () => false;
   tallies = [];
   events = [];
+  invalidated = () => undefined;
 });
 
 afterEach(() => {
@@ -403,4 +407,110 @@ test('only a chain that stalled or failed unanswered, with the walk pending and 
   assert.equal(chainStopped({ ...end, last: { ...last, outcome: 'done', walkPending: false } }, null), false);
   assert.equal(chainStopped({ ...end, last: { ...unanswered, status: 503 } }, null), false);
   assert.equal(chainStopped(end, null), false, 'out of budget with turns still moving the walk');
+});
+
+/** Each Story announces a Release out that day, so New releases and the Feed draw it on its Story alone. */
+const announced = (olderThan: number) =>
+  servedPage(olderThan, (itemId, storyAt) => {
+    const day = purchaseAt(itemId, storyAt).story_date;
+    return nrEntry({ story_date: day, new_date: day, item_id: itemId, album_id: itemId, item_url: `https://nightgraft.bandcamp.com/album/r${itemId}` });
+  });
+
+type Drawn = { readonly releases: string[]; readonly feed: string[] };
+
+/** The Releases New releases and the Feed hold, newest first; item ids rise with age, the Feed stops at five. */
+async function drawn(): Promise<Drawn> {
+  const { weeks } = await readNewReleases(db, { now: new Date(START) });
+  const releases = weeks.flatMap((week) => week.releases.map(({ release }) => release.itemId));
+  return { releases: releases.sort(), feed: (await readCurated(db)).newFromPages.map((item) => item.itemId).sort() };
+}
+
+/** `recent` Stories a minute apart, then five from 2012, which only the depth probe reaches early. */
+function longHistory(recent: number): void {
+  const old = Date.UTC(2012, 5, 1) / 1000;
+  feed = [...feed.slice(0, recent), ...Array.from({ length: PAGE_SIZE }, (_, i) => ({ itemId: 1000 + recent + i, at: old - i * 86_400 }))];
+}
+const newest = (count: number) => feed.slice(0, count).map((story) => String(story.itemId));
+const whole = () => ({ releases: newest(feed.length), feed: newest(5) });
+
+/** Gathers and answers what the views drew each time the store changed. */
+async function watched(reason: GatherReason = 'open', page: typeof feedPage = announced): Promise<Drawn[]> {
+  const reads: Promise<Drawn>[] = [];
+  invalidated = () => reads.push(drawn());
+  feedPage = page;
+  await gather(reason);
+  return Promise.all(reads);
+}
+
+test('while the first walk runs, the Feed and New releases reach back no further than it has, and hold everything once it ends', async () => {
+  longHistory(60);
+  const reads = await watched();
+  for (const { releases, feed: curated } of reads) {
+    assert.deepEqual([releases, curated], [newest(releases.length), newest(Math.min(releases.length, 5))]);
+  }
+  assert.ok(reads.some(({ releases }) => releases.length > 0 && releases.length < 60), 'read while it filled');
+  assert.deepEqual(reads.at(-1), whole());
+});
+
+for (const answer of [{ kind: 'unreachable' }, { kind: 'error', status: 403 }] as const) {
+  test(`a first walk ${answer.kind === 'error' ? 'Bandcamp refuses' : 'nobody answers'} hides nothing once its chain ends, until a page lands`, async () => {
+    longHistory(60);
+    // The walk's own first page is asked for from now; the depth probe's cursors lie years back.
+    const cut = await watched('open', (olderThan) => (olderThan > (feed[0]?.at ?? 0) ? answer : announced(olderThan)));
+    assert.equal(await walkDone(), false);
+    const probed = whole().releases.slice(60);
+    assert.deepEqual(cut.at(-1)?.releases, probed);
+
+    const reads = await watched('refresh');
+    assert.deepEqual(reads[0]?.releases, probed);
+    assert.ok(reads.some(({ releases }) => releases.length > 0 && !releases.some((itemId) => probed.includes(itemId))));
+    assert.deepEqual(reads.at(-1), whole());
+  });
+}
+
+test('a sign-out from Settings while the first walk runs ends the hiding', async () => {
+  longHistory(10);
+  const reads: Drawn[] = [];
+  await watched('open', async (olderThan) => {
+    if (olderThan <= (feed[0]?.at ?? 0)) return announced(olderThan);
+    await patchGather(app(), { pausedReason: 'not_connected' });
+    reads.push(await drawn());
+    return { kind: 'unreachable' };
+  });
+  assert.deepEqual(reads[0]?.releases, whole().releases.slice(10), 'before the chain has ended, as a kill there would leave it');
+});
+
+test('a first walk that replaces another hides nothing the store held', async () => {
+  longHistory(10);
+  await watched();
+  // As a turn killed between dropping the finished walk and noting it done leaves the store.
+  await deleteKv(db, WALK_KEY);
+  await patchGather(app(), { initialWalkDone: false });
+  mock.timers.tick(60_000);
+  const reads = await watched();
+  assert.ok(reads.length > 0);
+  for (const read of reads) assert.deepEqual(read, whole());
+});
+
+test('a first walk the background cuts short hides on, since the next open resumes it', async () => {
+  longHistory(60);
+  const reads = await watched('open', (olderThan) => {
+    if (turns === 3) foreground.currentState = 'background';
+    return announced(olderThan);
+  });
+  const reached = reads.at(-1)?.releases ?? [];
+  assert.ok(reached.length > 0);
+  assert.deepEqual(reached, newest(reached.length));
+});
+
+test('a poll hides nothing, even with the clock set back since the first walk', async () => {
+  longHistory(10);
+  await watched();
+  mock.timers.setTime(START - 24 * 3_600_000);
+  const during: Drawn[] = [];
+  await watched('refresh', async (olderThan) => {
+    during.push(await drawn());
+    return announced(olderThan);
+  });
+  assert.deepEqual(during[0], whole());
 });
