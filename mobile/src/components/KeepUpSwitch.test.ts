@@ -1,5 +1,5 @@
 /// <reference types="node" />
-/** The real switch, ask and iOS bridge over stood-in hooks and native modules: a no on Android, and an iPhone that refuses wakes. */
+/** The real switch, ask, dialog and iOS bridge over stood-in hooks and native modules: a no on Android, and an iPhone that refuses wakes. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
@@ -9,7 +9,7 @@ import ts from 'typescript';
 
 import { copy } from '../copy';
 
-type Props = { text?: string; onPress?: () => void; onChange?: (on: boolean) => void; children?: unknown };
+type Props = { text?: string; onPress?: () => void; onClick?: () => void; onDismissRequest?: () => void; onChange?: (on: boolean) => void; children?: unknown };
 type Element = { type: unknown; props: Props };
 
 function load(file: string, stubs: Record<string, unknown>): { KeepUpSwitch: () => Element } {
@@ -21,13 +21,21 @@ function load(file: string, stubs: Record<string, unknown>): { KeepUpSwitch: () 
 
 /** Settings' switch on a phone; `native` is iOS's wake module. */
 async function phone(OS: 'ios' | 'android', on: boolean, native: object | null = null) {
-  const seen = { on, asked: [] as Props[], settingsOpened: 0 };
-  let allowed: unknown;
+  const seen = { on, settingsOpened: 0 };
+  const states: unknown[] = [];
+  let hook = 0;
+  const useState = (first: unknown) => {
+    const n = hook++;
+    if (!(n in states)) states[n] = first;
+    return [states[n], (next: unknown) => (states[n] = next)];
+  };
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const stubs: Record<string, unknown> = {
-    react: { useCallback: (fn: unknown) => fn, useState: (first: unknown) => [allowed ?? first, (next: unknown) => (allowed = next)] },
+    react: { useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Platform: { OS }, AppState: { addEventListener: () => ({}) }, Alert: { alert: (_: string, _body: string, buttons: Props[]) => (seen.asked = buttons) } },
+    'react-native': { Platform: { OS }, AppState: { addEventListener: () => ({}) } },
+    '@expo/ui/jetpack-compose': { Host: 'Host', AlertDialog: { Title: 'Title', Text: 'Body', ConfirmButton: 'Confirm', DismissButton: 'Dismiss' }, Text: 'Text', TextButton: 'TextButton' },
+    '@/theme/tokens': { useTokens: () => ({ c: {} }) },
     expo: { requireOptionalNativeModule: () => native },
     'expo-router': { useFocusEffect: (effect: () => void) => effect() },
     'expo-linking': { openSettings: async () => void seen.settingsOpened++ },
@@ -36,22 +44,33 @@ async function phone(OS: 'ios' | 'android', on: boolean, native: object | null =
     './SettingsList': { SwitchCell: 'SwitchCell', Cell: 'Cell', GroupFoot: 'GroupFoot' },
   };
   stubs['@/state/wakes'] = OS === 'ios' ? load('../state/wakes.ios.ts', stubs) : { wakesAllowed: async () => true };
+  stubs['./ConfirmDialog'] = load('./ConfirmDialog.tsx', stubs);
   stubs['./KeepUpAsk'] = load('./KeepUpAsk.tsx', stubs);
   const { KeepUpSwitch } = load('./KeepUpSwitch.tsx', stubs);
   KeepUpSwitch();
   await setImmediate();
-  const walk = (node: Element | null): Element[] => (node?.props ? [node, ...([node.props.children].flat() as Element[]).flatMap(walk)] : []);
-  const cell = (type: string) => walk(KeepUpSwitch()).find((element) => element.type === type)?.props;
-  return { seen, cell, answer: (text: string) => seen.asked.find((button) => button.text === text)?.onPress?.() };
+  const walk = (node: Element | null): Element[] => {
+    if (!node?.props) return [];
+    if (typeof node.type === 'function') return walk((node.type as (props: Props) => Element)(node.props));
+    return [node, ...([node.props.children].flat() as Element[]).flatMap(walk)];
+  };
+  const drawn = () => {
+    hook = 0;
+    return walk(KeepUpSwitch());
+  };
+  const cell = (type: string) => drawn().find((element) => element.type === type)?.props;
+  const press = (label: string) => drawn().find(({ type, props }) => type === 'TextButton' && (props.children as Element).props.children === label)?.props.onClick?.();
+  const back = () => drawn().find(({ props }) => props.onDismissRequest)?.props.onDismissRequest?.();
+  return { seen, cell, press, back, asking: () => drawn().some(({ type }) => type === 'TextButton') };
 }
 
 test('on Android turning the switch on asks again, and only the yes turns it on', async () => {
-  const { seen, cell, answer } = await phone('android', false);
-  for (const [text, on] of [[copy.keepUpAsk.no, false], [copy.keepUpAsk.yes, true]] as const) {
+  const { seen, cell, press, back, asking } = await phone('android', false);
+  for (const [answer, on] of [[() => press(copy.keepUpAsk.no), false], [back, false], [() => press(copy.keepUpAsk.yes), true]] as const) {
     cell('SwitchCell')?.onChange?.(true);
-    assert.equal(seen.on, false);
-    answer(text);
-    assert.equal(seen.on, on);
+    assert.deepEqual([asking(), seen.on], [true, false]);
+    answer();
+    assert.deepEqual([asking(), seen.on], [false, on]);
   }
   cell('SwitchCell')?.onChange?.(false);
   assert.equal(seen.on, false);

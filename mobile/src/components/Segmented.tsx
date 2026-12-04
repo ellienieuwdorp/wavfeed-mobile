@@ -7,16 +7,18 @@
  */
 import { Host, Picker, Text as SwiftText } from '@expo/ui/swift-ui';
 import { accessibilityLabel, pickerStyle, tag } from '@expo/ui/swift-ui/modifiers';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Platform, Pressable, View } from 'react-native';
 
+import { Type } from '@/components/Type';
 import { useTokens } from '@/theme/tokens';
 
 export type Segment<K extends string> = { key: K; label: string; a11y?: string };
 
 type Props<K extends string> = { segments: Segment<K>[]; value: K; onChange: (key: K) => void };
 
-const GROUP_HEIGHT = 40;
-const INNER_RADIUS = 6;
+const GROUP_HEIGHT = 48;
+export const INNER_RADIUS = 6;
 
 function SystemSegmented<K extends string>({ segments, value, onChange }: Props<K>) {
   const { dark } = useTokens();
@@ -36,9 +38,10 @@ function SystemSegmented<K extends string>({ segments, value, onChange }: Props<
 function ConnectedGroup<K extends string>({ segments, value, onChange }: Props<K>) {
   const { c } = useTokens();
   const last = segments.length - 1;
-  const round = GROUP_HEIGHT / 2;
+  const [height, setHeight] = useState(GROUP_HEIGHT);
+  const round = height / 2;
   return (
-    <View accessibilityRole="radiogroup" style={{ flexDirection: 'row', gap: 2 }}>
+    <View accessibilityRole="radiogroup" onLayout={(e) => setHeight(e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: 2 }}>
       {segments.map((s, n) => {
         const on = s.key === value;
         const start = on || n === 0 ? round : INNER_RADIUS;
@@ -51,10 +54,11 @@ function ConnectedGroup<K extends string>({ segments, value, onChange }: Props<K
             accessibilityLabel={s.a11y}
             accessibilityState={{ checked: on }}
             android_ripple={{ color: c.track }}
-            hitSlop={{ top: 4, bottom: 4 }}
             style={{
               flex: 1,
-              height: GROUP_HEIGHT,
+              minHeight: GROUP_HEIGHT,
+              paddingVertical: 8,
+              paddingHorizontal: 6,
               alignItems: 'center',
               justifyContent: 'center',
               overflow: 'hidden',
@@ -67,7 +71,7 @@ function ConnectedGroup<K extends string>({ segments, value, onChange }: Props<K
               borderBottomRightRadius: end,
             }}
           >
-            <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: '500', color: on ? c.onAccent : c.ink }}>{s.label}</Text>
+            <Type numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, fontWeight: '500', color: on ? c.onAccent : c.ink }}>{s.label}</Type>
           </Pressable>
         );
       })}

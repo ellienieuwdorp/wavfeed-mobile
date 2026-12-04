@@ -1,11 +1,11 @@
 /**
  * Asks once on Android whether wavfeed may keep up while closed (Play's disclosure for data fetched in the background):
  * once the first walk is done, after the usage ask, and never in the Demo or over Connect. Anything but the yes leaves
- * it off, and turning the switch on in Settings asks again. Renders nothing.
+ * it off, and turning the switch on in Settings asks again.
  */
 import { usePathname } from 'expo-router';
-import { useEffect, useRef } from 'react';
-import { Alert, Platform } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 
 import { copy } from '@/copy';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
@@ -16,6 +16,7 @@ import { readKv } from '@/store/kv';
 import { useSharing } from '@/tally/Sharing';
 import { usageAskDue } from '@/tally/tally';
 
+import { ConfirmDialog } from './ConfirmDialog';
 import { USAGE_ASKED_KEY } from './FirstRunAsk';
 
 const a = copy.keepUpAsk;
@@ -23,22 +24,22 @@ const a = copy.keepUpAsk;
 const SETTLE_MS = 1_000;
 const ELSEWHERE = new Set(['/connect', '/usage']);
 
-export function askKeepUp(setOn: (on: boolean) => void): void {
-  Alert.alert(
-    a.title,
-    a.body,
-    [
-      { text: a.no, style: 'cancel', onPress: () => setOn(false) },
-      { text: a.yes, onPress: () => setOn(true) },
-    ],
-    { cancelable: true, onDismiss: () => setOn(false) },
-  );
+/** The ask, as the node to render and what opens it. */
+export function useKeepUpAsk(setOn: (on: boolean) => void): { dialog: ReactNode; ask: () => void } {
+  const [open, setOpen] = useState(false);
+  const ask = useCallback(() => setOpen(true), []);
+  const answer = (on: boolean) => {
+    setOpen(false);
+    setOn(on);
+  };
+  return { dialog: open ? <ConfirmDialog title={a.title} body={a.body} no={a.no} yes={a.yes} onAnswer={answer} /> : null, ask };
 }
 
 export function KeepUpAsk() {
   const { db, gather } = useAppState();
   const { canSend, loaded, sharing } = useSharing();
   const { answer, setOn } = useKeepUp();
+  const { dialog, ask } = useKeepUpAsk(setOn);
   const pathname = usePathname();
   const shown = useRef(false);
   const usageDue = usageAskDue({ canSend, loaded, sharing, fanId: gather.identity?.fanId ?? null, pathname });
@@ -58,13 +59,13 @@ export function KeepUpAsk() {
         if (usageDue && (await readKv(db, USAGE_ASKED_KEY)) === null) return;
         if (!alive) return;
         shown.current = true;
-        askKeepUp(setOn);
+        ask();
       })().catch(() => undefined);
     }, SETTLE_MS);
     return () => {
       alive = false;
       clearTimeout(timer);
     };
-  }, [db, due, usageDue, setOn]);
-  return null;
+  }, [db, due, usageDue, ask]);
+  return dialog;
 }

@@ -298,6 +298,10 @@ export function backTo(unixSeconds: number): string {
  */
 export function catchUpHeader(primary: string, secondary: string | null): string {
   const line = secondary === null ? primary : `${primary}, ${secondary}`;
+  return raised(line);
+}
+
+export function raised(line: string): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
@@ -489,6 +493,8 @@ export const copy = {
     removeAllConfirm: 'Remove',
     cancel: 'Cancel',
     usageHead: 'Usage',
+    /** Android's head over the usage switch, the links and the version. */
+    aboutHead: 'About wavfeed',
     share: 'Help improve wavfeed',
     /** Two sentences at most under the switch; where it goes and for how long is on the privacy page. */
     usageFoot: 'Sends usage statistics and crash reports. Does not send your Bandcamp login, name or listening history.',
