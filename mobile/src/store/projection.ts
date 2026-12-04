@@ -357,14 +357,21 @@ async function upsertFan(run: Run, fan: ParsedFan, seenAt: string): Promise<void
   );
 }
 
-/** `fan_key` is 0 for a new release, which SQLite's unique index would otherwise treat as distinct from itself. */
+/**
+ * `fan_key` is 0 for a new release, which SQLite's unique index would otherwise treat as distinct from itself. A Fan's
+ * purchases of one Release share a row (ADR-0005): the newest gives its date, the Raw Document that dated it and its
+ * review, in any fold order. Bandcamp rewrites a new release's entry in place, so its date follows the last one folded.
+ */
 async function upsertStory(run: Run, story: ParsedStory, rawDocumentId: number): Promise<void> {
   await run(
     `insert into stories (story_type, fan_id, fan_key, item_type, item_id, story_date, raw_document_id, review_text)
      values (?, ?, ?, ?, ?, ?, ?, ?)
      on conflict (story_type, fan_key, item_type, item_id) do update set
-       story_date = excluded.story_date,
-       review_text = coalesce(excluded.review_text, stories.review_text)`,
+       story_date = case when excluded.story_type = 'purchase' then max(excluded.story_date, stories.story_date) else excluded.story_date end,
+       raw_document_id = case when excluded.story_type = 'purchase' and excluded.story_date > stories.story_date
+         then excluded.raw_document_id else stories.raw_document_id end,
+       review_text = case when excluded.story_type = 'purchase' and excluded.story_date < stories.story_date
+         then coalesce(stories.review_text, excluded.review_text) else coalesce(excluded.review_text, stories.review_text) end`,
     [
       story.storyType,
       story.fanId,

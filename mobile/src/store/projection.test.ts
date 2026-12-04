@@ -3,7 +3,8 @@
  * Where a Release's date comes from (ADR-0011 amended): a release page or the Sweep outranks the
  * feed, the newer of a page and a Sweep wins, a Release the feed once named a pre-order takes no date from the feed, and
  * the Raw Documents' fold order never changes which date is held. The artist credit follows the feed in any fold order,
- * and a release page fills one only where no feed entry gave one.
+ * and a release page fills one only where no feed entry gave one. Two purchases by one Fan credited to one Release
+ * (ADR-0005) hold the newer one's date, review and Raw Document.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -12,8 +13,10 @@ import {
   bandDetailsPayload,
   discographyItem,
   feedPayload,
+  fpEntry,
   ITEM_ID,
   nrEntry,
+  pEntry,
   PREORDER_ITEM_ID,
   PREORDER_URL,
   preorderNrEntry,
@@ -25,8 +28,9 @@ import { openTestStore } from '../../test/nodeDb';
 import { BandcampSession } from '../bandcamp/session';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, FOLLOWING_BANDS_ENDPOINT, RELEASE_PAGE_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
 import { readUndatedReleases } from './enrichment';
+import { WALK_KEY, writeKv } from './kv';
 import { fold, rebuild } from './projection';
-import { listStoryRows } from './queries';
+import { listStoryRows, readCurated } from './queries';
 import { insertRawDocument, type RawDocumentInput } from './rawDocuments';
 
 /** The feed says 14 August, the page 5 August, the Sweep 20 August. */
@@ -175,6 +179,25 @@ test('a pre-order whose feed entry is rewritten as out waits undated for its rel
   assert.deepEqual(await held([rewritten, announced]), { date: null, due: [PREORDER_ITEM_ID] });
   assert.deepEqual(await held([announced, rewritten, page]), { date: '2026-10-13T00:00:00.000Z', due: [] });
   assert.deepEqual(await held([rewritten, page, announced]), { date: '2026-10-13T00:00:00.000Z', due: [] });
+});
+
+test("a Fan's newest purchase of a Release gives the Story its date, review and Raw Document, in either fold order, and a rebuild mends an older date", async () => {
+  // The vinyl's feed answer is one the first walk has passed.
+  const walkedTo = Date.UTC(2026, 8, 25, 9) / 1000;
+  const read = (entry: unknown, oldestStoryDate: number): RawDocumentInput => ({ endpoint: FEED_UPDATES_ENDPOINT, payload: feedPayload({ entries: [entry], oldestStoryDate }), fetchedAt: '2026-09-25T10:00:00.000Z' });
+  const album = read(fpEntry({ purchased: '01 Aug 2026 09:00:00 GMT', why: 'Bought on sight.' }), Date.UTC(2026, 7, 1) / 1000);
+  const vinyl = read(pEntry({ purchased: '20 Aug 2026 09:00:00 GMT', why: 'Again, on vinyl.' }), walkedTo);
+  for (const reads of [[vinyl, album], [album, vinyl]]) {
+    const { db, close } = await foldEach(reads);
+    await writeKv(db, WALK_KEY, { kind: 'feed_walk', startedAt: Date.UTC(2026, 8, 25, 10), olderThan: walkedTo });
+    for (const mended of [false, true]) {
+      if (mended) await db.runAsync("update stories set story_date = '2026-08-01T09:00:00.000Z'");
+      if (mended) await rebuild(db);
+      assert.deepEqual((await listStoryRows(db)).map((row) => [row.storyDate.toISOString(), row.reviewText]), [['2026-08-20T09:00:00.000Z', 'Again, on vinyl.']]);
+      assert.equal((await readCurated(db)).inTheirOwnWords.length, 1, 'the walk has reached it');
+    }
+    close();
+  }
 });
 
 const OLD_SNAPSHOT = '2026-10-01T12:00:00.000Z';
