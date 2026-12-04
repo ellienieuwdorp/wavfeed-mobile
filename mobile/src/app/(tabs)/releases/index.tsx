@@ -17,7 +17,6 @@ import { EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
-import { LookedRule } from '@/components/LookedRule';
 import { useDockClearance } from '@/components/player/Dock';
 import type { RowRelease } from '@/components/playable';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
@@ -27,13 +26,12 @@ import { useWeekBands, WeekHead } from '@/components/WeekHead';
 import { copy, dayLabel, onDayPhrase, outOnPhrase } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { filterNewReleases } from '@/domain/releaseFilter';
-import { releaseDay, type DatedEntry } from '@/domain/newReleases';
+import { releaseDay } from '@/domain/newReleases';
 import { dayKey, releaseDayKey, useNow } from '@/lib/useNow';
 import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
 import { followLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
-import { lookedDay, useLastLooked } from '@/state/lastLooked';
 import { useRefresh } from '@/state/refresh';
 import { readNewReleases } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
@@ -48,7 +46,6 @@ type Item =
   | { key: string; kind: 'week'; heading: string; detail: string }
   | { key: string; kind: 'release'; release: Row; heardDay: string; rule: boolean; first: boolean }
   | { key: string; kind: 'drop'; release: Row; heardDay: string; tracksOut: number; numTracks: number | null; from: string | null; rule: boolean; first: boolean }
-  | { key: string; kind: 'looked' }
   | { key: string; kind: 'gap'; text: string };
 
 function render({ item }: { item: Item }) {
@@ -65,8 +62,6 @@ function render({ item }: { item: Item }) {
       return <WeekHead week={item.heading} range={item.detail} />;
     case 'gap':
       return <GapRow text={item.text} />;
-    case 'looked':
-      return <LookedRule />;
     case 'release':
       return <ReleaseRow release={item.release} day={null} heardDay={item.heardDay} buyers={item.release.buyers} rule={item.rule} first={item.first} last={!item.rule} />;
     case 'drop':
@@ -82,7 +77,6 @@ export default function NewReleases() {
   // Classification changes at GMT midnight independently of the local-day labels below (ADR-0017).
   const releaseDate = releaseDayKey(now);
   const view = useLiveQuery((db) => readNewReleases(db, { now: new Date() }), releaseDate);
-  const looked = useLastLooked(view);
   const { refreshing, onRefresh } = useRefresh('releases');
   const appBar = useAppBar();
   const { db } = useAppState();
@@ -117,8 +111,7 @@ export default function NewReleases() {
         filteredBy: named === null ? null : copy.filter.filteredBy(named.min, named.tags),
       },
     ];
-    // The rows wait for the mark, so the rule never arrives among rows already drawn.
-    if (filtered === null || view === null || sections === null || looked === undefined) return list;
+    if (filtered === null || view === null || sections === null) return list;
     const shown = filtered.view;
     const at = new Date(day);
     if (shown.upcoming.length > 0) {
@@ -130,8 +123,6 @@ export default function NewReleases() {
     }
     const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
     const released = shown === view ? sections : narrowSections(sections, (placed) => kept.has(placed.key));
-    const isNew = (placed: DatedEntry | undefined) => placed !== undefined && looked !== null && lookedDay(placed.date) > looked;
-    let newEnd = 0;
     for (const section of released) {
       if (section.kind === 'gap') {
         list.push({ key: section.key, kind: 'gap', text: section.label });
@@ -139,31 +130,26 @@ export default function NewReleases() {
       }
       list.push({ key: section.key, kind: 'week', heading: section.heading, detail: section.detail });
       section.entries.forEach((placed, n) => {
-        const fresh = isNew(placed);
-        // The last row of a week, or above the last-looked rule, draws no hairline.
-        const rule = n < section.entries.length - 1 && fresh === isNew(section.entries[n + 1]);
-        const first = n === 0 || fresh !== isNew(section.entries[n - 1]);
+        // The last row of a week draws no hairline above the next week's head.
+        const rule = n < section.entries.length - 1;
         // A Drop's key names its day, so a Release's Drops and later its own row never share one.
         if (placed.kind === 'drop') {
           const { tracksOut, numTracks } = placed;
           // A Drop draws no day line either; its label says the day it is out (the author's request of 2026-10-15).
           const heardDay = outOnPhrase(placed.releaseDay, at);
-          list.push({ key: placed.key, kind: 'drop', release: placed.release, heardDay, tracksOut, numTracks, from: placed.newestTrackId, rule, first });
+          list.push({ key: placed.key, kind: 'drop', release: placed.release, heardDay, tracksOut, numTracks, from: placed.newestTrackId, rule, first: n === 0 });
         } else {
           // A released row draws no day, its week head dates it; the label still says it (amended by the author 2026-10-14).
-          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay: dayLabel(placed.date, at), rule, first });
+          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay: dayLabel(placed.date, at), rule, first: n === 0 });
         }
-        if (fresh) newEnd = list.length;
       });
     }
-    // With nothing new, or nothing older, there is nothing to part.
-    if (newEnd > 0 && newEnd < list.length) list.splice(newEnd, 0, { key: 'looked', kind: 'looked' });
     if (list.length === 1) {
       if (named !== null && filtered.total > 0) list.push({ key: 'nomatch', kind: 'nomatch', named: copy.filter.nothingNamed(named.min, named.tags) });
       else list.push({ key: 'empty', kind: 'empty' });
     }
     return list;
-  }, [view, sections, filtered, applied, day, looked]);
+  }, [view, sections, filtered, applied, day]);
 
   const { bands } = useWeekBands(items);
 
