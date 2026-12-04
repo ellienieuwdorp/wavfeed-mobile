@@ -4,7 +4,8 @@
  * bar's value and no live region (NoticeProvider, VIS-2). Settings passes `quiet`, since its status row says when it
  * gathered. Its lines are capped below the large title (VIS-1). New releases passes its count to lead the line and,
  * filtered, the "Filtered by" pill in its place; as `filterable` it holds the pill's height so the pill coming or
- * going moves nothing below (`FilterLineSlot`). The store build banner follows on every tab.
+ * going moves nothing below (`FilterLineSlot`). Under the catch-up the pill takes its place only while a filter is
+ * active, and the list's cells ease to it (`FilterEaseCell`). The store build banner follows on every tab.
  */
 import { Platform, View } from 'react-native';
 
@@ -21,8 +22,8 @@ import { Type } from './Type';
 import { UpdateBanner } from './UpdateBanner';
 
 /**
- * `count` leads the quiet line; `filteredBy` is the pill's words, drawn instead of that line; `filterable` holds the
- * pill's place on the view its filter narrows, New releases.
+ * `count` leads the quiet line; `filteredBy` is the pill's words, drawn instead of that line or under the catch-up;
+ * `filterable` holds the pill's place in the quiet line on the view its filter narrows, New releases.
  */
 type Lines = { quiet?: boolean; count?: number | null; filteredBy?: string | null; filterable?: boolean };
 
@@ -71,25 +72,25 @@ function HeaderLines({ quiet, count, filteredBy, filterable }: Required<Lines>) 
       <CatchUpHairline line={line} />
     </>
   );
-  if (android) return <AppBarTitle subtitle={text} below={below} a11y={a11y} pill={pill} filterable={filterable} />;
+  if (android) return <AppBarTitle subtitle={text} below={below} a11y={a11y} pill={pill} filterable={pill !== null} />;
   return (
     <>
-      <View {...a11y} style={{ gap: 6, marginTop: filterable ? 0 : PILL_TOP, paddingHorizontal: type.gutter, paddingBottom: filterable ? 12 : UNDER_LINE }}>
+      <View {...a11y} style={{ gap: 6, marginTop: PILL_TOP, paddingHorizontal: type.gutter, paddingBottom: pill === null ? UNDER_LINE : 12 }}>
         <Type style={{ fontSize: type.sub, color: c.sub, fontVariant: ['tabular-nums'] }}>{text}</Type>
         {below}
       </View>
-      {filterable ? (
+      {pill === null ? null : (
         <View style={{ paddingHorizontal: type.gutter, paddingBottom: UNDER_SLOT }}>
           <FilterLineSlot strut={null}>{pill}</FilterLineSlot>
         </View>
-      ) : null}
+      )}
     </>
   );
 }
 
 /** The list starts 16 under the native large title's glyphs; this pulls the pill or the line up to 14 below them. */
 const PILL_TOP = -2;
-/** Under the line, quiet or the catch-up, on a view without the pill's place the first head starts about 25 below (DESIGN-UI section 5). */
+/** Under the line, quiet or the catch-up, with no pill's place there the first head starts about 25 below (DESIGN-UI section 5). */
 const UNDER_LINE = 16;
 /**
  * Under the pill's place, the first thing in the list, a week's band or the Upcoming shelf, starts 14 below the pill and
