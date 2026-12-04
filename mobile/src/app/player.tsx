@@ -41,33 +41,35 @@ const useSampleStart = sampleRig?.useSampleStart ?? ((_on: boolean) => undefined
 
 const SIDE = 24;
 const HEAD = ios ? 44 : 48;
-const TOP = ios ? 4 : 8;
+const TOP = ios ? 4 : 0;
 const TITLE = ios ? 25 : 28;
 const SUBTITLE = 21;
-const FACTS_GAP = 4;
+const FACTS_GAP = ios ? 4 : 8;
 const FACTS = 18;
+/** Android's Bandcamp chip, whose fixed height is its facts line's. */
+const CHIP = 32;
 const SEEK = 62;
 /** The space over each block below the art; the iOS seek block draws 50 of its 62, its slider's box reaching 10 under the times, so it reaches 4 into either side. */
-const SPACE = ios ? { titles: 22, seek: -4, transport: -4, tracks: 0 } : { titles: 14, seek: 14, transport: 14, tracks: 14 };
+const SPACE = ios ? { titles: 22, seek: -4, transport: -4, tracks: 0 } : { titles: 16, seek: 12, transport: 12, tracks: 24 };
 const SLIDER_UNDER = 10;
-const MAIN = ios ? 72 : 80;
+const MAIN = 72;
 const HEART = ios ? 44 : 48;
 /** The art heart's disc and its distance from the art's right and bottom edges. */
 const ART_HEART_DISC = ios ? 36 : 40;
 const ART_HEART_INSET = 12;
-const ART_RADIUS = ios ? 14 : 24;
+const ART_RADIUS = ios ? 14 : 16;
 /** The notice line's distance above the safe area, the dock's on Android; on iOS the line fills the safe area. */
 const NOTICE_GAP = ios ? 0 : 8;
 /** How far below the status bar iOS hangs a page sheet's top edge on an iPhone in portrait. */
 const PAGE_SHEET_DROP = 10;
 /**
  * The sheet from its top edge to the foot of the first Track row, less the art (artSide): the fixed blocks sum to
- * 264pt on iOS and 334dp on Android, and with Type's title, subtitle and facts lines and the "Tracks" line, 350pt and
- * 425dp at the default text size.
+ * 264pt on iOS and 338dp on Android, and with Type's lines, 350pt and 411dp at the default text size. Android leaves the
+ * first row's bottom padding out.
  */
 const ABOVE_FIRST_ROW: AboveFirstRow = {
-  fixed: HEAD + TOP + SPACE.titles + SPACE.seek + SPACE.transport + SPACE.tracks + FACTS_GAP + SEEK + MAIN + TRACKS_HEAD_PAD + ROW,
-  rowLines: TITLE + SUBTITLE + FACTS,
+  fixed: HEAD + TOP + SPACE.titles + SPACE.seek + SPACE.transport + SPACE.tracks + FACTS_GAP + SEEK + MAIN + TRACKS_HEAD_PAD + ROW + (ios ? 0 : CHIP - 16),
+  rowLines: TITLE + SUBTITLE + (ios ? FACTS : 0),
   headLines: TRACKS_HEAD_LINE,
 };
 
@@ -93,6 +95,11 @@ function factsLine(release: PlayableRelease): string {
   return parts.join(sep);
 }
 
+function HeadLine() {
+  const { c } = useTokens();
+  return <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />;
+}
+
 function Head({ lifted = false }: { lifted?: boolean }) {
   const { c } = useTokens();
   if (!ios) {
@@ -103,7 +110,8 @@ function Head({ lifted = false }: { lifted?: boolean }) {
         accessibilityLabel={playerCopy.close}
         style={{ height: HEAD, alignItems: 'center', justifyContent: 'center' }}
       >
-        <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: c.faint, opacity: 0.4 }} />
+        <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: c.faint }} />
+        {lifted ? <HeadLine /> : null}
       </Pressable>
     );
   }
@@ -119,7 +127,7 @@ function Head({ lifted = false }: { lifted?: boolean }) {
       >
         <Glyph name="close" size={22} colour={c.sub} />
       </Pressable>
-      {lifted ? <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} /> : null}
+      {lifted ? <HeadLine /> : null}
     </View>
   );
 }
@@ -276,7 +284,7 @@ function Skip({ name, label, onPress, enabled }: { name: GlyphName; label: strin
       android_ripple={ripple(c.track, 28)}
       style={({ pressed }) => ({ width: 56, height: 56, borderRadius: 28, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed, enabled ? 1 : 0.3) })}
     >
-      <Glyph name={name} size={ios ? 40 : 30} colour={c.ink} />
+      <Glyph name={name} size={40} colour={c.ink} />
     </Pressable>
   );
 }
@@ -286,7 +294,7 @@ function Transport() {
   const { next, previous, canNext, canPrevious } = usePlayer();
   const control = usePlayControl();
   return (
-    <View style={{ height: MAIN, marginTop: SPACE.transport, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: ios ? 36 : 20 }}>
+    <View style={{ height: MAIN, marginTop: SPACE.transport, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: ios ? 36 : 24 }}>
       <Skip name="previous" label={playerCopy.previous} onPress={previous} enabled={canPrevious} />
       <Pressable
         onPress={control.onPress}
@@ -295,9 +303,9 @@ function Transport() {
         accessibilityLabel={control.label}
         accessibilityState={{ disabled: !control.enabled }}
         android_ripple={ripple(c.onAccent)}
-        style={({ pressed }) => ({ width: MAIN, height: MAIN, borderRadius: 28, overflow: ios ? undefined : 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: ios ? undefined : c.accent, opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
+        style={({ pressed }) => ({ width: MAIN, height: MAIN, borderRadius: ios ? 28 : MAIN / 2, overflow: ios ? undefined : 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: ios ? undefined : c.accent, opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
       >
-        <Glyph name={control.pause ? 'pause' : 'play'} size={ios ? 44 : 36} colour={ios ? c.ink : c.onAccent} />
+        <Glyph name={control.pause ? 'pause' : 'play'} size={ios ? 44 : 40} colour={ios ? c.ink : c.onAccent} />
       </Pressable>
       <Skip name="next" label={playerCopy.next} onPress={next} enabled={canNext} />
     </View>
@@ -317,7 +325,7 @@ function ReleaseHeart({ release }: { release: PlayableRelease }) {
   );
 }
 
-/** "Bandcamp ↗" never shrinks, so a long label truncates before it, and its target reaches 44pt over the space above and below its 18pt line, drawn over the slider's box. */
+/** iOS's "Bandcamp ↗" never shrinks, so a long label truncates before it, and its target reaches 44pt over the space above and below its 18pt line, drawn over the slider's box. */
 function Titles({ release }: { release: PlayableRelease }) {
   const { c } = useTokens();
   const player = usePlayer();
@@ -333,20 +341,37 @@ function Titles({ release }: { release: PlayableRelease }) {
         <Type numberOfLines={1} style={{ minHeight: TITLE, fontSize: ios ? 20 : 22, lineHeight: TITLE, fontWeight: ios ? '700' : '500', color: c.ink }}>{title}</Type>
         <Type numberOfLines={1} style={{ minHeight: SUBTITLE, fontSize: 16, lineHeight: SUBTITLE, color: c.sub }}>{subtitle}</Type>
       </Pressable>
-      <View style={{ minHeight: FACTS, marginTop: FACTS_GAP, flexDirection: 'row', alignItems: 'center' }}>
-        {facts === '' ? null : (
-          <Type numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, lineHeight: FACTS, color: c.faint }}>{facts + sep}</Type>
-        )}
-        <Pressable
-          onPress={() => open(release, 'sheet_buy')}
-          hitSlop={{ top: 13, bottom: 13, left: 8, right: 12 }}
-          accessibilityRole="link"
-          accessibilityLabel={label}
-          style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}
-        >
-          <Type numberOfLines={1} style={{ fontSize: 13, lineHeight: FACTS, color: c.accentText }}>{playerCopy.bandcampLink}</Type>
-        </Pressable>
-      </View>
+      {ios ? (
+        <View style={{ minHeight: FACTS, marginTop: FACTS_GAP, flexDirection: 'row', alignItems: 'center' }}>
+          {facts === '' ? null : (
+            <Type numberOfLines={1} style={{ flexShrink: 1, fontSize: 13, lineHeight: FACTS, color: c.faint }}>{facts + sep}</Type>
+          )}
+          <Pressable
+            onPress={() => open(release, 'sheet_buy')}
+            hitSlop={{ top: 13, bottom: 13, left: 8, right: 12 }}
+            accessibilityRole="link"
+            accessibilityLabel={label}
+            style={({ pressed }) => ({ opacity: pressedOpacity(pressed) })}
+          >
+            <Type numberOfLines={1} style={{ fontSize: 13, lineHeight: FACTS, color: c.accentText }}>{playerCopy.bandcampLink}</Type>
+          </Pressable>
+        </View>
+      ) : (
+        <View style={{ height: CHIP, marginTop: FACTS_GAP, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <Type numberOfLines={1} style={{ flex: 1, fontSize: 13, lineHeight: FACTS, color: c.faint }}>{facts}</Type>
+          <Pressable
+            onPress={() => open(release, 'sheet_buy')}
+            hitSlop={8}
+            accessibilityRole="link"
+            accessibilityLabel={label}
+            android_ripple={ripple(c.track)}
+            style={{ height: CHIP, flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 14, paddingRight: 10, borderRadius: CHIP / 2, overflow: 'hidden', backgroundColor: c.tint }}
+          >
+            <Type scale="head" numberOfLines={1} style={{ fontSize: 14, lineHeight: 20, fontWeight: '500', color: c.ink }}>{playerCopy.bandcampChip}</Type>
+            <Glyph name="external" size={16} colour={c.ink} />
+          </Pressable>
+        </View>
+      )}
     </View>
   );
 }
@@ -392,13 +417,14 @@ export default function PlayerSheet() {
         contentInsetAdjustmentBehavior="automatic"
         nestedScrollEnabled
         showsVerticalScrollIndicator={false}
-        onScroll={ios ? onScroll : undefined}
-        scrollEventThrottle={ios ? 16 : undefined}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         style={{ flex: 1 }}
         contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: TOP, paddingBottom: Math.max(noticeHeight, insets.bottom) - (ios ? insets.bottom : 0) + 32 }}
       >
-        <View style={{ alignSelf: 'center', width: art, height: art, borderRadius: ART_RADIUS, backgroundColor: c.surface, boxShadow: '0 8px 20px rgba(0,0,0,0.16)' }}>
+        <View style={{ alignSelf: 'center', width: art, height: art, borderRadius: ART_RADIUS, backgroundColor: c.surface, boxShadow: ios ? '0 8px 20px rgba(0,0,0,0.16)' : undefined }}>
           <Artwork hue={current.hue} url={current.artUrl} size={art} radius={ART_RADIUS} />
+          {ios ? null : <View style={{ ...StyleSheet.absoluteFill, borderRadius: ART_RADIUS, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, pointerEvents: 'none' }} />}
           <ReleaseHeart release={current} />
         </View>
         <Titles release={current} />

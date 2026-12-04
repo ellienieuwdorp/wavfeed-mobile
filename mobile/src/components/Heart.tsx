@@ -39,6 +39,7 @@ type HeartProps = {
 /** The disc under a heart on art, the art badge's dark backing a little lighter (PlayArt), and its off outline. */
 const ART_DISC = 'rgba(0,0,0,0.5)';
 const ART_OFF = '#ffffff';
+const ART_RIPPLE = 'rgba(255,255,255,0.24)';
 
 /** The pressed heart's scale and the call that pops it; under reduce motion the call does nothing. */
 function usePop() {
@@ -76,7 +77,7 @@ export function Heart({ item, box: boxSize, icon, surface, onArt }: HeartProps) 
       }}
       accessibilityRole="button"
       accessibilityLabel={label}
-      android_ripple={membership.known ? ripple(c.track, 20) : undefined}
+      android_ripple={membership.known ? ripple(onArt === undefined ? c.track : ART_RIPPLE, 20) : undefined}
       accessibilityState={{ ...(membership.known ? { selected: on } : {}), disabled: !membership.known }}
       style={({ pressed }) => ({ width: Math.max(box, 44), height: Math.max(box, 44), alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed && membership.known) })}
     >
