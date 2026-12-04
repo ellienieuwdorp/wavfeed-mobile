@@ -120,6 +120,11 @@ describe('merch purchases', () => {
     assert.deepEqual(result.skipped, NO_SKIPS);
   });
 
+  test('dates two purchases of one Release in one answer by the newer, in either order', () => {
+    const buys = [fpEntry({ purchased: '20 Aug 2026 09:00:00 GMT' }), pEntry({ purchased: '01 Aug 2026 09:00:00 GMT' })];
+    for (const entries of [buys, buys.toReversed()]) assert.equal(only(parseEntries(...entries).stories).storyDate.getUTCDate(), 20);
+  });
+
   test("takes the merch item's own title only when there is no album title", () => {
     assert.equal(only(parseEntries(pEntry({ album_title: null })).releases).title, 'Slow Harbour 12" vinyl');
   });
@@ -323,12 +328,9 @@ describe('dedupe within one payload', () => {
   });
 
   test('collapses the same Story repeated across overlapping entries', () => {
-    const result = parseEntries(fpEntry(), fpEntry(), fpEntry());
+    const { stories, fans, pages, releases } = parseEntries(fpEntry(), fpEntry(), fpEntry());
 
-    assert.equal(result.stories.length, 1);
-    assert.equal(result.fans.length, 1);
-    assert.equal(result.pages.length, 1);
-    assert.equal(result.releases.length, 1);
+    assert.deepEqual([stories, fans, pages, releases].map((found) => found.length), [1, 1, 1, 1]);
   });
 
   test('keeps two Fans buying the same Release as two Stories', () => {
