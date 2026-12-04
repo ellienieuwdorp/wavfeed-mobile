@@ -9,9 +9,10 @@
  * reduce motion on neither is raised.
  */
 import { useDeferredValue, useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import type { VirtualizedListProps } from 'react-native';
+import type { VirtualizedListProps, ViewProps } from 'react-native';
 import Animated, {
   Easing,
+  FadeIn,
   makeMutable,
   useReducedMotion,
   withDelay,
@@ -226,6 +227,28 @@ function moveAcross(v: LayoutAnimationsValues): LayoutAnimation {
   return slide(v, moving(v, true));
 }
 
+/** The views whose skeleton is up (components/FirstLoad.tsx); what mounts in the commit that takes one away fades in. */
+const awaited = new Set<FirstLoadView>();
+export type FirstLoadView = 'feed' | 'releases';
+const LAND = FadeIn.duration(260);
+
+/** Marks `view` as awaited until the returned cleanup runs. */
+export function awaitFirstLoad(view: FirstLoadView): () => void {
+  awaited.add(view);
+  return () => {
+    awaited.delete(view);
+  };
+}
+
+function useLanding(view: FirstLoadView) {
+  return useState(() => (awaited.has(view) ? LAND : undefined))[0];
+}
+
+/** The Feed's modules, fading in where they replace its skeleton and drawn at once on any other read. */
+export function FirstLoadLanding({ view, style, children }: Pick<ViewProps, 'style' | 'children'> & { view: FirstLoadView }) {
+  return <Animated.View style={style} entering={useLanding(view)}>{children}</Animated.View>;
+}
+
 // The props a list hands its `CellRendererComponent`, read off the list's own props: React Native's public types do not
 // export `CellRendererProps`.
 type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRendererComponent']>>;
@@ -236,8 +259,9 @@ type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRe
  */
 export function FilterEaseCell({ children, style, onLayout, onFocusCapture }: CellRendererProps) {
   const on = useArmed();
+  const landing = useLanding('releases');
   return (
-    <Animated.View style={style} onLayout={onLayout} {...{ onFocusCapture }} entering={on ? arriveDown : undefined} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
+    <Animated.View style={style} onLayout={onLayout} {...{ onFocusCapture }} entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
       {children}
     </Animated.View>
   );

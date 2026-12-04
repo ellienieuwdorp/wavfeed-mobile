@@ -9,7 +9,8 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
 import { CaptionLevel } from '@/components/CaptionLevel';
-import { EmptyState } from '@/components/EmptyState';
+import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
+import { FirstLoadLanding } from '@/components/filter/FilterEase';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
@@ -44,13 +45,12 @@ export default function Feed() {
     <ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: 32 + clearance }}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: empty ? 0 : 32 + clearance }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
     >
       <ScreenHeader />
-      {empty ? <EmptyState filling={copy.empty.fillingCurated} nothing={copy.empty.curated} /> : null}
       {curated !== null && !empty ? (
-        <View style={{ gap: 24, paddingTop: 4 }}>
+        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 4 }}>
           {curated.newFromPages.length > 0 ? (
             <View>
               {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
@@ -86,6 +86,11 @@ export default function Feed() {
               </View>
             </View>
           ) : null}
+        </FirstLoadLanding>
+      ) : null}
+      {empty ? (
+        <View style={EMPTY_PLACE}>
+          <EmptyState skeleton="feed" filling={copy.empty.fillingCurated} nothing={copy.empty.curated} />
         </View>
       ) : null}
     </ScrollView>
