@@ -57,7 +57,7 @@ const ART_HEART_DISC = ios ? 36 : 40;
 const ART_HEART_INSET = 12;
 const ART_RADIUS = ios ? 14 : 24;
 /** The notice line's distance above the safe area, the dock's on Android; on iOS the line fills the safe area. */
-const NOTICE_GAP = ios ? 0 : 12;
+const NOTICE_GAP = ios ? 0 : 8;
 /** How far below the status bar iOS hangs a page sheet's top edge on an iPhone in portrait. */
 const PAGE_SHEET_DROP = 10;
 /**

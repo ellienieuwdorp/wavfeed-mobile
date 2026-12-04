@@ -10,7 +10,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { copy } from '@/copy';
 import { useScreenReader } from '@/lib/a11y';
-import { dark as darkPalette, light as lightPalette, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { dark as darkPalette, FAB_SHADOW, light as lightPalette, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { Glyph } from './Glyph';
 import { useNotice } from './noticeState';
@@ -30,7 +30,7 @@ function Snackbar({ foot }: { foot: number }) {
   const act = notice.action;
   return (
     <View
-      style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: 16, marginBottom: foot, paddingLeft: 16, borderRadius: 4, backgroundColor: c.ink, boxShadow: '0 3px 6px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.12)' }}
+      style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: 16, marginBottom: foot, paddingLeft: 16, borderRadius: 4, backgroundColor: c.ink, boxShadow: FAB_SHADOW }}
     >
       <View style={WORDS}>
         <Type style={{ ...SENTENCE, fontSize: type.fact, lineHeight: 20, color: c.bg, paddingVertical: 14 }}>{notice.text}</Type>

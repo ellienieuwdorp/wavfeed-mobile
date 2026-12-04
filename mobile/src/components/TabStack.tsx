@@ -54,7 +54,7 @@ export function TabStack({ title, raised = false, pushed = [], filter = false }:
   const bar = glassBar ? undefined : { backgroundColor: background };
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
-      <WithDock filter={filter}>
+      <WithDock page={background} filter={filter}>
         <Stack
           screenLayout={({ route, children }) => (ios || route.name !== 'index' ? children : <AppBarFrame title={title} background={background}>{children}</AppBarFrame>)}
           screenOptions={{
