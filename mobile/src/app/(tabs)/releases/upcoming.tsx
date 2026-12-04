@@ -8,7 +8,6 @@
 import { useEffect, useMemo } from 'react';
 import { FlatList } from 'react-native';
 
-import { useAppBarAtRest } from '@/components/AppBar';
 import { EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
@@ -46,7 +45,6 @@ function render({ item, index }: { item: Item; index: number }) {
 }
 
 export default function UpcomingReleases() {
-  useAppBarAtRest();
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);

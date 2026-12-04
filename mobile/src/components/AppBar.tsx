@@ -80,7 +80,7 @@ export function useAppBarFill(fill: ReactNode): void {
  * The expanded half, first in the list: the title and, when there is one, the subtitle line, with `below` under it
  * (the note to keep the app open and the catch-up's hairline) and `a11y` on the pair. With
  * `filterable`, New releases', the subtitle line and the "Filtered by" pill share one place held at the pill's height,
- * 16 under the title's glyphs, and under the catch-up the pill's place is held empty (see FilterLineSlot).
+ * 16 under the title's glyphs, and under the catch-up that place is there only with the pill (see FilterLineSlot).
  */
 export function AppBarTitle({
   subtitle,
