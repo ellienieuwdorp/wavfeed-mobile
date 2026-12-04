@@ -45,7 +45,7 @@ export default function Feed() {
     <ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: empty ? 0 : 32 + clearance }}
+      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
     >
       <ScreenHeader />

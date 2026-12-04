@@ -17,8 +17,11 @@ import { FirstLoad } from './FirstLoad';
 
 const ios = Platform.OS === 'ios';
 
-/** A tab's empty state stands last in its scroll content and takes the rest of the screen. */
-export const EMPTY_PLACE = { flexGrow: 1 } as const;
+/**
+ * A tab's empty state stands last in its scroll content and on Android takes the rest of the screen. iOS adds the bars'
+ * insets to the content, so content as tall as the screen would scroll by them.
+ */
+export const EMPTY_PLACE = { flexGrow: ios ? 0 : 1 } as const;
 
 export function EmptyState({ filling, nothing, skeleton }: { filling: string; nothing: string; skeleton?: FirstLoadView }) {
   const { c, type } = useTokens();
