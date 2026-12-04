@@ -9,7 +9,6 @@
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Stack } from 'expo-router';
 import { useAnimatedHeaderHeight } from 'expo-router/native-stack';
-import { useMemo } from 'react';
 import { Animated, Platform, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,6 +23,14 @@ export const glassBar = ios && isLiquidGlassAvailable();
 /** The iOS inline navigation title's size at the default text size; Android's pushed headers keep Material's. */
 const BAR_TITLE = 17;
 
+/** One value per height: a list's bands compare their cover by identity (WeekHead), and each would otherwise make its own. */
+const fixedCovers = new Map<number, Animated.Value>();
+function fixedCover(height: number): Animated.Value {
+  const cover = fixedCovers.get(height) ?? new Animated.Value(height);
+  fixedCovers.set(height, cover);
+  return cover;
+}
+
 /**
  * How far the bar covers the top of a tab's list, where a sticky week head stops, as an animated value: the glass bar's
  * bottom edge as react-native-screens reports it, live through the large title's collapse, on iOS 26; nothing under an
@@ -32,9 +39,7 @@ const BAR_TITLE = 17;
 export function useBarCover(pushed: boolean): Animated.AnimatedInterpolation<number> | Animated.Value {
   const header = useAnimatedHeaderHeight();
   const { top } = useSafeAreaInsets();
-  const still = ios || pushed ? 0 : top + BAR;
-  const fixed = useMemo(() => new Animated.Value(still), [still]);
-  return glassBar ? header : fixed;
+  return glassBar ? header : fixedCover(ios || pushed ? 0 : top + BAR);
 }
 
 /** A screen the tab's view pushes, under a plain native header on both platforms. */
