@@ -1,10 +1,10 @@
 /**
- * The notice line (DESIGN-UI section 12): pinned above the player with its action in accent and a dismiss. On iOS the
- * raised surface under a rule; on Android Material's snackbar, the platform's one transient line: 4dp corners on the
- * inverse surface at elevation 3, 16dp from the edges, the action in the inverse primary. TalkBack reads the snackbar
- * as a live region; iOS has none, so NoticeProvider announces each line to VoiceOver (VIS-2). A swipe's confirmation
- * is the snackbar with its Undo and no dismiss, as the R5 swipe canvas draws it; its action
- * dismisses it, and a screen reader, which keeps it up, gets the dismiss back.
+ * The notice line (DESIGN-UI section 12): pinned above the mini player, and to the foot of the player sheet while it is
+ * up, with its action in accent and a dismiss. On iOS the raised surface under a rule; on Android Material's snackbar,
+ * the platform's one transient line: 4dp corners on the inverse surface at elevation 3, 16dp from the edges, the action
+ * in the inverse primary. NoticeProvider speaks each line, so drawing it twice is heard once (VIS-2). A swipe's
+ * confirmation is the snackbar with its Undo and no dismiss, as the R5 swipe canvas draws it; its action dismisses it,
+ * and a screen reader, which keeps it up, gets the dismiss back.
  */
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 
@@ -20,7 +20,7 @@ import { Type } from './Type';
 const WORDS = { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
 const SENTENCE = { flex: 1, minWidth: 140 } as const;
 
-function Snackbar() {
+function Snackbar({ foot }: { foot: number }) {
   const { c, dark, type } = useTokens();
   const { notice, dismiss } = useNotice();
   const screenReader = useScreenReader();
@@ -30,8 +30,7 @@ function Snackbar() {
   const act = notice.action;
   return (
     <View
-      accessibilityLiveRegion="polite"
-      style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: 16, paddingLeft: 16, borderRadius: 4, backgroundColor: c.ink, boxShadow: '0 3px 6px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.12)' }}
+      style={{ flexDirection: 'row', alignItems: 'center', minHeight: 48, marginHorizontal: 16, marginBottom: foot, paddingLeft: 16, borderRadius: 4, backgroundColor: c.ink, boxShadow: '0 3px 6px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.12)' }}
     >
       <View style={WORDS}>
         <Type style={{ ...SENTENCE, fontSize: type.fact, lineHeight: 20, color: c.bg, paddingVertical: 14 }}>{notice.text}</Type>
@@ -65,13 +64,13 @@ function Snackbar() {
   );
 }
 
-function Line() {
+function Line({ foot }: { foot: number }) {
   const { c, type } = useTokens();
   const { notice, dismiss } = useNotice();
   if (!notice) return null;
   return (
     <View
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingLeft: type.gutter, backgroundColor: c.raised, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44 + foot, paddingLeft: type.gutter, paddingBottom: foot, backgroundColor: c.raised, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border }}
     >
       <View style={{ ...WORDS, columnGap: 4 }}>
         <Type style={{ ...SENTENCE, fontSize: type.fact, color: c.ink, paddingVertical: 6 }}>{notice.text}</Type>
@@ -88,6 +87,7 @@ function Line() {
   );
 }
 
-export function Notice() {
-  return Platform.OS === 'android' ? <Snackbar /> : <Line />;
+/** `foot` is the space under the line down to the screen's edge, the line's own surface on iOS and clear on Android. */
+export function Notice({ foot = 0 }: { foot?: number }) {
+  return Platform.OS === 'android' ? <Snackbar foot={foot} /> : <Line foot={foot} />;
 }

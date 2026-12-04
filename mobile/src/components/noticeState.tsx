@@ -1,15 +1,14 @@
 /**
- * The notice line's state (DESIGN-UI section 12): one line, an optional action, and a dismiss. A line raised with `show`
- * (a failed wishlist press) replaces the last and leaves by itself after eight seconds, or stays until dismissed while a
- * screen reader is on. Under it, derived from the gather state, Bandcamp signing this phone out: "Sign in again" opens
- * Connect, it stays until acted on, and its dismiss lasts the session. Each line raised, and the signed-out line once per
- * sign-out, is a `notice_shown` by its code. The provider is also where the app speaks without moving a
- * screen reader's focus (VIS-2): each line as it appears, which Android's live region already reads (Notice.tsx), the
- * first walk ending or pausing (state/spoken.ts), and the player's note when nothing can play.
+ * The notice line's state (DESIGN-UI section 12): one line, an optional action, and a dismiss. A line raised with
+ * `show` (a failed wishlist press) replaces the last and leaves by itself after eight seconds, or stays until dismissed
+ * while a screen reader is on. Under it, derived from the gather state, Bandcamp signing this phone out: "Sign in
+ * again" opens Connect, it stays until acted on, and its dismiss lasts the session. Each line raised, and the
+ * signed-out line once per sign-out, is a `notice_shown` by its code. The provider is also where the app speaks without
+ * moving a screen reader's focus (VIS-2): each line once as it appears, however many places draw it (the tabs and the
+ * player sheet), the first walk ending or pausing (state/spoken.ts), and the player's note when nothing can play.
  */
 import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
 
 import { copy } from '@/copy';
 import { announce, useScreenReader } from '@/lib/a11y';
@@ -36,11 +35,6 @@ const SIGNED_OUT: NoticeLine = {
   text: copy.notice.signedOut,
   action: { label: copy.notice.signInAgain, onPress: () => router.push(connectHref('signed_out_notice')) },
 };
-
-/** iOS has no live regions, so VoiceOver hears the line announced; TalkBack hears Notice.tsx's live region. */
-function speakLine(text: string) {
-  if (Platform.OS === 'ios') announce(text);
-}
 
 const NoticeContext = createContext<Notices | null>(null);
 
@@ -85,7 +79,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
       setLine(next);
       const lifetime = noticeLifetime(reading.current, next.code === null);
       if (lifetime !== null) timer.current = setTimeout(() => setLine(null), lifetime);
-      speakLine(next.text);
+      announce(next.text);
       if (next.code !== null && next.code !== 'unreachable') track({ name: 'notice_shown', props: { code: next.code } });
     },
     [track],
@@ -99,7 +93,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     if (!signedOut) counted.current = false;
     if (!signedOutShown || counted.current) return;
     counted.current = true;
-    speakLine(SIGNED_OUT.text);
+    announce(SIGNED_OUT.text);
     track({ name: 'notice_shown', props: { code: 'signed_out' } });
   }, [signedOut, signedOutShown, track]);
 

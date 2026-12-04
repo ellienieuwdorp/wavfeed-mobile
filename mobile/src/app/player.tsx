@@ -18,6 +18,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Artwork } from '@/components/Artwork';
 import { Glyph, type GlyphName } from '@/components/Glyph';
 import { Heart } from '@/components/Heart';
+import { Notice } from '@/components/Notice';
 import { trackLine, usePlayControl } from '@/components/player/MiniPlayer';
 import { clock, usePlayer, usePlayerActions, usePlayerClock, usePlayerRelease } from '@/components/player/playerState';
 import { ROW, Tracklist, TRACKS_HEAD_LINE, TRACKS_HEAD_PAD } from '@/components/player/Tracklist';
@@ -55,6 +56,8 @@ const HEART = ios ? 44 : 48;
 const ART_HEART_DISC = ios ? 36 : 40;
 const ART_HEART_INSET = 12;
 const ART_RADIUS = ios ? 14 : 24;
+/** The notice line's distance above the safe area, the dock's on Android; on iOS the line fills the safe area. */
+const NOTICE_GAP = ios ? 0 : 12;
 /** How far below the status bar iOS hangs a page sheet's top edge on an iPhone in portrait. */
 const PAGE_SHEET_DROP = 10;
 /**
@@ -357,6 +360,7 @@ export default function PlayerSheet() {
   const { sample } = useLocalSearchParams<{ sample?: string }>();
   const [lifted, setLifted] = useState(false);
   const liftedNow = useRef(false);
+  const [noticeHeight, setNoticeHeight] = useState(0);
   const starting = SAMPLE_MODE && sample !== undefined;
   useSampleStart(starting);
   // A deep link or a stale history entry with nothing playing closes the sheet, so it never stands empty.
@@ -391,7 +395,7 @@ export default function PlayerSheet() {
         onScroll={ios ? onScroll : undefined}
         scrollEventThrottle={ios ? 16 : undefined}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: TOP, paddingBottom: (ios ? 0 : insets.bottom) + 32 }}
+        contentContainerStyle={{ paddingHorizontal: SIDE, paddingTop: TOP, paddingBottom: Math.max(noticeHeight, insets.bottom) - (ios ? insets.bottom : 0) + 32 }}
       >
         <View style={{ alignSelf: 'center', width: art, height: art, borderRadius: ART_RADIUS, backgroundColor: c.surface, boxShadow: '0 8px 20px rgba(0,0,0,0.16)' }}>
           <Artwork hue={current.hue} url={current.artUrl} size={art} radius={ART_RADIUS} />
@@ -404,6 +408,9 @@ export default function PlayerSheet() {
         <Transport />
         <Tracklist release={current} side={SIDE} top={SPACE.tracks} />
       </ScrollView>
+      <View onLayout={(e) => setNoticeHeight(e.nativeEvent.layout.height)} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, pointerEvents: 'box-none' }}>
+        <Notice foot={insets.bottom + NOTICE_GAP} />
+      </View>
     </View>
   );
 }
