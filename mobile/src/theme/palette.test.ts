@@ -35,8 +35,6 @@ const PAIRS: readonly (readonly [string, Key, readonly Key[], number, (readonly 
   ['faint text: the release day, gap rows, the player facts, "+N"', 'faint', PAGES, TEXT],
   ['link text: "View more", "Sign out", "Open on Bandcamp"', 'accentText', PAGES, TEXT],
   ['danger text', 'danger', PAGES, TEXT],
-  ["the Android mini player's lines on its dark-mode face", 'ink', ['borderLight'], TEXT],
-  ["the Android mini player's artist line", 'sub', ['borderLight'], TEXT],
   ["a week head's words on its band", 'ink', ['weekBand'], TEXT],
   ["a week head's date range on its band", 'sub', ['weekBand'], TEXT],
   ['words on a filled button', 'onAccent', ['accentText'], TEXT],
@@ -52,9 +50,16 @@ const PAIRS: readonly (readonly [string, Key, readonly Key[], number, (readonly 
   ["the filter button's glyph, a slider's or progress bar's fill against its track", 'accent', ['tint'], GLYPH],
 ];
 
+/** Pairs only the dark palette draws: the Android mini player, which stands on `surface` in light. */
+const DARK_PAIRS: typeof PAIRS = [
+  ["the Android mini player's title", 'ink', ['border'], TEXT],
+  ["the Android mini player's artist line", 'sub', ['border'], TEXT],
+  ["the Android mini player's play disc", 'accent', ['border'], GLYPH],
+];
+
 /** Tokens no pair covers, and why none needs to. */
 const UNPAIRED: Partial<Record<Key, string>> = {
-  border: 'hairlines and outlines beside a label, which carries the meaning',
+  borderLight: 'the hairline around a Feed card, whose words carry the meaning',
   weekBandEdge: "the week band's rules, which mark its edge against the rows it passes over",
   track: 'press highlights and ripples at 8 percent ink',
   wishlist: "the heart's fill inside its rim and the Settings dot beside its words; the swipe panel's words on it are WishlistSwipe's own white",
@@ -62,7 +67,7 @@ const UNPAIRED: Partial<Record<Key, string>> = {
 };
 
 for (const [name, palette] of [['light', light], ['dark', dark]] as const) {
-  for (const [what, fg, backgrounds, needs, short = []] of PAIRS) {
+  for (const [what, fg, backgrounds, needs, short = []] of name === 'dark' ? [...PAIRS, ...DARK_PAIRS] : PAIRS) {
     for (const bgKey of backgrounds) {
       const ratio = contrast(palette[fg], palette[bgKey]);
       const todo = short.includes(name) ? `${ratio.toFixed(2)}:1, waiting on the author's colour choice` : undefined;
@@ -74,7 +79,7 @@ for (const [name, palette] of [['light', light], ['dark', dark]] as const) {
 }
 
 test('every palette token is in a contrast pair or says why it needs none', () => {
-  const paired = new Set(PAIRS.flatMap(([, fg, backgrounds]) => [fg, ...backgrounds]));
+  const paired = new Set([...PAIRS, ...DARK_PAIRS].flatMap(([, fg, backgrounds]) => [fg, ...backgrounds]));
   const missing = (Object.keys(light) as Key[]).filter((key) => !paired.has(key) && UNPAIRED[key] === undefined);
   assert.deepEqual(missing, [], 'add a pair to PAIRS for each, or a reason to UNPAIRED');
 });

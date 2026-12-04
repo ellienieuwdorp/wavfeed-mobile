@@ -1,6 +1,6 @@
 /**
  * The mini player (DESIGN-UI section 10): artwork, "N. Track title" over the artist, and play or pause. On iOS 26 it
- * is the tab bar's bottom accessory, before that a GlassView capsule, and on Android a floating toolbar at elevation 3.
+ * is the tab bar's bottom accessory, before that a GlassView capsule, and on Android a bar at elevation 3 that grows.
  * Every slot keeps its size from the first frame, so a play only swaps glyphs and text. VoiceOver reaches nothing
  * inside an element, so the art and titles are an open button beside play; TalkBack reaches into the bar (VIS-M1).
  * Before anything plays the accessory stands as "Nothing playing", one element that opens nothing (VIS-M4).
@@ -8,7 +8,7 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { router } from 'expo-router';
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
-import { Platform, Pressable, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Artwork } from '@/components/Artwork';
 import { Glyph } from '@/components/Glyph';
@@ -17,16 +17,19 @@ import { copy } from '@/copy';
 import { playerCopy } from '@/player/copy';
 import { playerNote, playPress, shownTrack, type PlayableRelease } from '@/player/transport';
 import { SCALE_CAP } from '@/theme/textSize';
-import { ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { FAB_SHADOW, ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { usePlayer, usePlayerRelease, type Player } from './playerState';
 
 const ios = Platform.OS === 'ios';
 
-export const CAPSULE = ios ? 56 : 64;
+const CAPSULE = 56;
+const BAR = { minHeight: 64, borderRadius: 20 } as const;
+/** The art's inset from the Android bar's edge, less the border it sits inside. */
+const INSET = 8 - StyleSheet.hairlineWidth;
 
-// What the capsule holds of the two lines (DESIGN-UI section 7): iOS 26's 48pt accessory holds 20 + 17pt lines at 1.2
-// times (44.4pt), Android's 64dp toolbar 20 + 16dp lines at the row cap (57.6dp). One line grows at the row cap.
+// iOS 26's 48pt accessory holds the two lines, 20 + 17pt, at 1.2 times (DESIGN-UI section 7). One line, and Android's
+// bar, grow to the row cap.
 const TWO_LINE_CAP = ios ? 1.2 : SCALE_CAP.row;
 
 export function playerInAccessory(): boolean {
@@ -65,9 +68,14 @@ export function usePlayControl(): PlayControl {
   };
 }
 
-function PlayPause({ box, glyph, primary = false }: { box: number; glyph: number; primary?: boolean }) {
+/** Android's transparent border clips the ripple, which `overflow` cuts at the padding box, to the 40dp disc inside it. */
+const DISC_BORDER = { overflow: 'hidden', borderWidth: 4, borderColor: 'transparent' } as const;
+
+function PlayPause({ glyph }: { glyph: number }) {
   const { c } = useTokens();
   const control = usePlayControl();
+  const box = ios ? 44 : 48;
+  const icon = <Glyph name={control.pause ? 'pause' : 'play'} size={glyph} colour={ON_GLASS?.ink ?? c.onAccent} />;
   return (
     <Pressable
       onPress={control.onPress}
@@ -76,10 +84,10 @@ function PlayPause({ box, glyph, primary = false }: { box: number; glyph: number
       accessibilityRole="button"
       accessibilityLabel={control.label}
       accessibilityState={{ disabled: !control.enabled }}
-      android_ripple={ripple(primary ? c.onAccent : c.track)}
-      style={({ pressed }) => ({ width: box, height: box, borderRadius: primary ? 16 : box / 2, overflow: ios ? undefined : 'hidden', alignItems: 'center', justifyContent: 'center', backgroundColor: primary ? c.accent : undefined, opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
+      android_ripple={ripple(`${c.onAccent}33`)}
+      style={({ pressed }) => ({ width: box, height: box, borderRadius: box / 2, ...(ios ? null : DISC_BORDER), alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed, control.dim ? 0.4 : 1) })}
     >
-      <Glyph name={control.pause ? 'pause' : 'play'} size={glyph} colour={primary ? c.onAccent : (ON_GLASS?.ink ?? c.ink)} />
+      {ios ? icon : <View style={{ width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center', backgroundColor: c.accent }}>{icon}</View>}
     </Pressable>
   );
 }
@@ -88,14 +96,14 @@ function PlayPause({ box, glyph, primary = false }: { box: number; glyph: number
 function Titles({ release, note, single = false }: { release: PlayableRelease; note: string | null; single?: boolean }) {
   const { c } = useTokens();
   const player = usePlayer();
-  const sub = { fontSize: ios ? 13 : 12, lineHeight: ios ? 17 : 16, color: ON_GLASS?.sub ?? c.sub };
+  const sub = { fontSize: 13, lineHeight: ios ? 17 : 18, color: ON_GLASS?.sub ?? c.sub };
   const cap = single ? SCALE_CAP.row : TWO_LINE_CAP;
   return (
     <View style={{ flex: 1, minWidth: 0, justifyContent: 'center' }}>
       {single && note !== null ? (
         <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={sub}>{note}</Text>
       ) : (
-        <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={{ fontSize: ios ? 15 : 14, lineHeight: 20, fontWeight: ios ? '600' : '500', color: ON_GLASS?.ink ?? c.ink }}>
+        <Text numberOfLines={1} maxFontSizeMultiplier={cap} style={{ fontSize: 15, lineHeight: 20, fontWeight: ios ? '600' : '500', color: ON_GLASS?.ink ?? c.ink }}>
           {trackLine(player, release)}
         </Text>
       )}
@@ -121,19 +129,19 @@ function Contents({ release, inline = false }: { release: PlayableRelease; inlin
       accessibilityRole={ios ? undefined : 'button'}
       accessibilityLabel={ios ? undefined : label}
       android_ripple={ripple(c.track)}
-      style={({ pressed }) => ({ flex: 1, flexDirection: 'row', alignItems: 'center', gap: ios ? 10 : 12, paddingLeft: ios ? 10 : 8, paddingRight: ios ? 4 : 8, borderRadius: ios ? undefined : CAPSULE / 2, overflow: ios ? undefined : 'hidden', opacity: pressedOpacity(pressed) })}
+      style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', ...(ios ? { flex: 1, gap: 10, paddingLeft: 10, paddingRight: 4 } : { flexGrow: 1, gap: 12, padding: INSET, borderRadius: BAR.borderRadius, overflow: 'hidden' }), opacity: pressedOpacity(pressed) })}
     >
       <View
         accessible={ios}
         accessibilityRole={ios ? 'button' : undefined}
         accessibilityLabel={ios ? label : undefined}
         onAccessibilityTap={ios ? open : undefined}
-        style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: ios ? 10 : 12 }}
+        style={{ flex: 1, minWidth: 0, alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: ios ? 10 : 16 }}
       >
-        <Artwork hue={release.hue} url={release.artUrl} size={art} radius={ios ? (inline ? 5 : 6) : art / 2} />
+        <Artwork hue={release.hue} url={release.artUrl} size={art} radius={ios ? (inline ? 5 : 6) : 12} />
         <Titles release={release} note={note} single={inline} />
       </View>
-      {ios ? <PlayPause box={44} glyph={inline ? 18 : 21} /> : <PlayPause box={48} glyph={24} primary />}
+      <PlayPause glyph={ios ? (inline ? 18 : 21) : 24} />
     </Pressable>
   );
 }
@@ -170,17 +178,16 @@ export function MiniPlayer() {
   const { c, dark } = useTokens();
   const current = usePlayerRelease();
   if (!current) return null;
-  const shape = { height: CAPSULE, borderRadius: CAPSULE / 2, marginHorizontal: ios ? 14 : 16 };
   if (ios) {
     const glass = isLiquidGlassAvailable();
     return (
-      <GlassView glassEffectStyle="regular" isInteractive tintColor={`${c.raised}66`} style={[shape, glass ? null : { backgroundColor: c.raised }]}>
+      <GlassView glassEffectStyle="regular" isInteractive tintColor={`${c.raised}66`} style={[{ height: CAPSULE, borderRadius: CAPSULE / 2, marginHorizontal: 14 }, glass ? null : { backgroundColor: c.raised }]}>
         <Contents release={current} />
       </GlassView>
     );
   }
   return (
-    <View style={[shape, { backgroundColor: dark ? c.borderLight : c.surface, boxShadow: '0 3px 6px rgba(0,0,0,0.18), 0 1px 3px rgba(0,0,0,0.12)' }]}>
+    <View style={{ ...BAR, marginHorizontal: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: dark ? c.border : c.surface, boxShadow: FAB_SHADOW }}>
       <Contents release={current} />
     </View>
   );
