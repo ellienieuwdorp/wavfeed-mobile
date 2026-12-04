@@ -55,32 +55,31 @@ export function TabStack({ title, raised = false, pushed = [], filter = false }:
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
       <WithDock filter={filter}>
-        <AppBarFrame title={title} background={background}>
-          <Stack
-            screenOptions={{
-              headerShown: ios,
-              headerLargeTitle: true,
-              headerTransparent: glassBar,
-              headerShadowVisible: false,
-              headerLargeTitleShadowVisible: false,
-              headerStyle: bar,
-              headerLargeStyle: bar,
-              headerTintColor: c.accent,
-              headerTitleStyle: { color: c.ink, fontSize: ios ? Math.round(scaledSize(BAR_TITLE, fontScale, 'head')) : undefined },
-              headerLargeTitleStyle: { color: c.ink, fontSize: largeTitleSize(fontScale) },
-              contentStyle: { backgroundColor: background },
-            }}
-          >
-            <Stack.Screen name="index" options={{ title }} />
-            {pushed.map((screen) => (
-              <Stack.Screen
-                key={screen.name}
-                name={screen.name}
-                options={{ title: screen.title, headerShown: true, headerLargeTitle: false, headerTintColor: ios ? c.accent : c.ink, headerStyle: bar ?? (ios ? undefined : { backgroundColor: background }) }}
-              />
-            ))}
-          </Stack>
-        </AppBarFrame>
+        <Stack
+          screenLayout={({ route, children }) => (ios || route.name !== 'index' ? children : <AppBarFrame title={title} background={background}>{children}</AppBarFrame>)}
+          screenOptions={{
+            headerShown: ios,
+            headerLargeTitle: true,
+            headerTransparent: glassBar,
+            headerShadowVisible: false,
+            headerLargeTitleShadowVisible: false,
+            headerStyle: bar,
+            headerLargeStyle: bar,
+            headerTintColor: c.accent,
+            headerTitleStyle: { color: c.ink, fontSize: ios ? Math.round(scaledSize(BAR_TITLE, fontScale, 'head')) : undefined },
+            headerLargeTitleStyle: { color: c.ink, fontSize: largeTitleSize(fontScale) },
+            contentStyle: { backgroundColor: background },
+          }}
+        >
+          <Stack.Screen name="index" options={{ title }} />
+          {pushed.map((screen) => (
+            <Stack.Screen
+              key={screen.name}
+              name={screen.name}
+              options={{ title: screen.title, headerShown: true, headerLargeTitle: false, headerTintColor: ios ? c.accent : c.ink, headerStyle: bar ?? (ios ? undefined : { backgroundColor: background }) }}
+            />
+          ))}
+        </Stack>
       </WithDock>
     </View>
   );
