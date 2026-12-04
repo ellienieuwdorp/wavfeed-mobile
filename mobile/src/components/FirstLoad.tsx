@@ -7,7 +7,7 @@
  * lands fades in over them (awaitFirstLoad).
  */
 import { useEffect, type ReactNode } from 'react';
-import { useWindowDimensions, View, type DimensionValue, type TextProps } from 'react-native';
+import { Platform, useWindowDimensions, View, type DimensionValue, type TextProps, type ViewStyle } from 'react-native';
 import Animated, { Easing, FadeOut, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 
 import { useReduceMotion } from '@/player/motion';
@@ -25,6 +25,9 @@ const BREATH = { duration: 1600, easing: Easing.inOut(Easing.sin) };
 const DIM = 0.7;
 const REST = { duration: 400 };
 const LEAVE = FadeOut.duration(240);
+
+/** iOS draws the blocks on past a box the screen always holds (EMPTY_PLACE); Android would cut them there as they fade. */
+const PLACE: ViewStyle = Platform.OS === 'ios' ? { height: 240 } : { flex: 1, overflow: 'hidden' };
 
 const BLANK = ' ';
 /** The most cards "Bought by people you follow" holds (DESIGN-UI section 5). */
@@ -167,7 +170,7 @@ export function FirstLoad({ view, label, moving }: { view: FirstLoadView; label:
   useEffect(() => (reduce ? undefined : awaitFirstLoad(view)), [view, reduce]);
   const breath = useAnimatedStyle(() => ({ opacity: level.get() }));
   return (
-    <Animated.View exiting={reduce ? undefined : LEAVE} accessible accessibilityLabel={label} style={{ flex: 1, overflow: 'hidden', pointerEvents: 'none' }}>
+    <Animated.View exiting={reduce ? undefined : LEAVE} accessible accessibilityLabel={label} style={[PLACE, { pointerEvents: 'none' }]}>
       <Animated.View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[{ position: 'absolute', top: 0, left: 0, right: 0 }, breath]}>
         {view === 'feed' ? <FeedShape /> : <ReleasesShape />}
       </Animated.View>

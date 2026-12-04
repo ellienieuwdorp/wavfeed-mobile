@@ -160,7 +160,7 @@ export default function NewReleases() {
       contentInsetAdjustmentBehavior="automatic"
       ListFooterComponent={empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
       ListFooterComponentStyle={EMPTY_PLACE}
-      contentContainerStyle={{ flexGrow: 1, paddingBottom: empty ? 0 : 32 + clearance }}
+      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
     />
   );
