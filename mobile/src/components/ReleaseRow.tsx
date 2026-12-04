@@ -26,18 +26,18 @@ import { Type } from './Type';
 import { useHiddenWhileSwiped, useTakenBySwipe, WishlistSwipe } from './WishlistSwipe';
 
 const ios = Platform.OS === 'ios';
-const ART = 56;
-const GAP = ios ? 12 : 16;
+export const ART = { size: 56, radius: ios ? 6 : 8 } as const;
+export const GAP = ios ? 12 : 16;
 /** The 56 art with 6pt above and below it on iOS, 8dp on Android; a row with the day line or a larger text grows. */
-const MIN_HEIGHT = ios ? 68 : 72;
+export const MIN_HEIGHT = ios ? 68 : 72;
 /** The room a week's first and last rows add beside its bands, so the 6 a row leaves round its art grows to 12. */
-const WEEK_AIR = 6;
-const TRAILING = 16;
+export const WEEK_AIR = 6;
+export const TRAILING = 16;
 /** A row's faces: 24pt discs, three then "+N" (the author's request of 2026-10-15). */
 const FACE = 24;
 const FACES_CAP = 3;
 /** The iOS hairline starts at the text column: the 20pt gutter, the art and the gap. */
-const RULE_LEFT = 20 + ART + GAP;
+const RULE_LEFT = 20 + ART.size + GAP;
 
 /**
  * Spread on a FlatList of rows or Upcoming cards. `strictMode` memoises the row renderer so a row re-renders only with
@@ -226,8 +226,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
           const art = (
             <PlayArt
               release={release}
-              size={ART}
-              radius={ios ? 6 : 8}
+              {...ART}
               onLongPress={openMenu}
               from={from}
               spoken={count === null ? undefined : spokenFacts([count, heardDay])}

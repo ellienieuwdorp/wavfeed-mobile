@@ -1,20 +1,29 @@
 /**
- * What a view with no rows says (DESIGN-UI section 9): the filling-in line while the first walk runs, the view's own
- * empty line otherwise, and one "Sign in to Bandcamp" button when this phone has never held a signed-in Fan.
+ * What a view with no rows draws (DESIGN-UI section 9): while the first walk runs, the skeleton of a tab's view
+ * (FirstLoad) or the filling-in line; the view's own empty line otherwise, a walk that stopped or waits for a sign-in
+ * included; and one "Sign in to Bandcamp" button when this phone has never held a signed-in Fan.
  */
 import { router } from 'expo-router';
 import { Platform, Pressable, Text, View } from 'react-native';
 
 import { copy } from '@/copy';
+import { useAppState } from '@/state/appState';
 import { useGatherStatus } from '@/state/status';
 import { connectHref } from '@/tally/actions';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
+import type { FirstLoadView } from './filter/FilterEase';
+import { FirstLoad } from './FirstLoad';
+
 const ios = Platform.OS === 'ios';
 
-export function EmptyState({ filling, nothing }: { filling: string; nothing: string }) {
+/** A tab's empty state stands last in its scroll content and takes the rest of the screen. */
+export const EMPTY_PLACE = { flexGrow: 1 } as const;
+
+export function EmptyState({ filling, nothing, skeleton }: { filling: string; nothing: string; skeleton?: FirstLoadView }) {
   const { c, type } = useTokens();
-  const { loaded, hasIdentity, catchingUp } = useGatherStatus();
+  const { loaded, hasIdentity, catchingUp, catchUp } = useGatherStatus();
+  const { gather } = useAppState();
   if (!loaded) return null;
   if (!hasIdentity) {
     return (
@@ -30,5 +39,7 @@ export function EmptyState({ filling, nothing }: { filling: string; nothing: str
       </View>
     );
   }
-  return <Text style={{ fontSize: type.body, color: c.sub, paddingHorizontal: type.gutter, paddingTop: 16 }}>{catchingUp ? filling : nothing}</Text>;
+  const running = catchingUp && !gather.stopped && gather.pausedReason === null;
+  if (running && skeleton !== undefined) return <FirstLoad view={skeleton} label={filling} moving={catchUp?.moving ?? false} />;
+  return <Text style={{ fontSize: type.body, color: c.sub, paddingHorizontal: type.gutter, paddingTop: 16 }}>{running ? filling : nothing}</Text>;
 }

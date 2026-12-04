@@ -7,7 +7,7 @@
  * Expressive shapes: 12dp covers, 16dp cards.
  */
 import { openURL } from 'expo-linking';
-import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent } from 'react-native';
+import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent, type ViewStyle } from 'react-native';
 
 import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, creditText, fanName, releasedOnPhrase, sep, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import { isDemoFan } from '@/demo/fan';
@@ -15,7 +15,7 @@ import type { BoughtItem, CuratedQuote, FeedItem, NewItem } from '@/domain/views
 import { notOutYet } from '@/domain/newReleases';
 import { fanPageUrl } from '@/lib/format';
 import { useAppState } from '@/state/appState';
-import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { pressedOpacity, ripple, useTokens, type Palette } from '@/theme/tokens';
 import { releaseHeart } from '@/wishlist/target';
 
 import { AvatarStack } from './AvatarStack';
@@ -27,8 +27,8 @@ import { RowMenu, RowSurface } from './RowMenu';
 import { Type } from './Type';
 
 const ios = Platform.OS === 'ios';
-const COVER = ios ? 132 : 136;
-const COVER_DATE = { fontSize: 13, lineHeight: 18 } as const;
+export const COVER = { size: ios ? 132 : 136, radius: ios ? 6 : 12 } as const;
+export const COVER_DATE = { fontSize: 13, lineHeight: 18 } as const;
 const LEVEL_BLANK = '\u00a0';
 
 /** Lines a screen reader skips, since the art's label says them. */
@@ -68,7 +68,7 @@ export function CoverTile({ item, now }: { item: NewItem; now: Date }) {
   return (
     <RowMenu release={item}>
       {(openMenu) => (
-        <PlayArt release={item} size={COVER} radius={ios ? 6 : 12} onLongPress={openMenu} badge={badge} spoken={spokenFacts([item.pageName, released, spoken])} style={{ width: COVER }}>
+        <PlayArt release={item} {...COVER} onLongPress={openMenu} badge={badge} spoken={spokenFacts([item.pageName, released, spoken])} style={{ width: COVER.size }}>
           <View style={{ gap: 2, marginTop: 8 }}>
             <Type {...title} style={[{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.ink }, title.style]}>{item.title}</Type>
             <Type numberOfLines={1} style={{ fontSize: 13, color: c.sub }}>{item.pageName}</Type>
@@ -91,8 +91,13 @@ const HEART_REACH = ios ? -12 : -13;
 /** The 20pt faces press 2pt above, off the credit line, and down to the sentence: 44pt on iOS, 48dp on Android (VIS-13, DESIGN-UI section 11). */
 const FACES_SLOP = { top: 2, bottom: ios ? 22 : 26, left: 8, right: 8 };
 
-const SENTENCE = ios ? { fontSize: 13, lineHeight: 18 } : { fontSize: 14, lineHeight: 20 };
+export const SENTENCE = ios ? { fontSize: 13, lineHeight: 18 } : { fontSize: 14, lineHeight: 20 };
 const CARD_RADIUS = ios ? 14 : 16;
+export const CARD_ART = { size: 88, radius: ios ? 8 : 12 } as const;
+
+export function cardSurface(c: Palette): ViewStyle {
+  return { backgroundColor: c.surface, borderRadius: CARD_RADIUS, borderCurve: ios ? 'continuous' : undefined, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderLight, padding: 14, gap: 10 };
+}
 
 export function OverlapPanel({ item, since, now }: { item: BoughtItem; since: string; now: Date }) {
   const { c } = useTokens();
@@ -105,9 +110,9 @@ export function OverlapPanel({ item, since, now }: { item: BoughtItem; since: st
   return (
     <RowMenu release={item} boughtBy={item.buyers}>
       {(openMenu) => (
-        <RowSurface open={openMenu} onPress={() => play(item)} radius={CARD_RADIUS} style={{ backgroundColor: c.surface, borderRadius: CARD_RADIUS, borderCurve: ios ? 'continuous' : undefined, borderWidth: StyleSheet.hairlineWidth, borderColor: c.borderLight, padding: 14, gap: 10 }}>
+        <RowSurface open={openMenu} onPress={() => play(item)} radius={CARD_RADIUS} style={cardSurface(c)}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <PlayArt release={item} size={88} radius={ios ? 8 : 12} onLongPress={openMenu} badge={badge} named={copy.titleBy(item.title, credit.artist)} spoken={spokenFacts([credit.extra, count, buyers + bought])} />
+            <PlayArt release={item} {...CARD_ART} onLongPress={openMenu} badge={badge} named={copy.titleBy(item.title, credit.artist)} spoken={spokenFacts([credit.extra, count, buyers + bought])} />
             <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Type {...UNSPOKEN} numberOfLines={lines} style={{ fontSize: 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{item.title}</Type>
               <Type {...UNSPOKEN} numberOfLines={lines} style={{ fontSize: 13, color: c.sub }}>{creditText(credit)}</Type>

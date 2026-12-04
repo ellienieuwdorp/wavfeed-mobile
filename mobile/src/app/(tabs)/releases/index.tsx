@@ -13,7 +13,7 @@ import { useEffect, useEffectEvent, useMemo } from 'react';
 import { FlatList, RefreshControl } from 'react-native';
 
 import { useAppBar } from '@/components/AppBar';
-import { EmptyState } from '@/components/EmptyState';
+import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
@@ -40,7 +40,6 @@ type Row = RowRelease & { readonly buyers: readonly FanRef[] };
 
 type Item =
   | { key: string; kind: 'header'; count: number | null; filteredBy: string | null }
-  | { key: string; kind: 'empty' }
   | { key: string; kind: 'nomatch'; named: string }
   | { key: string; kind: 'shelf'; cards: readonly ShelfCard[] }
   | { key: string; kind: 'week'; heading: string; detail: string }
@@ -52,8 +51,6 @@ function render({ item }: { item: Item }) {
   switch (item.kind) {
     case 'header':
       return <ScreenHeader filterable count={item.count} filteredBy={item.filteredBy} />;
-    case 'empty':
-      return <EmptyState filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} />;
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'shelf':
@@ -144,14 +141,12 @@ export default function NewReleases() {
         }
       });
     }
-    if (list.length === 1) {
-      if (named !== null && filtered.total > 0) list.push({ key: 'nomatch', kind: 'nomatch', named: copy.filter.nothingNamed(named.min, named.tags) });
-      else list.push({ key: 'empty', kind: 'empty' });
-    }
+    if (list.length === 1 && named !== null && filtered.total > 0) list.push({ key: 'nomatch', kind: 'nomatch', named: copy.filter.nothingNamed(named.min, named.tags) });
     return list;
   }, [view, sections, filtered, applied, day]);
 
   const { bands } = useWeekBands(items);
+  const empty = filtered !== null && items.length === 1;
 
   return (
     <FlatList
@@ -163,7 +158,9 @@ export default function NewReleases() {
       {...bands}
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: 32 + clearance }}
+      ListFooterComponent={empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
+      ListFooterComponentStyle={EMPTY_PLACE}
+      contentContainerStyle={{ flexGrow: 1, paddingBottom: empty ? 0 : 32 + clearance }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
     />
   );
