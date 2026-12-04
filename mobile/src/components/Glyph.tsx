@@ -1,16 +1,16 @@
 /**
- * Every interface glyph in each platform's own set (DESIGN-UI section 10 for the player's): an SF
- * Symbol on iOS and the Material Symbol on Android, both through expo-symbols, in a fixed `size` square so play turning
- * into pause moves nothing around it. On Android expo-symbols draws the symbol as text in its font, which the font
- * scale grows past the square, so it is asked for at `size` over the scale (review VIS-1). That lands at `size` where
- * the scale is linear; Android 14 and later scale large text by less, so there a glyph above about 24dp draws a little
- * under its square at a large font scale, never past it. The Ionicon is only the fallback where a symbol cannot draw.
- * The heart is not a glyph: it is Bandcamp's silhouette everywhere (DESIGN-UI section 12).
+ * Every interface glyph in a fixed `size` square, so play turning into pause moves nothing around it: an SF Symbol on
+ * iOS and the Material Symbol on Android, both through expo-symbols. Its Android font is the unfilled one, so the four
+ * transport glyphs there come solid from MaterialIcons (DESIGN-UI section 10). expo-symbols' text grows with the font
+ * scale, so it is asked for at `size` over the scale (review VIS-1); Android 14 and later scale large text by less, so
+ * there a glyph above about 24dp draws a little under its square at a large font scale, never past it. The Ionicon is
+ * only the fallback where a symbol cannot draw. The heart is Bandcamp's silhouette, not a glyph (DESIGN-UI section 12).
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { SymbolView, type SymbolWeight } from 'expo-symbols';
 import type { ComponentProps } from 'react';
-import { Platform, useWindowDimensions, type ColorValue } from 'react-native';
+import { Platform, View, useWindowDimensions, type ColorValue } from 'react-native';
 import type { SFSymbol } from 'sf-symbols-typescript';
 
 type IonName = ComponentProps<typeof Ionicons>['name'];
@@ -62,6 +62,13 @@ const GLYPHS: Readonly<Record<GlyphName, { sf: SFSymbol; md: AndroidSymbol; ion:
   expand: { sf: 'chevron.down', md: 'keyboard_arrow_down', ion: 'chevron-down' },
 };
 
+const SOLID: Partial<Record<GlyphName, ComponentProps<typeof MaterialIcons>['name']>> = {
+  play: 'play-arrow',
+  pause: 'pause',
+  previous: 'skip-previous',
+  next: 'skip-next',
+};
+
 type Props = { name: GlyphName; size: number; colour: ColorValue; weight?: SymbolWeight };
 
 const ios = Platform.OS === 'ios';
@@ -69,6 +76,14 @@ const ios = Platform.OS === 'ios';
 export function Glyph({ name, size, colour, weight = 'semibold' }: Props) {
   const glyph = GLYPHS[name];
   const { fontScale } = useWindowDimensions();
+  const solid = ios ? undefined : SOLID[name];
+  if (solid !== undefined) {
+    return (
+      <View aria-hidden style={{ width: size, height: size }}>
+        <MaterialIcons name={solid} size={size} style={{ lineHeight: size, includeFontPadding: false, color: colour }} />
+      </View>
+    );
+  }
   return (
     <SymbolView
       name={{ ios: glyph.sf, android: glyph.md }}
