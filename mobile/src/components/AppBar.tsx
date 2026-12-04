@@ -23,7 +23,7 @@ const TITLE_LINE = 36;
 const COLLAPSE_AT = TITLE_TOP + TITLE_LINE / 2;
 const FADE_MS = 150;
 
-type Frame = { title: string; subtitle: string | null; setSubtitle: (s: string | null) => void; setCollapsed: (on: boolean) => void };
+type Frame = { title: string; subtitle: string | null; setSubtitle: (s: string | null) => void; setCollapsed: (on: boolean) => void; setFill: (fill: ReactNode) => void };
 
 const FrameContext = createContext<Frame | null>(null);
 
@@ -47,6 +47,16 @@ export function useAppBarAtRest(): void {
   useEffect(() => {
     setCollapsed?.(false);
   }, [setCollapsed]);
+}
+
+/** Draws `fill` behind the collapsed bar's words while the calling list is mounted: the week bands' colour (WeekHead). */
+export function useAppBarFill(fill: ReactNode): void {
+  const setFill = useContext(FrameContext)?.setFill;
+  useEffect(() => {
+    if (fill === null) return undefined;
+    setFill?.(fill);
+    return () => setFill?.(null);
+  }, [setFill, fill]);
 }
 
 /**
@@ -116,7 +126,7 @@ export function AppBarTitle({
 /** The title's line box and the box's padding leave 8 under its glyphs at 28sp; 8 more puts the pill 16 below them. */
 const PILL_TOP = 8;
 
-function CollapsedBar({ collapsed, background }: { collapsed: boolean; background: string }) {
+function CollapsedBar({ collapsed, background, fill }: { collapsed: boolean; background: string; fill: ReactNode }) {
   const { c } = useTokens();
   const insets = useSafeAreaInsets();
   const frame = useContext(FrameContext);
@@ -131,6 +141,7 @@ function CollapsedBar({ collapsed, background }: { collapsed: boolean; backgroun
         importantForAccessibility="no-hide-descendants"
         style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + BAR, paddingTop: insets.top, paddingHorizontal: 16, justifyContent: 'center', backgroundColor: c.raised, opacity, pointerEvents: collapsed ? 'auto' : 'none' }}
       >
+        {fill}
         <Type scale="head" numberOfLines={1} style={{ fontSize: 22, lineHeight: 28, color: c.ink }}>{frame?.title}</Type>
         {frame?.subtitle ? <Type scale="head" numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.sub }}>{frame.subtitle}</Type> : null}
       </Animated.View>
@@ -142,12 +153,13 @@ function CollapsedBar({ collapsed, background }: { collapsed: boolean; backgroun
 export function AppBarFrame({ title, background, children }: { title: string; background: string; children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [subtitle, setSubtitle] = useState<string | null>(null);
+  const [fill, setFill] = useState<ReactNode>(null);
   if (Platform.OS !== 'android') return children;
   return (
-    <FrameContext value={{ title, subtitle, setSubtitle, setCollapsed }}>
+    <FrameContext value={{ title, subtitle, setSubtitle, setCollapsed, setFill }}>
       <View style={{ flex: 1 }}>
         {children}
-        <CollapsedBar collapsed={collapsed} background={background} />
+        <CollapsedBar collapsed={collapsed} background={background} fill={fill} />
       </View>
     </FrameContext>
   );
