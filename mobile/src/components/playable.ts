@@ -40,16 +40,18 @@ export function artistOf(item: RowRelease): string {
   return creditOf(item).artist;
 }
 
+/** The label is the credit line's extra name; with none, the label credit, whose null and undefined the player tells apart. */
 export function toPlayable(item: RowRelease): PlayableRelease {
+  const credit = creditOf(item);
   return {
     itemType: playableItemType(item.itemType),
     itemId: item.itemId,
     title: item.title,
-    artist: artistOf(item),
+    artist: credit.artist,
     url: item.itemUrl,
     artUrl: releaseArtUrl(item.artId),
     hue: hueFor(item.itemId),
-    label: item.label,
+    label: credit.extra ?? item.label,
     releaseDate: item.releaseDate,
   };
 }
