@@ -138,7 +138,9 @@ function mergeRelease(existing: ParsedRelease, next: ParsedRelease): ParsedRelea
 }
 
 function mergeStory(existing: ParsedStory, next: ParsedStory): ParsedStory {
-  return { ...next, reviewText: next.reviewText ?? existing.reviewText };
+  // One Fan's purchases of a Release are one Story, dated by the newest (ADR-0005).
+  const [older, newer] = next.storyType === 'purchase' && next.storyDate < existing.storyDate ? [next, existing] : [existing, next];
+  return { ...newer, reviewText: newer.reviewText ?? older.reviewText };
 }
 
 function releaseKey(itemType: ItemType, itemId: number): string {
