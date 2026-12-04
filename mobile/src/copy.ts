@@ -390,8 +390,6 @@ export const copy = {
   upcoming: {
     title: UPCOMING_HEAD,
   },
-  /** New releases' rule above the rows the Fan's last visit already held (DESIGN-UI section 3). */
-  lastLooked: 'Since you last looked',
   /** `facts` from spokenFacts, as an Upcoming card or a Drop row adds its count and release day. */
   play: (title: string, facts = '') => (facts === '' ? `Play ${title}` : `Play ${title}, ${facts}`),
   pause: (title: string, facts = '') => (facts === '' ? `Pause ${title}` : `Pause ${title}, ${facts}`),

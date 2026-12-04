@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import vm from 'node:vm';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
@@ -22,11 +22,9 @@ import * as endpoints from '@/domain/endpoints';
 import * as releaseFilter from '@/domain/releaseFilter';
 import { CRUMBS_PAGE_ENDPOINT, type BandcampDocument } from '@/bandcamp/wire';
 import { EMPTY_GATHER_STATE } from '@/fetcher/sink';
-import { GATHER_INTERVAL_MS } from '@/fetcher/cadence';
 
-import { BAND_ID, bandDetailsPayload, discographyItem, feedPayload, followingBandsFirstPage, nrEntry, PREORDER_ITEM_ID, PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload } from '../../test/fixtures';
+import { BAND_ID, bandDetailsPayload, discographyItem, feedPayload, followingBandsFirstPage, PREORDER_ITEM_ID, PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload } from '../../test/fixtures';
 import { openTestStore } from '../../test/nodeDb';
-import { readKv, writeKv } from '../store/kv';
 import { countForProjection, insertRawDocument } from '../store/rawDocuments';
 import type { AppState } from './appState';
 import * as filterSettings from './filterSettings';
@@ -87,7 +85,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const changes = (before: readonly unknown[] | undefined, next: readonly unknown[]) => before === undefined || before.length !== next.length || next.some((value, i) => !Object.is(value, before[i]));
   const hooks = {
     createContext: () => context,
-    useContext: () => provider ? contextValue : ({ db, version: 0, gather: EMPTY_GATHER_STATE }),
+    useContext: () => provider ? contextValue : ({ db, version: 0 }),
     useState: (initial: unknown) => {
       const at = slot();
       if (!('value' in at)) at.value = typeof initial === 'function' ? initial() : initial;
@@ -140,15 +138,6 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
   const store = loadStore(hooks, state);
-  const away = { tab: 'releases', app: 'active', heard: [] as (() => void)[] };
-  const listen = (_: string, listener: () => void) => { away.heard.push(listener); return () => {}; };
-  const tabs = { getState: () => ({ index: 0, routes: [{ name: away.tab }] }), addListener: listen };
-  const looked = load('./lastLooked.ts', {
-    react: hooks, 'expo-router': { useNavigation: () => inTab },
-    'react-native': { AppState: { get currentState() { return away.app; }, addEventListener: (type: string, listener: () => void) => ({ remove: listen(type, listener) }) } },
-    '@/fetcher/cadence': { GATHER_INTERVAL_MS }, '@/store/kv': { readKv, writeKv }, '@/tally/errors': { reportCode: () => assert.fail('mark read failed') }, './appState': state,
-  });
-  const inTab = { getParent: () => tabs };
   const screen = load(file, {
     react: hooks, 'react/jsx-runtime': jsx, 'react-native': { FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'expo-router': {
@@ -160,7 +149,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/filter/FilterEase': { FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
     '@/state/releaseFilter': store,
     '@/components/AppBar': { useAppBar: () => ({ scroll: {} }), useAppBarAtRest: () => {} },
-    '@/components/EmptyState': {}, '@/components/GapRow': {}, '@/components/LookedRule': {}, '@/state/lastLooked': looked, '@/components/player/Dock': { useDockClearance: () => 0 },
+    '@/components/EmptyState': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
     '@/copy': copy, '@/lib/dates': dates, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
     '@/state/refresh': { useRefresh: () => ({ refreshing: false, onRefresh: () => {} }) },
@@ -199,8 +188,6 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
     focus: (on: boolean) => { focused = on; dirty = true; },
-    /** Another tab, or the app in the background, and back. */
-    go: (to: { tab?: string; app?: string }) => { Object.assign(away, to); away.heard.forEach((listener) => listener()); },
     unmount: () => [...screenSlots, ...providerSlots].forEach((at) => at.cleanup?.()),
   };
 }
@@ -426,71 +413,4 @@ test('?people=0 over saved people-on shows it off for the visit and keeps it on 
   store.useReleaseFilter().update(filterSettings.NOTHING_CHOSEN);
   await settle();
   assert.deepEqual(await filterSettings.readFilterSettings(db), filterSettings.NOTHING_CHOSEN);
-});
-
-const LOOKED_KEY = 'releases_last_looked';
-
-/** Releases the Sweep found before they came out on these October days. */
-async function outOn(db: SQLiteDatabase, days: readonly number[]) {
-  await insertRawDocument(db, {
-    endpoint: 'band_details', fetchedAt: '2026-09-29T10:01:00.000Z',
-    payload: bandDetailsPayload({ items: days.map((day) => discographyItem({ item_id: 9000 + day, release_date: `${day} Oct 2026 00:00:00 GMT`, item_url: `https://label.bandcamp.com/album/r${day}` })) }),
-  });
-  await fold(db);
-}
-
-const drawn = (items: readonly Item[]) => items.flatMap((item) => (item.kind === 'looked' ? ['rule'] : item.kind === 'week' ? ['week'] : (/90\d\d|4102938475/.exec(item.key) ?? []))).join(' ');
-const october = (day: number) => Date.UTC(2026, 9, day);
-
-async function lookedStore(t: TestContext) {
-  t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: Date.parse('2026-10-14T10:00:00.000Z') });
-  const { db, close } = await openTestStore();
-  t.after(close);
-  await insertRawDocument(db, { endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt: '2026-09-29T10:00:00.000Z' });
-  await outOn(db, [7, 12, 13]);
-  return db;
-}
-
-for (const [name, mark, rows] of [
-  ['no mark', null, 'week 9013 9012 week 9007'],
-  ['a mark inside a week', october(12), 'week 9013 rule 9012 week 9007'],
-  ['a mark between weeks', october(7), 'week 9013 9012 rule week 9007'],
-  ['nothing new', october(13), 'week 9013 9012 week 9007'],
-  ['nothing older', october(1), 'week 9013 9012 week 9007'],
-] as const) {
-  test(`New releases with ${name} draws the last-looked rule where it belongs`, async (t) => {
-    const db = await lookedStore(t);
-    if (mark !== null) await writeKv(db, LOOKED_KEY, mark);
-    const at = mount('../app/(tabs)/releases/index.tsx', db);
-    t.after(at.unmount);
-    assert.equal(drawn(await at.read()), rows);
-  });
-}
-
-test('the last-looked rule holds through a short absence and moves once the view was out of sight for a gather interval', async (t) => {
-  const db = await lookedStore(t);
-  await writeKv(db, LOOKED_KEY, october(12));
-  const at = mount('../app/(tabs)/releases/index.tsx', db);
-  t.after(at.unmount);
-  const held = 'week 9013 rule 9012 week 9007';
-  assert.equal(drawn(await at.read()), held);
-  at.go({ app: 'background' });
-  await settle();
-  assert.equal(await readKv(db, LOOKED_KEY), october(13), 'leaving keeps the newest row day');
-  t.mock.timers.setTime(Date.now() + GATHER_INTERVAL_MS - 1);
-  at.go({ app: 'active' });
-  assert.equal(drawn(await at.read()), held, 'a short absence is the same visit');
-  at.go({ tab: 'settings' });
-  t.mock.timers.tick(GATHER_INTERVAL_MS);
-  assert.equal(drawn(await at.read()), 'week 9013 9012 week 9007', 'the rule moves behind the other tab');
-});
-
-test("a Release placed on its Story's clock time is not new on the day the Fan last looked", async (t) => {
-  const db = await lookedStore(t);
-  await insertRawDocument(db, { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [nrEntry({ new_date: null, story_date: '13 Oct 2026 09:10:00 GMT' })] }), fetchedAt: '2026-10-13T10:00:00.000Z' });
-  await fold(db);
-  await writeKv(db, LOOKED_KEY, october(13));
-  const at = mount('../app/(tabs)/releases/index.tsx', db);
-  t.after(at.unmount);
-  assert.equal(drawn(await at.read()), 'week 4102938475 9013 9012 week 9007');
 });
