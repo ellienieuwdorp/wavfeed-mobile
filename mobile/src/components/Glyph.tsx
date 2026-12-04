@@ -29,6 +29,7 @@ export type GlyphName =
   | 'external'
   | 'copy'
   | 'copied'
+  | 'refresh'
   | 'filter'
   | 'people'
   | 'search'
@@ -51,6 +52,7 @@ const GLYPHS: Readonly<Record<GlyphName, { sf: SFSymbol; md: AndroidSymbol; ion:
   external: { sf: 'arrow.up.right', md: 'open_in_new', ion: 'open-outline' },
   copy: { sf: 'doc.on.doc', md: 'content_copy', ion: 'copy-outline' },
   copied: { sf: 'checkmark', md: 'check', ion: 'checkmark' },
+  refresh: { sf: 'arrow.clockwise', md: 'sync', ion: 'sync' },
   // New releases' filter.
   filter: { sf: 'line.3.horizontal.decrease', md: 'filter_list', ion: 'filter' },
   people: { sf: 'person.2.fill', md: 'group', ion: 'people' },

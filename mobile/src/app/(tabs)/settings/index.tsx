@@ -1,27 +1,28 @@
 /**
- * Settings in the order of DESIGN-UI section 11, live on the store: the account card, Bandcamp on this phone with its
- * custody foot, keeping up while closed, appearance, the usage switch with its sharing code (hidden in a build that can
- * never send and in the Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing
- * everything gathered here (which sends `store_removed` first while sharing is on). Android draws the status as one list
- * item and its actions as Material buttons; a development build adds the store's facts under the version. The Demo has
- * Sign in and no account.
+ * Settings in the order of DESIGN-UI section 11, live on the store: the account, Bandcamp on this phone, keeping up
+ * while closed, appearance, the usage switch with its sharing code (hidden in a build that can never send and in the
+ * Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing everything gathered here
+ * (which sends `store_removed` first while sharing is on). Android says the account and the status in one tile; a
+ * development build adds the store's facts under the version. The Demo has Sign in and no account.
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, PixelRatio, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
 import { CodeFoot } from '@/components/CodeFoot';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Glyph } from '@/components/Glyph';
 import { KeepUpSwitch } from '@/components/KeepUpSwitch';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { ButtonRow, Cell, Group, GroupFoot, GroupHead, ListButton, SwitchCell } from '@/components/SettingsList';
-import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
+import { Cell, Group, GroupFoot, GroupHead, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton, TileRow } from '@/components/SettingsList';
+import { Type } from '@/components/Type';
+import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
@@ -34,24 +35,39 @@ import { readOverview } from '@/store/queries';
 import { connectHref } from '@/tally/actions';
 import { feedbackFacts } from '@/tally/appFacts';
 import { useSharing } from '@/tally/Sharing';
-import { setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
+import { scaledSize } from '@/theme/textSize';
+import { SCROLL_PRESS_DELAY_MS, setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
 
-/** On Android the dot sits in a 24dp icon slot, so its row's text starts at 56dp with the device row's. */
 function Dot({ colour }: { colour: string }) {
-  const slot = ios ? 8 : 24;
+  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colour }} />;
+}
+
+type Status = { colour: string; title: string; sub?: string };
+
+/** Android's status, its dot centred on the title's first line; with no Fan named above it the title is the tile's own. */
+function StatusLines({ colour, title, sub, heads }: Status & { heads: boolean }) {
+  const { c } = useTokens();
+  const { fontScale } = useWindowDimensions();
+  const face = heads ? TILE_TITLE : TILE_SUB;
   return (
-    <View style={{ width: slot, height: slot, alignItems: 'center', justifyContent: 'center' }}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colour }} />
+    <View style={{ flexDirection: 'row', gap: 8 }}>
+      <View style={{ height: scaledSize(face.lineHeight, fontScale, 'row'), justifyContent: 'center' }}>
+        <Dot colour={colour} />
+      </View>
+      <View style={{ flexShrink: 1, gap: 2 }}>
+        <Type style={{ ...face, color: heads ? c.ink : c.sub }}>{title}</Type>
+        {sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{raised(sub)}</Type> : null}
+      </View>
     </View>
   );
 }
 
 function Avatar({ url, initials }: { url: string | null; initials: string }) {
   const { c } = useTokens();
-  const size = ios ? 36 : 40;
+  const size = ios ? 36 : 48;
   if (url !== null) {
     // The stored address names Bandcamp's 50px size; the face asks for the one this screen draws (finding VIS-M3).
     const sized = sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(size));
@@ -113,18 +129,13 @@ export default function Settings() {
       void usage.turnOn().catch(() => undefined);
     } else void usage.turnOff().then(setDroppedCode, () => setOffFailed(true));
   };
-  const usageFoot = offFailed ? (
-    <GroupFoot text={s.turnOffFailed} />
-  ) : usage.code !== null ? (
-    <>
-      <GroupFoot text={s.usageFoot} />
-      <CodeFoot line={s.yourCode} code={usage.code} />
-    </>
+  const usageText = offFailed ? s.turnOffFailed : s.usageFoot;
+  const justOff = !offFailed && usage.code === null && droppedCode !== null;
+  const codeFoot = offFailed ? null : usage.code !== null ? (
+    <CodeFoot key="on" line={s.yourCode} code={usage.code} />
   ) : droppedCode !== null ? (
-    <CodeFoot line={s.turnedOff} code={droppedCode} />
-  ) : (
-    <GroupFoot text={s.usageFoot} />
-  );
+    <CodeFoot key="off" line={s.turnedOff} code={droppedCode} />
+  ) : null;
   const sendFeedback = () => {
     const query = `subject=${encodeURIComponent(s.feedbackSubject)}&body=${encodeURIComponent(s.feedbackBody(feedbackFacts(usage.code)))}`;
     openURL(`mailto:${FEEDBACK_ADDRESS}?${query}`).catch(() => undefined);
@@ -163,22 +174,21 @@ export default function Settings() {
   // not happen. The row shows a spinner and takes no press while it runs. Bandcamp's art and Fan faces that expo-image
   // keeps on disk go too, so nothing gathered outlives the press (finding PRIV-3, the privacy page).
   const [removing, setRemoving] = useState(false);
+  const remove = () => {
+    setRemoving(true);
+    void (async () => {
+      await usage.trackAndFlush({ name: 'store_removed', props: {} });
+      await turnRunning()?.catch(() => undefined);
+      await app.removeStore();
+      await Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]).catch(() => undefined);
+    })().finally(() => setRemoving(false));
+  };
+  const [confirming, setConfirming] = useState(false);
+  const removeBody = s.removeAllBody(status === 'connected');
   const removeAll = () =>
-    Alert.alert(s.removeAllTitle, s.removeAllBody(status === 'connected'), [
+    Alert.alert(s.removeAllTitle, removeBody, [
       { text: s.cancel, style: 'cancel' },
-      {
-        text: s.removeAllConfirm,
-        style: 'destructive',
-        onPress: () => {
-          setRemoving(true);
-          void (async () => {
-            await usage.trackAndFlush({ name: 'store_removed', props: {} });
-            await turnRunning()?.catch(() => undefined);
-            await app.removeStore();
-            await Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]).catch(() => undefined);
-          })().finally(() => setRemoving(false));
-        },
-      },
+      { text: s.removeAllConfirm, style: 'destructive', onPress: remove },
     ]);
 
   const appearance = (
@@ -193,119 +203,155 @@ export default function Settings() {
     />
   );
 
-  const statusCell =
-    status === 'connected' ? (
-      <Cell leading={<Dot colour={c.online} />} leadingOnTitle title={s.signedInAs(handle)} sub={(busy && s.phase(gather.phase)) || gatheredAgo} />
-    ) : status === 'signedOut' ? (
-      <Cell
-        leading={<Dot colour={c.wishlist} />}
-        leadingOnTitle
-        title={s.signedOut}
-        sub={gather.lastSuccessAt === null ? undefined : s.lastGathered(gather.lastSuccessAt, now)}
-        navigates
-        onPress={connect}
-      />
-    ) : status === 'demo' ? (
-      <Cell leading={<Dot colour={c.faint} />} leadingOnTitle title={copy.demo.status} sub={copy.demo.statusSub} />
-    ) : (
-      <Cell leading={<Dot colour={c.faint} />} leadingOnTitle title={s.notConnected} sub={s.notGathering} />
-    );
+  const gathered = (busy && s.phase(gather.phase)) || gatheredAgo;
+  const state: Status =
+    status === 'connected'
+      ? { colour: c.online, title: s.signedInAs(handle), sub: gathered }
+      : status === 'signedOut'
+        ? { colour: c.wishlist, title: s.signedOut, sub: gather.lastSuccessAt === null ? undefined : s.lastGathered(gather.lastSuccessAt, now) }
+        : status === 'demo'
+          ? { colour: c.faint, title: copy.demo.status, sub: copy.demo.statusSub }
+          : { colour: c.faint, title: s.notConnected, sub: s.notGathering };
   const hasSignOut = status === 'connected' || status === 'signedOut';
   const custody = status === 'demo' ? copy.demo.foot : signOutUnreachable ? s.signOutUnreachable : s.custody;
+  const fan = identity === null || status === 'demo' ? null : identity;
+  const avatar = fan === null ? null : <Avatar url={fan.avatarUrl} initials={fanAvatarInitials({ name: fan.name, username: handle })} />;
+  const open = (url: string) => void openURL(url).catch(() => undefined);
+  const canShare = usage.canSend && usage.loaded;
+  const versionFeet = (
+    <>
+      <GroupFoot text={s.version(version.version, version.build)} />
+      <GroupFoot text={heldLine(facts, gather.lastError)} />
+    </>
+  );
+  const external = <Glyph name="external" size={ios ? 13 : 20} colour={ios ? c.faint : c.sub} />;
 
-  return (
-    <ScrollView {...appBar.scroll} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: ios ? 16 : 0, paddingBottom: 40 + clearance }}>
-      <ScreenHeader quiet />
-      {identity !== null && status !== 'demo' ? (
+  const iosList = () => (
+    <>
+      {fan !== null ? (
         <Group>
-          <Cell
-            leading={<Avatar url={identity.avatarUrl} initials={fanAvatarInitials({ name: identity.name, username: handle })} />}
-            title={identity.name ?? handle}
-            sub={s.bandcampLabel + handle}
-          />
+          <Cell leading={avatar} title={fan.name ?? handle} sub={s.bandcampLabel + handle} />
         </Group>
       ) : null}
 
       <GroupHead label={s.thisDeviceHead} />
-      {ios ? (
-        <>
-          <Group>
-            {statusCell}
-            {status === 'connected' ? (
-              <Cell
-                title={s.gatherNow}
-                tone="accent"
-                trailing={busy ? <ActivityIndicator size="small" /> : undefined}
-                onPress={busy ? undefined : gatherNow}
-              />
-            ) : (
-              <Cell title={s.signIn} tone="accent" onPress={connect} />
-            )}
-            {hasSignOut ? <Cell title={s.signOut} tone="accent" onPress={signingOut ? undefined : signOut} /> : null}
-          </Group>
-          <GroupFoot text={custody} />
-        </>
-      ) : (
-        <>
-          <Group>{statusCell}</Group>
-          <GroupFoot text={custody} />
-          <ButtonRow>
-            {status === 'connected' ? (
-              <ListButton label={s.gatherNow} kind="tonal" busy={busy} onPress={gatherNow} />
-            ) : (
-              <ListButton label={s.signIn} kind="filled" onPress={connect} />
-            )}
-            {hasSignOut ? <ListButton label={s.signOut} kind="outlined" onPress={signingOut ? undefined : signOut} /> : null}
-          </ButtonRow>
-        </>
-      )}
-      {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
+      <Group>
+        <Cell
+          leading={<Dot colour={state.colour} />}
+          leadingOnTitle
+          title={state.title}
+          sub={state.sub}
+          navigates={status === 'signedOut'}
+          onPress={status === 'signedOut' ? connect : undefined}
+        />
+        {status === 'connected' ? (
+          <Cell title={s.gatherNow} tone="accent" trailing={busy ? <ActivityIndicator size="small" /> : undefined} onPress={busy ? undefined : gatherNow} />
+        ) : (
+          <Cell title={s.signIn} tone="accent" onPress={connect} />
+        )}
+        {hasSignOut ? <Cell title={s.signOut} tone="accent" onPress={signingOut ? undefined : signOut} /> : null}
+      </Group>
+      <GroupFoot text={custody} />
 
       {hasSignOut ? <KeepUpSwitch /> : null}
 
       <GroupHead label={s.appearanceHead} />
-      {ios ? (
-        <Group>
-          <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View>
-        </Group>
-      ) : (
-        <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>{appearance}</View>
-      )}
+      <Group>
+        <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View>
+      </Group>
 
-      {usage.canSend && usage.loaded ? (
+      {canShare ? (
         <>
           <GroupHead label={s.usageHead} />
           <Group>
             <SwitchCell title={s.share} value={sharingOn} onChange={setSharing} />
           </Group>
-          {usageFoot}
+          {justOff ? null : <GroupFoot text={usageText} />}
+          {codeFoot}
         </>
       ) : null}
 
       <Group gapAbove>
         <Cell title={s.feedback} tone="accent" onPress={sendFeedback} />
-        <Cell
-          title={s.privacy}
-          trailing={<Glyph name="external" size={ios ? 13 : 20} colour={c.faint} />}
-          onPress={() => void openURL(PRIVACY_URL).catch(() => undefined)}
-        />
-        <Cell
-          title={s.terms}
-          trailing={<Glyph name="external" size={ios ? 13 : 20} colour={c.faint} />}
-          onPress={() => void openURL(TERMS_URL).catch(() => undefined)}
-        />
+        <Cell title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
+        <Cell title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
       </Group>
-      <GroupFoot text={s.version(version.version, version.build)} />
-      <GroupFoot text={heldLine(facts, gather.lastError)} />
+      {versionFeet}
 
       <Group gapAbove>
-        <Cell
-          title={s.removeAll}
-          tone="danger"
-          trailing={removing ? <ActivityIndicator size="small" /> : undefined}
-          onPress={removing ? undefined : removeAll}
-        />
+        <Cell title={s.removeAll} tone="danger" trailing={removing ? <ActivityIndicator size="small" /> : undefined} onPress={removing ? undefined : removeAll} />
       </Group>
+    </>
+  );
+
+  const account = (
+    <>
+      {avatar}
+      <View style={{ flex: 1, gap: 2 }}>
+        {fan !== null ? <Type style={{ ...TILE_TITLE, fontWeight: '500', color: c.ink }}>{fan.name ?? handle}</Type> : null}
+        {fan !== null && status !== 'connected' ? <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type> : null}
+        <StatusLines {...state} sub={status === 'connected' ? undefined : state.sub} heads={fan === null} />
+      </View>
+    </>
+  );
+  const androidList = () => (
+    <>
+      <GroupHead label={s.thisDeviceHead} />
+      <Group>
+        <Tile>
+          {status === 'signedOut' ? (
+            <Pressable onPress={connect} accessibilityRole="button" android_ripple={{ color: c.track }} unstable_pressDelay={SCROLL_PRESS_DELAY_MS} style={TILE_ROW}>{account}</Pressable>
+          ) : (
+            <View accessible style={TILE_ROW}>{account}</View>
+          )}
+          {status === 'connected' ? null : <TileButton label={s.signIn} onPress={connect} />}
+        </Tile>
+        {status === 'connected' ? <TileRow title={s.gatherNow} sub={raised(gathered)} trailing={<Glyph name="refresh" size={24} colour={c.sub} />} busy={busy} onPress={gatherNow} /> : null}
+        {hasSignOut ? <KeepUpSwitch /> : null}
+        {hasSignOut ? <TileRow title={s.signOut} disabled={signingOut} onPress={signOut} /> : null}
+      </Group>
+      <GroupFoot text={custody} />
+
+      <GroupHead label={s.appearanceHead} />
+      <Group>
+        <Tile>
+          <View style={{ padding: TILE_PAD }}>{appearance}</View>
+        </Tile>
+      </Group>
+
+      <GroupHead label={s.aboutHead} />
+      <Group>
+        {canShare ? <SwitchCell title={s.share} sub={usageText} value={sharingOn} onChange={setSharing}>{codeFoot}</SwitchCell> : null}
+        <TileRow title={s.feedback} trailing={external} onPress={sendFeedback} />
+        <TileRow title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
+        <TileRow title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
+      </Group>
+      {versionFeet}
+
+      <Group gapAbove>
+        <TileRow title={s.removeAll} tone="danger" busy={removing} onPress={() => setConfirming(true)} />
+      </Group>
+      {confirming ? (
+        <ConfirmDialog
+          title={s.removeAllTitle}
+          body={removeBody}
+          no={s.cancel}
+          yes={s.removeAllConfirm}
+          danger
+          onAnswer={(yes) => {
+            setConfirming(false);
+            if (yes) remove();
+          }}
+        />
+      ) : null}
+    </>
+  );
+
+  return (
+    <ScrollView {...appBar.scroll} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: ios ? 16 : 0, paddingBottom: 40 + clearance }}>
+      <ScreenHeader quiet />
+      {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
+      {ios ? iosList() : androidList()}
     </ScrollView>
   );
 }

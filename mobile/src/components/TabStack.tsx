@@ -50,7 +50,7 @@ export function TabStack({ title, raised = false, pushed = [], filter = false }:
   const { c, dark } = useTokens();
   const { fontScale } = useWindowDimensions();
   // In dark mode `raised` is lighter than `bg`, so the `surface` cards would merge with it; the page stays `bg` there.
-  const background = raised && ios && !dark ? c.raised : c.bg;
+  const background = raised && !dark ? c.raised : c.bg;
   const bar = glassBar ? undefined : { backgroundColor: background };
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
