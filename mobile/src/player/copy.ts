@@ -11,6 +11,8 @@ export const playerCopy = {
   next: 'Next track',
   /** The sheet's link to the Release page, at the end of its facts line; names the place, not a purchase. */
   bandcampLink: 'Bandcamp ↗',
+  /** Android's chip, which draws the arrow as a glyph. */
+  bandcampChip: 'Bandcamp',
   trackTitle: (n: number, title: string) => `${n}. ${title}`,
   /** What both of the sheet's links say to a screen reader: the place, not a purchase, App Review guideline 3.1.1(a). */
   openOnBandcamp: (title: string) => `Open ${title} on Bandcamp`,
