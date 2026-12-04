@@ -15,6 +15,7 @@ import { useNavigation } from 'expo-router';
 import type { NativeStackNavigationOptions } from 'expo-router/native-stack';
 import { SafeAreaListener } from 'react-native-safe-area-context';
 
+import { useAppBarFill } from '@/components/AppBar';
 import { glassBar, useBarCover } from '@/components/TabStack';
 import { sep } from '@/copy';
 import { useTokens } from '@/theme/tokens';
@@ -28,14 +29,16 @@ const LINE = 14;
 /** A stuck band stops this far under the bar's edge, so its top rule sits under the filled bar and leaves no seam. */
 const TUCK = 1;
 /**
- * The bar's fill runs from clear to whole over this much scroll past the first band's stick point, the band's own height
+ * The glass bar's fill runs from clear to whole over this much scroll past the first band's stick point, the band's own height
  * at the default text size, so it is whole before any row clears the band into the bar. It follows the offset with no
  * clock, so it needs no reduce motion path. Its curve is a quadratic ease out: half the fill lands in the first 30% of
  * the run.
  */
 const FILL_RUN = 2 * (1 + BAND_PAD) + LINE;
 const FILL_STEPS = [0, 0.25, 0.5, 0.75, 1];
-const FILL_AT = FILL_STEPS.map((at) => at * FILL_RUN);
+/** Android's bar is opaque, so its fill runs before the stick point and is whole as the band docks. */
+const FILL_FROM = ios ? 0 : -FILL_RUN;
+const FILL_AT = FILL_STEPS.map((at) => FILL_FROM + at * FILL_RUN);
 const FILL_TO = FILL_STEPS.map((at) => 1 - (1 - at) ** 2);
 /** The first band's y while no band is laid out, past any offset, so the fill stays clear. */
 const NO_BAND = 1e6;
@@ -134,7 +137,7 @@ function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: Stick
     });
     return () => scrollAnimatedValue.removeListener(id);
   }, [scrollAnimatedValue, bands]);
-  // The bar is solid once the fill is whole, FILL_RUN past the first band's y, and always over a list a band opens.
+  // The glass bar is solid once the fill is whole, FILL_RUN past the first band's y, and always over a list a band opens.
   useEffect(() => {
     const id = shifted.addListener(({ value }) => bands.solid(firstOf(bands) === 0 || value >= firstOf(bands) + FILL_RUN));
     return () => shifted.removeListener(id);
@@ -157,7 +160,7 @@ function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: Stick
   return <Sticky {...props} onLayout={laidOut} scrollAnimatedValue={shifted} />;
 }
 
-/** The glass bar's fill: the band's colour, its bottom edge on the bar's, its opacity the list's fill. */
+/** The glass bar's fill, and Android's app bar's: the band's colour, its bottom edge on the bar's, its opacity the list's fill. */
 function BarFill({ bands, pushed }: { bands: Bands; pushed: boolean }) {
   const { c } = useTokens();
   const cover = useCover(bands, pushed);
@@ -193,7 +196,7 @@ type Options = { setOptions: (options: Partial<NativeStackNavigationOptions>) =>
 
 /**
  * A FlatList's props that stick its week heads, the items of kind `week`; `pushed` is a screen the tab's view pushed,
- * which draws `fill` after its list. The tab's own view has the fill as its header's background. Once the bar is solid
+ * which draws `fill` after its list. The tab's own view has the fill in its bar. Once the bar is solid
  * the list's top scroll edge effect is hidden.
  */
 export function useWeekBands(items: readonly { kind: string }[], pushed = false) {
@@ -206,7 +209,8 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
     const fills = new Set<() => void>();
     let solid = false;
     return {
-      gate: new Animated.Value(ios ? 0 : 1),
+      // Android's pushed header is the page's colour and covers nothing, so a band stuck there keeps its top rule.
+      gate: new Animated.Value(ios || pushed ? 0 : 1),
       ys: new Map(),
       first: new Animated.Value(NO_BAND),
       inset: new Animated.Value(0),
@@ -230,6 +234,8 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
   useLayoutEffect(() => {
     if (glassBar && !pushed) navigation.setOptions({ headerBackground: () => <BarFill bands={bands} pushed={false} /> });
   }, [navigation, bands, pushed]);
+  const appBarFill = useMemo(() => (ios || pushed ? null : <BarFill bands={bands} pushed={false} />), [bands, pushed]);
+  useAppBarFill(appBarFill);
   const stickyHeaderIndices = useMemo(() => items.flatMap((item, at) => (item.kind === 'week' ? [at] : [])), [items]);
   return { bands: { stickyHeaderIndices, StickyHeaderComponent }, fill: glassBar && pushed ? <PushedFill bands={bands} /> : null };
 }
