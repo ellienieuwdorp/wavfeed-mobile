@@ -18,6 +18,7 @@ import { SafeAreaListener } from 'react-native-safe-area-context';
 import { useAppBarFill } from '@/components/AppBar';
 import { glassBar, useBarCover } from '@/components/TabStack';
 import { sep } from '@/copy';
+import { setOnChange, sharedBy } from '@/lib/sharedValues';
 import { useTokens } from '@/theme/tokens';
 
 import { Type } from './Type';
@@ -80,15 +81,18 @@ type Cover = ReturnType<typeof useBarCover> | Animated.AnimatedSubtraction;
 type Line = { readonly scroll: Animated.Value; readonly cover: Cover; readonly shifted: Animated.AnimatedAddition; readonly fill: Animated.AnimatedInterpolation<number> };
 
 /**
- * One list's bands: the gate that lets the cover in, each mounted band's y and the least of them, a pushed screen's top
- * safe area, the list's line once a band has seen its scroll value, the bar fills that follow it, and the setter for
- * whether the bar is solid.
+ * One list's bands: the gate that lets the cover in and whether it is open, each mounted band's y and the least of them,
+ * a pushed screen's top safe area, each with a setter that skips an unchanged value, the list's line once a band has
+ * seen its scroll value, the bar fills that follow it, and the setter for whether the bar is solid.
  */
 type Bands = {
   readonly gate: Animated.Value;
+  open: boolean;
   readonly ys: Map<object, number>;
   readonly first: Animated.Value;
+  readonly toFirst: (y: number) => void;
   readonly inset: Animated.Value;
+  readonly toInset: (top: number) => void;
   capped: { readonly bar: Cover; readonly cover: Cover } | null;
   line: Line | null;
   readonly watch: (show: () => void) => () => void;
@@ -123,37 +127,45 @@ function firstOf(bands: Bands): number {
   return bands.ys.size > 0 ? Math.min(...bands.ys.values()) : NO_BAND;
 }
 
+// iOS's automatic inset puts a list at rest at a negative offset (minus the inset), but the scroll value reads 0 until the
+// list's first scroll event, which would stick the first band at once; the cover joins once that offset arrives. One
+// listener per scroll value serves all of a list's bands. The gate is the list's and stays open, so the listener goes
+// with the first negative offset, and a band mounted deep in the list after that event stops under the bar as well.
+const gateOn = sharedBy((scroll: Animated.Value, bands: Bands) => {
+  if (bands.open) return () => undefined;
+  const id = scroll.addListener(({ value }) => {
+    if (value >= 0 || bands.open) return;
+    bands.open = true;
+    bands.gate.setValue(1);
+    scroll.removeListener(id);
+  });
+  return () => scroll.removeListener(id);
+});
+
+// The glass bar is solid once the fill is whole, FILL_RUN past the first band's y, and always over a list a band opens.
+const solidOn = sharedBy((shifted: Animated.AnimatedAddition, bands: Bands) => {
+  const id = shifted.addListener(({ value }) => bands.solid(firstOf(bands) === 0 || value >= firstOf(bands) + FILL_RUN));
+  return () => shifted.removeListener(id);
+});
+
 function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: StickyProps & { pushed: boolean; bands: Bands }) {
   const cover = useCover(bands, pushed);
   const { shifted } = useMemo(() => lineOf(bands, scrollAnimatedValue, cover), [bands, scrollAnimatedValue, cover]);
   useEffect(() => bands.show(), [bands, shifted]);
-  // iOS's automatic inset puts a list at rest at a negative offset (minus the inset), but the scroll value reads 0 until
-  // the list's first scroll event, which would stick the first band at once; the cover joins once that offset arrives.
-  // The gate is the list's, so a band mounted deep in the list after that event stops under the bar as well.
-  useEffect(() => {
-    if (!ios) return undefined;
-    const id = scrollAnimatedValue.addListener(({ value }) => {
-      if (value < 0) bands.gate.setValue(1);
-    });
-    return () => scrollAnimatedValue.removeListener(id);
-  }, [scrollAnimatedValue, bands]);
-  // The glass bar is solid once the fill is whole, FILL_RUN past the first band's y, and always over a list a band opens.
-  useEffect(() => {
-    const id = shifted.addListener(({ value }) => bands.solid(firstOf(bands) === 0 || value >= firstOf(bands) + FILL_RUN));
-    return () => shifted.removeListener(id);
-  }, [shifted, bands]);
+  useEffect(() => (ios ? gateOn(scrollAnimatedValue, bands) : undefined), [scrollAnimatedValue, bands]);
+  useEffect(() => solidOn(shifted, bands), [shifted, bands]);
   const [band] = useState(() => ({}));
   useEffect(
     () => () => {
       bands.ys.delete(band);
-      bands.first.setValue(firstOf(bands));
+      bands.toFirst(firstOf(bands));
       if (bands.ys.size === 0) bands.solid(false);
     },
     [bands, band],
   );
   const laidOut = (event: LayoutChangeEvent) => {
     bands.ys.set(band, event.nativeEvent.layout.y);
-    bands.first.setValue(firstOf(bands));
+    bands.toFirst(firstOf(bands));
     if (firstOf(bands) === 0) bands.solid(true);
     onLayout(event);
   };
@@ -176,7 +188,7 @@ function BarFill({ bands, pushed }: { bands: Bands; pushed: boolean }) {
 function PushedFill({ bands }: { bands: Bands }) {
   // A screen out of the window reports no inset, as it does while another tab is up.
   const onChange = ({ insets }: { insets: { top: number } }) => {
-    if (insets.top > 0) bands.inset.setValue(insets.top);
+    if (insets.top > 0) bands.toInset(insets.top);
   };
   return (
     <SafeAreaListener pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: FILL_SPAN }} onChange={onChange}>
@@ -208,12 +220,18 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
   const [bands] = useState<Bands>(() => {
     const fills = new Set<() => void>();
     let solid = false;
+    // Android's pushed header is the page's colour and covers nothing, so a band stuck there keeps its top rule.
+    const open = !(ios || pushed);
+    const first = new Animated.Value(NO_BAND);
+    const inset = new Animated.Value(0);
     return {
-      // Android's pushed header is the page's colour and covers nothing, so a band stuck there keeps its top rule.
-      gate: new Animated.Value(ios || pushed ? 0 : 1),
+      gate: new Animated.Value(open ? 1 : 0),
+      open,
       ys: new Map(),
-      first: new Animated.Value(NO_BAND),
-      inset: new Animated.Value(0),
+      first,
+      toFirst: setOnChange(first, NO_BAND),
+      inset,
+      toInset: setOnChange(inset, 0),
       capped: null,
       line: null,
       watch: (show) => {
