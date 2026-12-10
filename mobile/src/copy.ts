@@ -406,7 +406,7 @@ export const copy = {
     /** After the facts on a row VoiceOver meets as one element, standing for the heart it hides (VIS-9). */
     on: 'on your Bandcamp wishlist',
   },
-  /** The long-press menu on a row, the canvas's four items (sections 6, 7 and 8). */
+  /** The long-press menu on a row: the canvas's four items (sections 6, 7 and 8), then the copy item and the line it copies. */
   rowMenu: {
     play: 'Play',
     pause: 'Pause',
@@ -414,6 +414,9 @@ export const copy = {
     remove: 'Remove from your Bandcamp wishlist',
     open: 'Open on Bandcamp',
     share: 'Share',
+    copy: 'Copy artist and title',
+    copied: 'Copied',
+    copyText: (artist: string, title: string) => `${artist} - ${title}`,
     cancel: 'Cancel',
   },
   /** The row's wishlist swipe: the panel's word past the commit point, and Android's snackbar. */

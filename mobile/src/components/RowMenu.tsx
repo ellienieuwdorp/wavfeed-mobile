@@ -1,15 +1,16 @@
 /**
  * The long press on anything that draws a Release (Later, and the v2 client canvas, sections 6 and 7): Play, or Pause on the Release playing, Add to or
- * Remove from your Bandcamp wishlist, Open on Bandcamp and Share. On iOS it is the action sheet; on Android a Material
- * dropdown menu anchored to the row, mounted only while open. The wishlist item runs the heart's own press (ADR-0016),
- * is named for the press the heart's drawn state would take, a travelling press included, and is greyed while
- * membership is not asked yet. Only an https address from the wire is opened or shared, and an open is counted as a
- * hand-off. The same items, with Bought by where the row draws who bought it, are the screen reader's actions on the
- * row and on its art (rowActions.ts, VIS-9 and FLOW-13): the render prop's second argument, and `useSpokenActions`
- * under it.
+ * Remove from your Bandcamp wishlist, Open on Bandcamp, Share and Copy artist and title. On iOS it is the action sheet;
+ * on Android a Material dropdown menu anchored to the row, mounted only while open. The wishlist item runs the heart's
+ * own press (ADR-0016), is named for the press the heart's drawn state would take, a travelling press included, and is
+ * greyed while membership is not asked yet. Only an https address from the wire is opened or shared, and an open is
+ * counted as a hand-off. The copy item puts "Artist - Title" on the clipboard, the artist as the row names it. The same
+ * items, with Bought by where the row draws who bought it, are the screen reader's actions on the row and on its art
+ * (rowActions.ts, VIS-9 and FLOW-13): the render prop's second argument, and `useSpokenActions` under it.
  */
 import { Box, DropdownMenu, DropdownMenuItem, Host as ComposeHost, Text as ComposeText } from '@expo/ui/jetpack-compose';
 import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
+import * as Clipboard from 'expo-clipboard';
 import { openURL } from 'expo-linking';
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
 import { ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
@@ -17,7 +18,9 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
+import { announce } from '@/lib/a11y';
 import { webUrl } from '@/lib/format';
+import { turnedOnHaptic } from '@/lib/haptics';
 import { BodyPress, usePressMotion } from '@/player/motion';
 import { useSharing } from '@/tally/Sharing';
 import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
@@ -25,7 +28,7 @@ import type { WishlistTarget } from '@/wishlist/exchange';
 import { useMembership, useWishlistPress } from '@/wishlist/state';
 
 import { openBoughtBy } from './AvatarStack';
-import { isCurrent, usePlay, type RowRelease } from './playable';
+import { artistOf, isCurrent, usePlay, type RowRelease } from './playable';
 import { usePlayerActions, usePlayerRelease } from './player/playerState';
 import { playAction, spokenActions, type RowAction, type SpokenActions } from './rowActions';
 
@@ -72,6 +75,18 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
       enabled: url !== null,
       run: () => {
         if (url !== null) Share.share(ios ? { url } : { message: url, title: release.title }).catch(() => undefined);
+      },
+    },
+    {
+      key: 'copy',
+      label: copy.rowMenu.copy,
+      enabled: true,
+      run: () => {
+        turnedOnHaptic();
+        Clipboard.setStringAsync(copy.rowMenu.copyText(artistOf(release), release.title)).then(
+          () => announce(copy.rowMenu.copied),
+          () => undefined,
+        );
       },
     },
   ];
