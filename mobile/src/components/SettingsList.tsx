@@ -1,17 +1,15 @@
 /**
  * The pieces of the Settings list (the v2 client canvas, sections 6 and 7): on iOS the inset grouped list, cards at the
  * system radius with 17pt rows of at least 44pt, a separator under each row but the last from its text edge, the grey
- * press flash, a chevron on rows that open something and iOS 26's sentence case heads; on Android groups of tiles 2dp
+ * press flash and iOS 26's sentence case heads; on Android groups of tiles 2dp
  * apart, with accent heads and the ripple. Text grows up to its role's cap (review VIS-1).
  */
 import { Children, createContext, useContext, type ReactNode } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
-import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { INNER_RADIUS } from '@/components/Segmented';
 import { Type } from '@/components/Type';
-import { scaledSize } from '@/theme/textSize';
 import { PRESS_FLASH, ripple, SCROLL_PRESS_DELAY_MS, useTokens, type Palette } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
@@ -23,9 +21,6 @@ const MARGIN = 16;
 const INSET = 16;
 const TITLE = 17;
 const ROW_PAD = 11;
-/** SF Pro's natural line height over its size, (ascender + descender) / units per em = 2444 / 2048, which a Text without a lineHeight draws. */
-const SF_LINE = 2444 / 2048;
-
 const LastInGroup = createContext(true);
 
 export function GroupHead({ label }: { label: string }) {
@@ -70,28 +65,22 @@ export function Cell({
   title,
   sub,
   leading,
-  leadingOnTitle = false,
   trailing,
   tone = 'ink',
-  navigates = false,
   ownsFocus = false,
   onPress,
 }: {
-  title: string;
-  sub?: string;
+  title?: string;
+  sub?: ReactNode;
   leading?: ReactNode;
-  leadingOnTitle?: boolean;
   trailing?: ReactNode;
   tone?: Tone;
-  navigates?: boolean;
   /** The trailing control takes its own accessibility focus, so the row does not swallow it (a SwiftUI Toggle). */
   ownsFocus?: boolean;
   onPress?: () => void;
 }) {
   const { c } = useTokens();
-  const { fontScale } = useWindowDimensions();
   const last = useContext(LastInGroup);
-  const titleLine = leadingOnTitle && sub ? { alignSelf: 'flex-start', justifyContent: 'center', marginTop: ROW_PAD, height: scaledSize(TITLE, fontScale, 'row') * SF_LINE } as const : null;
   return (
     <Pressable
       onPress={onPress}
@@ -101,15 +90,14 @@ export function Cell({
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingLeft: INSET, backgroundColor: pressed ? PRESS_FLASH : undefined })}
     >
-      {leading ? <View style={{ marginRight: 12, ...titleLine }}>{leading}</View> : null}
+      {leading ? <View style={{ marginRight: 12 }}>{leading}</View> : null}
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingRight: INSET }}>
         {!last ? <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} /> : null}
         <View style={{ flex: 1, gap: 2, paddingVertical: ROW_PAD }}>
-          <Type style={{ fontSize: TITLE, color: inkOf(c, tone) }}>{title}</Type>
-          {sub ? <Type style={{ fontSize: 13, color: c.sub }}>{sub}</Type> : null}
+          {title ? <Type style={{ fontSize: TITLE, color: inkOf(c, tone) }}>{title}</Type> : null}
+          {sub}
         </View>
         {trailing}
-        {navigates ? <Glyph name="chevron" size={13} colour={c.faint} /> : null}
       </View>
     </Pressable>
   );
