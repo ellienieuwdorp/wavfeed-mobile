@@ -281,10 +281,7 @@ export function FilterEaseCardCell({ children, style, onLayout, onFocusCapture }
   );
 }
 
-/**
- * A line inside a kept cell whose words a filter change swaps, New releases' count line and "Filtered by" pill: give
- * each version its own `key` and the old one fades out as the new one fades in, with the rows around them.
- */
+/** Key the active filter by its words so a change fades with the rows around it. */
 export function FilterEaseLine({ children }: { children: ReactNode }) {
   const on = useArmed();
   return (

@@ -6,6 +6,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 import type { WishlistFailure, WishlistWire, WishlistWriteKind } from '@/bandcamp/wishlist';
 import { isDemoFan } from '@/demo/fan';
+import { catalogBandId } from '@/domain/catalogAddress';
+import { releasePageUrl } from '@/domain/parseReleasePage';
 import type { ReleaseTracks } from '@/domain/views';
 import type { ItemType } from '@/domain/types';
 import type { AppState } from '@/state/appState';
@@ -52,8 +54,10 @@ async function readBand(app: ExchangeApp, release: WishlistTarget['release'], li
   if (!lifetime.active() || row === null) return null;
   const stored = await readTracklist(app.db, release.itemType, itemId);
   if (!lifetime.active()) return null;
-  if (stored !== null) return { id: stored.bandId, from: 'page', tracklist: stored, url: row.url };
-  const answer = await app.session.fetchReleasePage(row.url, { itemType: release.itemType, itemId });
+  if (stored !== null && catalogBandId(row.url) === null) return { id: stored.bandId, from: 'page', tracklist: stored, url: row.url };
+  const answer = await app.session.fetchReleasePage(row.url, { itemType: release.itemType, itemId }, {
+    putRaw: (doc) => lifetime.runLocal(() => app.putRaw(doc)),
+  });
   if (!lifetime.active()) return null;
   if (answer.kind === 'ok' && answer.value.kind === 'page') {
     const { document } = answer.value;
@@ -61,8 +65,9 @@ async function readBand(app: ExchangeApp, release: WishlistTarget['release'], li
     if (!lifetime.active()) return null;
     const fetched = await readTracklist(app.db, release.itemType, itemId);
     if (!lifetime.active()) return null;
-    if (fetched !== null) return { id: fetched.bandId, from: 'fetched_page', tracklist: fetched, url: row.url };
+    if (fetched !== null) return { id: fetched.bandId, from: 'fetched_page', tracklist: fetched, url: releasePageUrl(document.payload) ?? row.url };
   }
+  if (catalogBandId(row.url) !== null) return null;
   return { id: String(row.band_id), from: 'row', tracklist: null, url: row.url };
 }
 

@@ -8,7 +8,7 @@ import { Platform, Pressable, Text, View } from 'react-native';
 
 import { copy } from '@/copy';
 import { useAppState } from '@/state/appState';
-import { useGatherStatus } from '@/state/status';
+import { useSyncRunning } from '@/state/gather';
 import { connectHref } from '@/tally/actions';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
@@ -25,10 +25,9 @@ export const EMPTY_PLACE = { flexGrow: ios ? 0 : 1 } as const;
 
 export function EmptyState({ filling, nothing, skeleton }: { filling: string; nothing: string; skeleton?: FirstLoadView }) {
   const { c, type } = useTokens();
-  const { loaded, hasIdentity, catchingUp, catchUp } = useGatherStatus();
+  const moving = useSyncRunning();
   const { gather } = useAppState();
-  if (!loaded) return null;
-  if (!hasIdentity) {
+  if (gather.identity === null) {
     return (
       <View style={{ paddingHorizontal: type.gutter, paddingTop: 24 }}>
         <Pressable
@@ -42,7 +41,7 @@ export function EmptyState({ filling, nothing, skeleton }: { filling: string; no
       </View>
     );
   }
-  const running = catchingUp && !gather.stopped && gather.pausedReason === null;
-  if (running && skeleton !== undefined) return <FirstLoad view={skeleton} label={filling} moving={catchUp?.moving ?? false} />;
+  const running = !gather.initialWalkDone && !gather.stopped && gather.pausedReason === null && gather.lastError === null;
+  if (running && skeleton !== undefined) return <FirstLoad view={skeleton} label={filling} moving={moving} />;
   return <Text style={{ fontSize: type.body, color: c.sub, paddingHorizontal: type.gutter, paddingTop: 16 }}>{running ? filling : nothing}</Text>;
 }

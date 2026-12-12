@@ -30,7 +30,9 @@ import { formatDatePart } from '@/lib/dates';
 import { releaseDay } from '@/domain/newReleases';
 import { artSide, type AboveFirstRow } from '@/player/artSide';
 import { playerCopy } from '@/player/copy';
-import { playerNote, shownTrack, type PlayableRelease } from '@/player/transport';
+import { playerNote, shownTrack, storeItemType, type PlayableRelease } from '@/player/transport';
+import { useAppState } from '@/state/appState';
+import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, SHEET_TOP, useTokens } from '@/theme/tokens';
 import { releaseHeart } from '@/wishlist/target';
@@ -78,11 +80,12 @@ type OpenSurface = 'sheet_title' | 'sheet_buy';
 
 /** Opens the Release on Bandcamp and counts the hand-off. */
 function useOpen(): (release: PlayableRelease, surface: OpenSurface) => void {
+  const app = useAppState();
   const { track } = useSharing();
   const { isPlaying } = usePlayerActions();
   return (release, surface) => {
     track({ name: 'release_opened_on_bandcamp', props: { surface, was_playing: isPlaying() } });
-    openURL(release.url).catch(() => undefined);
+    releaseLink(app, release.url, { itemType: storeItemType(release.itemType), itemId: Number(release.itemId) }).then(openURL).catch(() => undefined);
   };
 }
 

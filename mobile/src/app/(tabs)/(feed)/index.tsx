@@ -31,11 +31,11 @@ function useOpenReleases(): (people: '0' | '1') => void {
 }
 
 export default function Feed() {
-  const { c, type } = useTokens();
+  const { type } = useTokens();
   const clearance = useDockClearance();
   const now = useNow();
   const curated = useLiveQuery((db) => readCurated(db));
-  const { refreshing, onRefresh } = useRefresh('feed');
+  const refresh = useRefresh('feed');
   const appBar = useAppBar();
   const openReleases = useOpenReleases();
   const empty =
@@ -46,7 +46,7 @@ export default function Feed() {
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
+      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     >
       <ScreenHeader />
       {curated !== null && !empty ? (

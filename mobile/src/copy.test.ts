@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { notOutYet } from './domain/newReleases';
-import { backTo, boughtThisPhrase, catchUpHeader, copy, countedHeader, onDayPhrase, outOnPhrase, releasedOnPhrase, sheetSubtitle, soFar, tracksOutPhrase, tracksOutBadge } from './copy';
+import { backTo, boughtThisPhrase, catchUpHeader, copy, releasesCount, onDayPhrase, outOnPhrase, releasedOnPhrase, sheetSubtitle, soFar, tracksOutPhrase, tracksOutBadge } from './copy';
 
 const at = (iso: string): number => Date.parse(iso) / 1000;
 
@@ -29,8 +29,12 @@ test('the reach names the month and year the phone is in, as ADR-0011 reads date
   }
 });
 
-test('while something plays, the catch-up reads as one line under the large title', () => {
+test('history names both years and avoids repeating the same month', () => {
+  const cursor = at('2025-11-15T12:00:00Z');
+  assert.equal(copy.catchUp.range(cursor, at('2010-08-15T12:00:00Z')), 'Nov 2025 → Aug 2010');
+  assert.equal(copy.catchUp.range(cursor, cursor), 'Back to Nov 2025');
   assert.equal(catchUpHeader(soFar(2960), 'back to June 2026'), '2,960 so far, back to June 2026');
+  assert.equal(releasesCount(1204), '1,204 releases');
   assert.equal(catchUpHeader('getting set up', null), 'Getting set up');
 });
 
@@ -64,9 +68,6 @@ test("a Drop out this month still names the month under the last month's week (f
 });
 
 test("New releases' header counts the view, and the filter's lines name only what is chosen", () => {
-  assert.equal(countedHeader(310, 'Updated 12 min ago'), '310 releases\u00a0· updated 12 min ago');
-  assert.equal(countedHeader(1, null), '1 release');
-  assert.equal(countedHeader(1204, 'Updated just now'), '1,204 releases\u00a0· updated just now');
   const f = copy.filter;
   assert.equal(f.filteredBy(2, ['ambient', 'dub']), 'Filtered by 2+ you follow\u00a0· ambient, dub');
   assert.equal(f.filteredBy(1, []), 'Filtered by 1+ you follow');

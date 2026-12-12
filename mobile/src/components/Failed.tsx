@@ -34,8 +34,7 @@ function FailedView({ title, body, place, children }: { title: string; body: str
   const { c, type, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const whole = place === 'whole';
-  // iOS insets a tab's scroll view for its header; Android draws the tab's title in the list (AppBar).
-  const top = whole ? insets.top + 64 : ios ? 16 : place === 'pushed' ? 24 : 0;
+  const top = whole ? insets.top + 64 : place === 'tab' ? 0 : ios ? 16 : 24;
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.bg }}

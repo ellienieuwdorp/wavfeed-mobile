@@ -1,24 +1,19 @@
-/**
- * Android's medium flexible app bar (the v2 client canvas, section 7): the view's title at 28sp with "Updated 12 min
- * ago" under it scrolls with the list, and a 64dp bar on the surface-container tone comes in over it, the title at 22sp
- * and the subtitle at 12sp. The bar follows the list's scroll events on the UI thread, as the week bands stuck under it
- * do (WeekHead), so no fling or busy JS thread parts them. With the font scale the expanded title grows as a head and
- * its subtitle as a row fact, and both lines of the bar as heads, which keeps them inside its 64dp (review VIS-1). iOS
- * draws its large title natively (see TabStack), so every hook here is inert there.
- */
+/** The expanded tab title and the compact bar that takes over on scroll. Both hold the same trailing status. */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { Animated, View, type ViewProps } from 'react-native';
+import { Animated, Platform, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { FilterEaseLine } from '@/components/filter/FilterEase';
-import { FilterLineSlot } from '@/components/filter/FilterLineSlot';
+import { copy } from '@/copy';
+import { largeTitleSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 import { Type } from './Type';
 
-export const BAR = 64;
-const TITLE_TOP = 8;
+const ios = Platform.OS === 'ios';
+export const BAR = ios ? 48 : 64;
+const TITLE_TOP = ios ? 18 : 8;
 const TITLE_LINE = 36;
+const titleRow = { flexDirection: 'row', alignItems: 'baseline', gap: 20 } as const;
 /**
  * The bar is whole as the expanded title's bottom edge, where a first week band starts, meets the bar's own, and no
  * sooner than SOONEST, so a short title still scrolls first. Over the last scroll before that its surface covers the
@@ -31,7 +26,10 @@ const WORDS = [-6, -2] as const;
 const AWAY = -1000;
 
 type Frame = {
-  title: string;
+  tab: keyof typeof copy.views;
+  status: (count: number | null) => ReactNode;
+  count: number | null;
+  setCount: (count: number | null) => void;
   subtitle: string | null;
   setSubtitle: (s: string | null) => void;
   setFill: (fill: ReactNode) => void;
@@ -44,10 +42,11 @@ const FrameContext = createContext<Frame | null>(null);
 
 type List = { getNativeScrollRef: () => unknown };
 
-/** What a tab's list spreads on itself: the ref that ties the bar to its scroll, and where its refresh spinner starts. */
-export function useAppBar(): { scroll: { ref?: (list: List | null) => (() => void) | undefined }; refreshOffset: number | undefined } {
+/** What a tab's list spreads on itself: the ref that ties the bar to its scroll,. */
+export function useAppBar(count: number | null = null) {
   const frame = useContext(FrameContext);
-  const insets = useSafeAreaInsets();
+  const setCount = frame?.setCount;
+  useEffect(() => setCount?.(count), [count, setCount]);
   const offset = frame?.scroll;
   const ref = useCallback(
     (list: List | null) => {
@@ -57,13 +56,14 @@ export function useAppBar(): { scroll: { ref?: (list: List | null) => (() => voi
     },
     [offset],
   );
-  return frame === null ? { scroll: {}, refreshOffset: undefined } : { scroll: { ref }, refreshOffset: insets.top + TITLE_TOP };
+  return { scroll: frame === null ? {} : { ref } };
 }
 
 /** What replaces a tab's scrolled list, its screen having thrown, starts at the top and sends no scroll event. */
 export function useAppBarAtRest(): void {
   const offset = useContext(FrameContext)?.scroll;
-  useEffect(() => offset?.setValue(0), [offset]);
+  const { top } = useSafeAreaInsets();
+  useEffect(() => offset?.setValue(ios ? -top : 0), [offset, top]);
 }
 
 /** Draws `fill` behind the collapsed bar's words while the calling list is mounted: the week bands' colour (WeekHead). */
@@ -76,75 +76,31 @@ export function useAppBarFill(fill: ReactNode): void {
   }, [setFill, fill]);
 }
 
-/**
- * The expanded half, first in the list: the title and, when there is one, the subtitle line, with `below` under it
- * (the note to keep the app open and the catch-up's hairline) and `a11y` on the pair. With
- * `filterable`, New releases', the subtitle line and the "Filtered by" pill share one place held at the pill's height,
- * 16 under the title's glyphs, and under the catch-up that place is there only with the pill (see FilterLineSlot).
- */
-export function AppBarTitle({
-  subtitle,
-  below = null,
-  a11y = {},
-  pill = null,
-  filterable = false,
-  barSubtitle = subtitle,
-}: {
-  subtitle: string | null;
-  below?: ReactNode;
-  a11y?: ViewProps;
-  /** New releases' "Filtered by" pill. */
-  pill?: ReactNode;
-  filterable?: boolean;
-  /** The collapsed bar's subtitle, when it is not the expanded one's. */
-  barSubtitle?: string | null;
-}) {
+export function AppBarTitle({ subtitle, children }: { subtitle: string | null; children?: ReactNode }) {
   const frame = useContext(FrameContext);
   const insets = useSafeAreaInsets();
   const { c, type } = useTokens();
+  const { fontScale } = useWindowDimensions();
   const setSubtitle = frame?.setSubtitle;
-  useEffect(() => {
-    setSubtitle?.(barSubtitle);
-  }, [setSubtitle, barSubtitle]);
+  useEffect(() => setSubtitle?.(subtitle), [setSubtitle, subtitle]);
   if (frame === null) return null;
-  const line = subtitle === null ? null : <Type numberOfLines={1} style={{ fontSize: type.sub, lineHeight: 20, color: c.sub }}>{subtitle}</Type>;
-  // New releases' subtitle gives way to its pill crossfaded with the rows (components/filter/FilterEase.tsx).
-  const lines =
-    line === null ? null : (
-      <FilterEaseLine key="subtitle">
-        <View {...a11y} style={{ gap: 8 }}>
-          {line}
-          {below}
-        </View>
-      </FilterEaseLine>
-    );
-  const swapped = filterable && below === null;
+  // iOS supplies the top inset and starts the scroll offset at its negative.
+  const inset = ios ? 0 : insets.top;
   return (
     <View
-      onLayout={(e) => frame.whole.setValue(Math.max(e.nativeEvent.layout.height - insets.top - BAR, SOONEST))}
-      style={{ paddingTop: insets.top + TITLE_TOP, paddingHorizontal: type.gutter, paddingBottom: subtitle === null || swapped ? 16 : 12 }}
+      onLayout={(e) => frame.whole.setValue(Math.max(e.nativeEvent.layout.height - inset - BAR, SOONEST) - (ios ? insets.top : 0))}
+      style={{ paddingTop: inset + TITLE_TOP }}
     >
-      <Type scale="head" accessibilityRole="header" numberOfLines={1} style={{ fontSize: type.viewTitle, lineHeight: TITLE_LINE, color: c.ink }}>{frame.title}</Type>
-      {swapped ? (
-        <View style={{ marginTop: PILL_TOP }}>
-          <FilterLineSlot strut={line}>{pill ?? lines}</FilterLineSlot>
-        </View>
-      ) : (
-        <>
-          {lines}
-          {filterable ? (
-            <View style={{ marginTop: 12 }}>
-              <FilterLineSlot strut={null}>{pill}</FilterLineSlot>
-            </View>
-          ) : null}
-        </>
-      )}
+      <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 16 }}>
+        <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+          allowFontScaling={!ios}
+          style={{ flexShrink: 1, color: c.ink, ...(ios ? { fontSize: largeTitleSize(fontScale), fontWeight: '700', letterSpacing: -0.7 } : { fontSize: type.viewTitle, lineHeight: TITLE_LINE }) }}>{copy.views[frame.tab]}</Type>
+        {frame.status(frame.count)}
+      </View>
+      {children}
     </View>
   );
 }
-
-/** The title's line box and the box's padding leave 8 under its glyphs at 28sp; 8 more puts the pill 16 below them. */
-const PILL_TOP = 8;
 
 function CollapsedBar({ frame, background, fill }: { frame: Frame; background: string; fill: ReactNode }) {
   const { c } = useTokens();
@@ -154,34 +110,34 @@ function CollapsedBar({ frame, background, fill }: { frame: Frame; background: s
     const over = (inputRange: readonly number[], outputRange: readonly number[]) => past.interpolate({ inputRange, outputRange, extrapolate: 'clamp' });
     return { reach: over([SURFACE[0] - 1, SURFACE[0]], [AWAY, 0]), surface: over(SURFACE, [0, 1]), words: over(WORDS, [0, 1]) };
   });
-  const { title, subtitle } = frame;
+  const subtitle = ios ? null : frame.subtitle;
   return (
     <>
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: background, pointerEvents: 'none' }} />
       <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + BAR, transform: [{ translateY: reach }] }}>
         <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: c.raised, opacity: surface }}>{fill}</Animated.View>
-        <Animated.View
-          accessible
-          accessibilityRole="header"
-          style={{ flex: 1, paddingTop: insets.top, paddingHorizontal: 16, justifyContent: 'center', opacity: words }}
-        >
-          <Type scale="head" numberOfLines={1} style={{ fontSize: 22, lineHeight: 28, color: c.ink }}>{title}</Type>
-          {subtitle ? <Type scale="head" numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.sub }}>{subtitle}</Type> : null}
+        <Animated.View style={{ flex: 1, justifyContent: 'center', paddingTop: insets.top, paddingHorizontal: ios ? 20 : 16, opacity: words }}>
+          <View style={titleRow}>
+            <View accessible accessibilityRole="header" style={{ flexShrink: 1 }}>
+              <Type scale="head" numberOfLines={1} style={{ fontSize: ios ? 17 : 22, fontWeight: ios ? '600' : '400', lineHeight: 28, color: c.ink }}>{copy.views[frame.tab]}</Type>
+              {subtitle ? <Type scale="head" numberOfLines={1} style={{ fontSize: 12, lineHeight: 16, color: c.sub }}>{subtitle}</Type> : null}
+            </View>
+            {frame.status(frame.count)}
+          </View>
         </Animated.View>
       </Animated.View>
     </>
   );
 }
 
-/**
- * react-native-screens cannot collapse an Android toolbar on scroll, so a tab's own view draws this one over itself. It
- * is part of that screen, so a screen pushed over the view covers it and uncovers it as it was.
- */
-export function AppBarFrame({ title, background, children }: { title: string; background: string; children: ReactNode }) {
+/** The bar belongs to the root screen, so a pushed screen covers it. */
+export function AppBarFrame({ tab, status, background, children }: { tab: Frame['tab']; status: Frame['status']; background: string; children: ReactNode }) {
+  const [count, setCount] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const [fill, setFill] = useState<ReactNode>(null);
-  const [{ scroll, whole }] = useState(() => ({ scroll: new Animated.Value(0, { useNativeDriver: true }), whole: new Animated.Value(SOONEST, { useNativeDriver: true }) }));
-  const frame = { title, subtitle, setSubtitle, setFill, scroll, whole };
+  const { top } = useSafeAreaInsets();
+  const [{ scroll, whole }] = useState(() => ({ scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }), whole: new Animated.Value(SOONEST, { useNativeDriver: true }) }));
+  const frame = { tab, status, count, setCount, subtitle, setSubtitle, setFill, scroll, whole };
   return (
     <FrameContext value={frame}>
       <View style={{ flex: 1 }}>

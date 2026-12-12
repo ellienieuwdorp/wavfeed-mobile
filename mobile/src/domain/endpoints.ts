@@ -7,6 +7,7 @@ export const FEED_PAGE_ENDPOINT = 'fan_feed_page';
 export const FEED_UPDATES_ENDPOINT = 'fan_dash_feed_updates';
 export const WISHLIST_ITEMS_ENDPOINT = 'wishlist_items';
 export const RELEASE_PAGE_ENDPOINT = 'release_page';
+export const TRALBUM_DETAILS_ENDPOINT = 'tralbum_details';
 export const BAND_DETAILS_ENDPOINT = 'band_details';
 export const FOLLOWING_BANDS_ENDPOINT = 'following_bands';
 
@@ -15,6 +16,7 @@ export type Endpoint =
   | typeof FEED_UPDATES_ENDPOINT
   | typeof WISHLIST_ITEMS_ENDPOINT
   | typeof RELEASE_PAGE_ENDPOINT
+  | typeof TRALBUM_DETAILS_ENDPOINT
   | typeof BAND_DETAILS_ENDPOINT
   | typeof FOLLOWING_BANDS_ENDPOINT;
 
@@ -49,6 +51,8 @@ export type FollowingBandsEnvelope = {
   readonly page: number;
   readonly snapshotStartedAt: string;
   readonly followingBands: unknown;
+  /** Continuations carry the first page's count for the final membership check. */
+  readonly expectedCount?: number;
   readonly snapshotPage?: SnapshotPage;
 };
 

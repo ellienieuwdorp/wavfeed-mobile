@@ -32,6 +32,8 @@ export type WalkState = {
   readonly sinceTs: number | null;
   readonly newestSeen: number | null;
   readonly probed: boolean;
+  readonly probeChecks?: number;
+  readonly recovered?: number;
   readonly floor: number | null;
   readonly probeOldest: readonly number[];
   /** Where a probe cut short by the budget or a sign-out goes on searching from; absent until one is. */
@@ -67,6 +69,8 @@ export type GatherState = {
   /** When the last turn ended because Bandcamp never answered; null once one ends any other way. */
   readonly unreachedAt: number | null;
   readonly initialWalkDone: boolean;
+  /** Next older page of a capped walk, independent of the current feed poll (ADR-0030). */
+  readonly repair: WalkState | null;
   /** The held walk's cursor when no turn was left to move it; the next page moves the cursor off it. */
   readonly walkStoppedAt: number | null;
   readonly storiesSoFar: number;
@@ -94,6 +98,7 @@ export const EMPTY_GATHER_STATE: GatherState = {
   lastSuccessAt: null,
   unreachedAt: null,
   initialWalkDone: false,
+  repair: null,
   walkStoppedAt: null,
   storiesSoFar: 0,
   phase: 'idle',
@@ -117,9 +122,8 @@ export type GatherSink = {
   patchGatherState(p: Partial<GatherState>): Promise<void>;
   readBackoff(family: BackoffFamily): Promise<Backoff>;
   writeBackoff(family: BackoffFamily, backoff: Backoff): Promise<void>;
-  readFollowedBands(): Promise<{ bandId: number; name: string }[]>;
-  /** Never-swept first. */
-  readSweepDue(nowMs: number, limit: number): Promise<{ bandId: number }[]>;
+  /** Only followed Pages, never-swept first. */
+  readSweepDue(nowMs: number, limit: number): Promise<readonly number[]>;
   /** The store books the Page's next visit from the band details `putRaw` last held for it (ADR-0017). */
   markSwept(bandId: number, nowMs: number, ok: boolean): Promise<void>;
   afterDocuments(): Promise<void>;

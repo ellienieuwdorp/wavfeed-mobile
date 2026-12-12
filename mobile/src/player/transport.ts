@@ -116,7 +116,7 @@ export async function fetchTracklist(
 ): Promise<ReleaseTracks | null | 'aborted'> {
   const key = storeKey(release);
   if (key === null) return null;
-  const answer = await deps.session.fetchReleasePage(release.url, key, { press: true, signal });
+  const answer = await deps.session.fetchReleasePage(release.url, key, { press: true, signal, putRaw: deps.putRawFoldLater });
   if (answer.kind === 'aborted') return 'aborted';
   if (answer.kind !== 'ok' || answer.value.kind !== 'page') return null;
   await deps.putRawFoldLater(answer.value.document);

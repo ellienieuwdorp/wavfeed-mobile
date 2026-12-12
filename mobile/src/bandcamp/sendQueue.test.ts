@@ -39,6 +39,19 @@ function bandcamp(t: TestContext) {
 
 const GONE = { kind: 'ok', value: { kind: 'gone', status: 404 } } as const;
 
+test('a list without an explicit end stays due for another read', async (t) => {
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => (clock += 1000));
+  const first = { item_cache: { following_bands: {} }, following_bands: { item_count: 1, last_token: 'one' } };
+  t.mock.method(globalThis, 'fetch', async (url: string) => new Response(url.endsWith('/artists_and_labels')
+    ? `<script id="pagedata" data-blob="${JSON.stringify(first).replaceAll('"', '&quot;')}"></script>`
+    : JSON.stringify({ items: [] })));
+  const session = new BandcampSession();
+  const receive = async () => {};
+  assert.deepEqual(await session.fetchFollowingBands(1, 'synthetic', receive), { kind: 'ok', value: { pages: 2, seen: 0, complete: false } });
+  assert.deepEqual(await session.fetchWishlistItems(1, receive), { kind: 'ok', value: { pages: 1, seen: 0, complete: false } });
+});
+
 test('a queued request withdrawn before it goes out is never sent and costs the next one no gap', async (t) => {
   const at = bandcamp(t);
   const first = at.session.fetchReleasePage(url('first'), KEY);

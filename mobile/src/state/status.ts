@@ -1,66 +1,96 @@
-/**
- * What every view says about gathering (DESIGN-UI section 9): the line under the large title, "Updated 12 min ago" or,
- * while the first walk runs unpaused, the note to keep the app open or that catching up stopped; the catch-up pair with
- * how far back the walk has reached and the `walkProgress` fill, never moving back while the app runs; and which empty
- * state a view with no rows draws. The first walk counts as running between turns until it finishes or Bandcamp pauses
- * it; only a turn in flight moves the sweep. The Demo says it is a sample in the header line instead.
- */
-import { backTo, soFar, unreachedSince, updatedAgo, copy } from '@/copy';
+/** The title's estimate follows the work in a gather, including history left by older versions (ADR-0030). */
+import { backTo, catchUpHeader, copy, raised, soFar, updatedAgo } from '@/copy';
 import { isDemoFan } from '@/demo/fan';
-import { useNow } from '@/lib/useNow';
+import type { GatherState, WalkState } from '@/fetcher/sink';
+import { type Batch, DEPTH_PROBE_LOWER, DEPTH_PROBE_MAX, DEPTH_PROBE_RESOLUTION_S } from '@/fetcher/turn';
+import type { catalogCoverage } from '@/store/queries';
 
-import { useAppState, useLiveQuery } from './appState';
-import { readStoredIdentity, readStoredWalk } from './gatherSink';
 import { unreached } from './standing';
 import { forwardOnly, walkProgress } from './walkProgress';
 
-export type CatchUpLine = {
-  readonly primary: string;
-  readonly secondary: string | null;
-  readonly moving: boolean;
-  /** 0 to 0.99 once there is a floor and a sample to estimate from; null draws the indeterminate sweep. */
+export type GatherStatus = {
+  readonly kind: 'progress' | 'current' | 'pending' | 'notice';
+  readonly label: string;
+  readonly spoken: string;
+  readonly compact?: string;
   readonly fraction: number | null;
 };
 
-export type GatherStatus = {
-  /** False until the store has answered; views draw no empty state before it. */
-  readonly loaded: boolean;
-  /** Whether this store has ever held a signed-in Fan. */
-  readonly hasIdentity: boolean;
-  readonly catchingUp: boolean;
-  /** The quiet line under each large title. */
-  readonly header: string | null;
-  readonly unreached: boolean;
-  readonly catchUp: CatchUpLine | null;
-};
+const s = copy.catchUp;
+const progress = (label: string, fraction: number, spoken = label): GatherStatus => ({ kind: 'progress', label, spoken, fraction });
+const still = (label: string, spoken = label, kind: GatherStatus['kind'] = 'notice'): GatherStatus => ({ kind, label, spoken, fraction: null });
 
-export function useGatherStatus(): GatherStatus {
-  const { gather } = useAppState();
-  const now = useNow();
-  const held = useLiveQuery(async (db) => ({ identity: await readStoredIdentity(db), walk: await readStoredWalk(db) }));
-  const hasIdentity = held?.identity != null || gather.identity !== null;
-  const walk = held?.walk ?? null;
-  const catchingUp =
-    hasIdentity && !gather.initialWalkDone && (gather.phase !== 'idle' || walk !== null || gather.pausedReason === null);
-
-  let catchUp: CatchUpLine | null = null;
-  if (catchingUp) {
-    const { reachedAt, fraction: estimate } = walkProgress(walk, gather.storiesSoFar);
-    const fraction = estimate === null || walk === null ? null : forwardOnly(walk.startedAt, estimate);
-    catchUp =
-      gather.storiesSoFar === 0 && gather.phase === 'probing'
-        ? { primary: copy.catchUp.settingUp, secondary: null, moving: true, fraction: null }
-        : {
-            primary: soFar(gather.storiesSoFar),
-            secondary: reachedAt === null ? copy.catchUp.gathering : backTo(reachedAt),
-            moving: gather.phase !== 'idle',
-            fraction,
-          };
+/** The search halves the remaining interval with each answer. Zero-entry answers narrow it too. */
+function history(walk: WalkState, count: number): GatherStatus {
+  const lower = walk.probeLower ?? DEPTH_PROBE_LOWER;
+  if (!walk.probed) {
+    const checked = walk.probeChecks ?? walk.probeOldest.length;
+    return progress(s.finding(Math.min(checked + 1, DEPTH_PROBE_MAX), DEPTH_PROBE_MAX), 0.1 + 0.1 * checked / DEPTH_PROBE_MAX);
   }
-  // A walk paused on a sign-out moves again only after one, so the note to keep the app open waits for it.
-  let header: string | null = null;
-  if (isDemoFan(gather.identity?.fanId)) header = copy.demo.header;
-  else if (catchingUp) header = gather.pausedReason === null ? (gather.stopped ? copy.catchUp.stopped : copy.catchUp.keepOpen) : null;
-  else if (gather.lastSuccessAt !== null) header = (unreached(gather) ? unreachedSince : updatedAgo)(gather.lastSuccessAt, now);
-  return { loaded: held !== null, hasIdentity, catchingUp, header, unreached: unreached(gather), catchUp };
+  const { reachedAt, fraction } = walkProgress(walk, count);
+  if (reachedAt === null) return progress(s.history, 0.2);
+  const target = walk.floor !== null && reachedAt >= walk.floor - DEPTH_PROBE_RESOLUTION_S ? walk.floor : null;
+  const label = target === null ? raised(backTo(reachedAt, true)) : s.range(reachedAt, Math.min(target, reachedAt));
+  // With sparse dates, use the span searched. An empty answer is a lower bound, never a known release date.
+  const start = walk.newestSeen ?? Math.floor(walk.startedAt / 1000);
+  const end = target ?? (lower < reachedAt ? lower : DEPTH_PROBE_LOWER);
+  const timeShare = (start - reachedAt) / Math.max(1, start - end);
+  const share = forwardOnly(walk.startedAt, fraction ?? Math.max(0, Math.min(0.99, timeShare)));
+  const detail = catchUpHeader(soFar(count), backTo(reachedAt));
+  const destination = target !== null && target < reachedAt ? `. ${s.estimatedStart(target)}` : '';
+  return { ...progress(label, 0.2 + 0.6 * share, `${s.keepOpen}. ${detail}${destination}`), compact: s.reached(reachedAt) };
+}
+
+/** The first fifth finds the range, history ends at four fifths and the remaining work checks followed Pages.
+ * A short refresh skips the range search. The final edge belongs to a successful chain alone. */
+export function gatherStatus(
+  gather: GatherState & { readonly stopped: boolean },
+  running: boolean,
+  walk: WalkState | null,
+  coverage: Awaited<ReturnType<typeof catalogCoverage>> | null,
+  now: Date,
+  withHistory = false,
+  batch: Batch | null = null,
+): GatherStatus | null {
+  if (isDemoFan(gather.identity?.fanId)) return still(copy.demo.status, copy.demo.header);
+  if (gather.pausedReason !== null) return still(s.signedOut);
+  if (gather.identity === null && !running) return null;
+  if (!running) {
+    if (unreached(gather) || gather.lastError === 'bandcamp_unreachable') return still(s.unreachable, copy.notice.unreachable);
+    if (gather.stopped || gather.lastError !== null) return still(s.stalled, s.stopped);
+  }
+  if (!gather.initialWalkDone && walk) return history(walk, gather.storiesSoFar);
+  if (running) {
+    const repair = gather.repair;
+    if (repair && repair.pagesDone > 0) return history(repair, repair.recovered ?? 0);
+    if (!gather.initialWalkDone || repair) {
+      if (gather.phase === 'lists') return progress(s.lists, 0.06);
+      if (gather.phase === 'sweeping') return progress(s.catalog, 0.08);
+      if (gather.phase === 'walking') return progress(s.feed, 0.09);
+      return progress(s.account, 0.03);
+    }
+    if (coverage && coverage.remaining > 0) {
+      const checked = coverage.total - coverage.remaining - coverage.failed;
+      const from = withHistory ? 0.8 : 0.1;
+      const fill = from + (0.98 - from) * checked / coverage.total;
+      return progress(s.pages(checked, coverage.total), fill, s.checking(checked, coverage.total));
+    }
+    const share = batch?.phase === gather.phase ? batch.done / batch.total : 0;
+    switch (gather.phase) {
+      case 'idle': return progress(s.updating, 0.02);
+      case 'probing': return progress(s.account, 0.08);
+      case 'walking': return progress(s.feed, 0.25);
+      case 'lists': return progress(s.lists, 0.45);
+      case 'dating': return progress(s.dates, 0.55 + 0.25 * share);
+      case 'sweeping': return progress(s.catalog, 0.8 + 0.18 * share);
+    }
+  }
+  const incomplete = (asked: number | null, done: number | null) => asked !== null && (done === null || asked > done);
+  if (!gather.initialWalkDone || gather.repair || (coverage && coverage.remaining + coverage.failed > 0) ||
+    incomplete(gather.followsAskedAt, gather.followsFetchedAt) || incomplete(gather.wishlistAskedAt, gather.wishlistFetchedAt)) {
+    return still(s.pending, s.pending, 'pending');
+  }
+  if (gather.lastSuccessAt === null) return null;
+  const age = updatedAgo(gather.lastSuccessAt, now);
+  return still(age, age, 'current');
 }

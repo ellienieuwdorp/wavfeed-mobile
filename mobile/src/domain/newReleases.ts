@@ -1,5 +1,5 @@
 /**
- * The New releases view's two halves: the Upcoming band (not out yet) and the released weeks, which add a just-out Release no Story reached,
+ * The New releases view's two halves: the Upcoming band (not out yet) and the released weeks, which include the catalog of followed Pages,
  * the Releases followed Fans bought, and the Drops of Upcoming Releases on their days.
  */
 import type { FeedElement, FeedItem, UpcomingRelease } from './views';
@@ -105,8 +105,8 @@ function placedOn(element: FeedItem): Date {
 }
 
 /**
- * A Feed Item dated ahead of its release day belongs to the band only, and so does a pre-order no page has dated yet. A just-out Release the feed already holds is not drawn twice, nor is a bought one, which sits
- * on its release day as a just-out one does; a bought Release with no release day stays out. A Drop sits on its own day beside them, unless the Release's own row is on that day.
+ * A Feed Item dated ahead of its release day belongs to the band only, and so does a pre-order no page has dated yet. Catalog and bought Releases without a new-release Story sit on their release day, once.
+ * A bought Release with no release day stays out. A Drop sits on its own day beside them, unless the Release's own row is on that day.
  */
 function buildNewReleases(
   elements: readonly FeedElement[],
@@ -116,7 +116,7 @@ function buildNewReleases(
   bought: readonly FeedItem[],
 ): NewReleasesView {
   const upcoming = releases.filter((release) => !isOutYet(release.releaseDate, now));
-  const justOut = releases.filter((release) => isOutYet(release.releaseDate, now));
+  const released = releases.filter((release) => isOutYet(release.releaseDate, now));
 
   const dated: DatedEntry[] = [];
   /** Each Release's own row by its key, and where it sits: local midnight when on its release day. */
@@ -128,7 +128,7 @@ function buildNewReleases(
     dated.push({ kind: 'release', key: `item:${element.itemType}:${element.itemId}`, date, release: element });
     drawn.set(`${element.itemType}:${element.itemId}`, date.getTime());
   }
-  for (const release of justOut) {
+  for (const release of released) {
     const key = `${release.itemType}:${release.itemId}`;
     if (drawn.has(key)) continue;
     const date = releaseDay(release.releaseDate);

@@ -14,11 +14,12 @@ import type { SkippedCounts } from '@/domain/types';
 import { asRecord } from '@/domain/wire';
 import { type Backoff, type BackoffFamily, NO_BACKOFF } from '@/fetcher/backoff';
 import { EMPTY_GATHER_STATE, ForeignFanError, type GatherSink, type GatherState, type WalkState } from '@/fetcher/sink';
+import { DEPTH_PROBE_MAX } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { fanAvatarUrl } from '@/lib/format';
 import { deleteKv, GATHER_KEY, IDENTITY_KEY, readKv, type StoredIdentity, WALK_KEY, writeKv } from '@/store/kv';
 import { feedAnswerSpans, insertRawDocument } from '@/store/rawDocuments';
-import { markSwept, readFollowedBands, readSweepDue } from '@/store/queries';
+import { markSwept, readSweepDue } from '@/store/queries';
 import {
   markReleasePageAttempt,
   readOwedTrackPages,
@@ -37,6 +38,8 @@ export type SinkDeps = {
   readonly db: SQLiteDatabase;
   readonly setGather: (state: GatherState) => void;
   readonly invalidate: () => void;
+  /** Refresh the header after a saved cursor or Page visit, before the next fold. */
+  readonly onProgress?: () => void;
   /** Hears each fold's skipped counts, for `projection_skipped`. */
   readonly onFold?: (skipped: SkippedCounts) => void;
 };
@@ -50,8 +53,19 @@ function serial<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
+type StoredGather = Partial<GatherState> & { historyBefore?: number | null };
+
+function repairFrom(identity: Identity, olderThan: number): WalkState {
+  return {
+    ...identity, olderThan, kind: 'feed_walk', startedAt: Date.now(), poked: true, probed: false,
+    pagesDone: 0, dedupedRun: 0, sinceTs: null, newestSeen: null, floor: null, probeOldest: [], samples: [],
+  };
+}
+
 export async function readStoredGather(db: SQLiteDatabase): Promise<GatherState> {
-  return { ...EMPTY_GATHER_STATE, ...(await readKv<Partial<GatherState>>(db, GATHER_KEY)) };
+  const { historyBefore, ...state } = (await readKv<StoredGather>(db, GATHER_KEY)) ?? {};
+  const legacy = state.identity && historyBefore != null ? repairFrom(state.identity, historyBefore) : null;
+  return { ...EMPTY_GATHER_STATE, repair: legacy, ...state };
 }
 
 /** The phase this process last gave each store: one stored by a turn killed with the app is not running. */
@@ -89,6 +103,15 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
   let replayed = true;
   try {
     replayed = await ensureProjectionVersion(deps.db, onProgress);
+    const old = await readKv<StoredGather>(deps.db, GATHER_KEY);
+    if (old?.identity && old.repair === undefined) {
+      if (old.historyBefore !== undefined) await patchGather(deps, {});
+      else {
+        const cursor = old.initialWalkDone ? await cappedCursor(deps.db) : null;
+        const repair = cursor === null ? null : repairFrom(old.identity, cursor);
+        await patchGather(deps, { repair, followsAskedAt: null, followsFetchedAt: null, lastTurnAt: null });
+      }
+    }
   } catch (error) {
     // Only the durable rebuild marker means wishlist rows were emptied; a failed drain keeps them.
     replayed = (await readKv<number>(deps.db, PROJECTION_REBUILDING_KEY).catch(() => PROJECTION_VERSION)) !== null;
@@ -98,6 +121,20 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
   // A rebuild erased local confirmations, so its next automatic read must bypass the attempt gate too.
   if (replayed) await patchGather(deps, { wishlistFetchedAt: null, wishlistAskedAt: null }).catch(() => undefined);
   return replayed;
+}
+
+/** The old cap counted 500 pages, including up to eight already stored by the probe. Isolated deep answers are not a cursor. */
+async function cappedCursor(db: SQLiteDatabase): Promise<number | null> {
+  const minimum = 500 - DEPTH_PROBE_MAX;
+  let previous = Infinity;
+  let run = 0;
+  let cursor: number | null = null;
+  for (const { oldest } of await feedAnswerSpans(db, new Date(0))) {
+    run = oldest < previous ? run + 1 : 1;
+    previous = oldest;
+    if (run >= minimum) cursor = Math.min(cursor ?? oldest, oldest);
+  }
+  return cursor;
 }
 
 export function readStoredIdentity(db: SQLiteDatabase): Promise<StoredIdentity | null> {
@@ -148,7 +185,11 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     async readFeedSamples(sinceMs, below) {
       return (await feedAnswerSpans(db, new Date(sinceMs))).filter((span) => span.oldest < below);
     },
-    writeWalk: (walk) => (walk === null ? deleteKv(db, WALK_KEY) : writeKv(db, WALK_KEY, walk)),
+    async writeWalk(walk) {
+      if (walk === null) await deleteKv(db, WALK_KEY);
+      else await writeKv(db, WALK_KEY, walk);
+      if (walk?.kind === 'feed_walk') deps.onProgress?.();
+    },
     async readGatherState() {
       const state = await readStoredGather(db);
       deps.setGather(state);
@@ -169,26 +210,19 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     },
     readBackoff: (family) => readBackoff(db, family),
     writeBackoff: (family, backoff) => writeKv(db, `backoff_${family}`, backoff),
-    async readFollowedBands() {
-      return (await readFollowedBands(db)).map((band) => ({ bandId: band.bandId, name: band.name ?? '' }));
-    },
-    async readSweepDue(nowMs, limit) {
-      return (await readSweepDue(db, new Date(nowMs), limit)).map((due) => ({ bandId: due.bandId }));
-    },
+    readSweepDue: (nowMs, limit) => readSweepDue(db, new Date(nowMs), limit),
     async markSwept(bandId, nowMs, ok) {
       const at = new Date(nowMs);
-      if (!ok) {
+      const bandDetails = details.get(bandId);
+      details.delete(bandId);
+      if (!ok || (bandDetails !== undefined && !Array.isArray(asRecord(bandDetails)?.discography))) {
         await markSwept(db, { bandId, at, outcome: 'failed' });
-        return;
-      }
-      // The turn books a read discography or a 404/410 as ok; only the first reached `putRaw` with a payload.
-      if (details.has(bandId)) {
-        const bandDetails = details.get(bandId);
-        details.delete(bandId);
-        await markSwept(db, { bandId, at, outcome: 'swept', bandDetails });
-      } else {
+      } else if (bandDetails === undefined) {
         await markSwept(db, { bandId, at, outcome: 'gone' });
+      } else {
+        await markSwept(db, { bandId, at, outcome: 'swept', bandDetails });
       }
+      deps.onProgress?.();
     },
     async afterDocuments() {
       const summary = await foldReported(db);

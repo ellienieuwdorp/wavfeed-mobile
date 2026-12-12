@@ -36,7 +36,7 @@ import { openTestStore } from '../../test/nodeDb';
 import { buildCurated } from '../domain/curate';
 import { filterNewReleases, PEOPLE_MIN } from '../domain/releaseFilter';
 import { WALK_KEY, writeKv } from './kv';
-import { fold } from './projection';
+import { ensureProjectionVersion, fold } from './projection';
 import {
   listUpcomingReleases,
   readChainCounts,
@@ -290,7 +290,7 @@ test('selected Releases retain older buyers and reviews beyond 50,000 newer Stor
   }
 });
 
-test('the just-out handoff and Upcoming each retain 500 Releases in date and key order', async (t) => {
+test('released weeks keep the whole catalog while Upcoming retains its nearest 500', async (t) => {
   const { db, close } = await openTestStore();
   t.after(close);
   const now = new Date('2026-10-12T23:59:59.999Z');
@@ -314,7 +314,7 @@ test('the just-out handoff and Upcoming each retain 500 Releases in date and key
     ] }),
   });
   await fold(db);
-  const justOut = Array.from({ length: 500 }, (_, i) => ['a', 10000 + i]);
+  const justOut = Array.from({ length: 501 }, (_, i) => ['a', 10000 + i]);
   const future = [
     ...Array.from({ length: 497 }, (_, i) => ['a', 20000 + i]),
     ['t', 20000], ['a', 30001], ['a', 30002],
@@ -399,7 +399,7 @@ test('both Upcoming query halves preserve the GMT window, prior holding and foll
   const now = new Date('2026-10-12T23:59:59.999Z');
   // Every exclusion has a valid dated Release and held Page, except the explicitly undated control.
   assert.equal((await db.getFirstAsync<{ album_id: number }>("select album_id from releases where item_type = 't' and item_id = 11"))?.album_id, 3);
-  assert.deepEqual((await listUpcomingReleases(db, now)).map((release) => release.itemId), [1, 2, 3, 8, 4]);
+  assert.deepEqual((await listUpcomingReleases(db, now)).map((release) => release.itemId), [5, 1, 10, 2, 9, 3, 8, 4]);
   assert.deepEqual((await readNewReleases(db, { now })).upcoming.map((release) => release.itemId), ['3', '8', '4']);
   assert.deepEqual((await readNewReleases(db, { now: new Date('2026-10-13T00:00:00.000Z') })).upcoming.map((release) => release.itemId), ['4']);
 });
@@ -434,4 +434,25 @@ test('while the first walk runs, a purchase older than its place in the feed sho
   assert.deepEqual(await quotes(at / 1000), []);
   assert.deepEqual(await quotes(oldestStoryDate), ['Every track holds up.']);
   close();
+});
+
+test('a replay recovers older discography entries without making up activity or replacing real links', async (t) => {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  const fetchedAt = '2026-10-12T10:00:00.000Z';
+  await insertRawDocument(db, { endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt });
+  const item = discographyItem({ item_url: undefined, release_date: '20 Sep 2012 00:00:00 GMT', is_preorder: false, item_id: ITEM_ID });
+  await insertRawDocument(db, { endpoint: 'band_details', payload: bandDetailsPayload({ items: [item] }), fetchedAt });
+  await writeKv(db, 'projectionVersion', 9);
+  await ensureProjectionVersion(db);
+  const rows = async () => (await readNewReleases(db, { now: new Date(fetchedAt) })).weeks.flatMap((week) => week.releases);
+  const [first] = await rows();
+  assert.equal(first?.date.getFullYear(), 2012);
+  assert.deepEqual(first.release.buyers, []);
+  assert.match(first.release.itemUrl, /\/music#/);
+  await insertRawDocument(db, { endpoint: 'release_page', payload: releasePagePayload(), fetchedAt });
+  await fold(db);
+  assert.equal((await rows())[0]?.release.itemUrl, 'https://nightgraft.bandcamp.com/album/slow-harbour');
+  await db.runAsync('delete from follows');
+  assert.deepEqual(await rows(), []);
 });

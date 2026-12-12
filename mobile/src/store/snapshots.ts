@@ -5,6 +5,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { FOLLOWING_BANDS_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
+import { followBatch } from '../domain/parseFollowingBands';
 import { asCount, asRecord, readDate } from '../domain/wire';
 import type { RawDocument } from './rawDocuments';
 
@@ -32,7 +33,7 @@ function pageOf(doc: RawDocument, context: Context, held: Proof, terminal: boole
   const wishlist = doc.endpoint === WISHLIST_ITEMS_ENDPOINT;
   const response = asRecord(wishlist ? root.response : root.followingBands);
   const sequence = asRecord(response?.following_bands);
-  if (!wishlist && root.page === 1 && !Array.isArray(response?.items) && asCount(sequence?.item_count) === undefined) return null;
+  if (!wishlist && root.page === 1 && followBatch(response)?.kind !== 'list' && asCount(sequence?.item_count) === undefined) return null;
   const next = terminal ? null : response?.last_token ?? sequence?.last_token;
   const input = asRecord(root.request)?.older_than_token;
   if ('snapshotPage' in root) {
@@ -68,11 +69,16 @@ export async function completeSnapshot(db: SQLiteDatabase, doc: RawDocument, ter
     'select next_page, next_token, seen_tokens, invalid, complete from projection_snapshots where endpoint = ? and snapshot_started_at = ?',
     [doc.endpoint, context.startedAt],
   )) ?? { next_page: 1, next_token: firstToken(doc.endpoint, context.startedAt), seen_tokens: '[]', invalid: 0, complete: 0 };
+  let countMismatch = false;
+  if (terminal && doc.endpoint === FOLLOWING_BANDS_ENDPOINT && 'expectedCount' in context.root) {
+    const seen = await db.getFirstAsync<{ n: number }>('select count(*) as n from follows where last_seen_at = ?', [context.startedAt]);
+    countMismatch = seen === null || seen.n !== context.root.expectedCount;
+  }
   const page = pageOf(doc, context, held, terminal);
   const consumed = new Set(JSON.parse(held.seen_tokens) as string[]);
   const repeated = page?.inputToken != null && consumed.has(page.inputToken);
   if (page?.inputToken != null) consumed.add(page.inputToken);
-  const invalid = held.invalid !== 0 || held.complete !== 0 || skipped > 0 || page === null
+  const invalid = countMismatch || held.invalid !== 0 || held.complete !== 0 || skipped > 0 || page === null
     || page.number !== held.next_page || page.inputToken !== held.next_token || repeated
     || (!terminal && (page.nextToken === null || consumed.has(page.nextToken)));
   await db.runAsync(

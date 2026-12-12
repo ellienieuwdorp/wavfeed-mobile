@@ -308,6 +308,38 @@ test('a snapshot whose earlier page was quarantined remains additive, and a rebu
   }
 });
 
+test('a short, ambiguous or unreadable last page cannot retire a follow or mark the list fresh', async (t) => {
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => (clock += 1000));
+  const first = { item_cache: { following_bands: { '8001': {} } }, following_bands: { item_count: 2, last_token: 'one' } };
+  for (const last of [
+    { followeers: [] },
+    { followeers: [{ band_id: 8001 }] },
+    { followeers: [{ band_id: 8003 }, {}] },
+    { followeers: [], items: [{ band_id: 8003 }] },
+  ]) {
+    const { db, close } = await openTestStore();
+    try {
+      await insertRawDocument(db, snapshotPage(FOLLOWING_BANDS_ENDPOINT, OLD_SNAPSHOT, [8002]));
+      await fold(db);
+      t.mock.method(globalThis, 'fetch', async (url: string) => new Response(url.endsWith('/artists_and_labels')
+        ? `<script id="pagedata" data-blob="${JSON.stringify(first).replaceAll('"', '&quot;')}"></script>`
+        : JSON.stringify({ ...last, more_available: false })));
+      const answer = await new BandcampSession().fetchFollowingBands(1, 'synthetic', async (doc) => {
+        await insertRawDocument(db, doc);
+        await fold(db);
+      });
+      assert.ok(answer.kind === 'error' || (answer.kind === 'ok' && !answer.value.complete));
+      const held = () => db.getFirstAsync('select band_id from follows where band_id = 8002');
+      assert.ok(await held());
+      await rebuild(db);
+      assert.ok(await held());
+    } finally {
+      close();
+    }
+  }
+});
+
 test('the session produces the receipt chain that admits a complete wishlist or follows snapshot', async (t) => {
   let clock = Date.now();
   t.mock.method(Date, 'now', () => (clock += 1000));
@@ -324,7 +356,8 @@ test('the session produces the receipt chain that admits a complete wishlist or 
         const body = asked === 1
           ? wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8002 }], more_available: true, last_token: 'one' }
             : { item_cache: { following_bands: { '8002': { band_id: 8002 } } }, following_bands: { item_count: 2, last_token: 'one' } }
-          : { items: [wishlist ? { tralbum_type: 'a', tralbum_id: 8003 } : { band_id: 8003 }], more_available: false };
+          : wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8003 }], more_available: false }
+            : { followeers: [{ band_id: 8003 }], more_available: false };
         const text = !wishlist && asked === 1 ? `<script id="pagedata" data-blob="${JSON.stringify(body).replaceAll('"', '&quot;')}"></script>` : JSON.stringify(body);
         return new Response(text, { headers: { 'content-type': !wishlist && asked === 1 ? 'text/html' : 'application/json' } });
       });
@@ -334,7 +367,10 @@ test('the session produces the receipt chain that admits a complete wishlist or 
       assert.deepEqual(answer, { kind: 'ok', value: { pages: 2, seen: 2, complete: true } });
       const table = wishlist ? 'wishlist_items' : 'follows';
       const column = wishlist ? 'item_id' : 'band_id';
-      assert.deepEqual((await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id), [8002, 8003]);
+      const membership = async () => (await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id);
+      assert.deepEqual(await membership(), [8002, 8003]);
+      await rebuild(db);
+      assert.deepEqual(await membership(), [8002, 8003]);
     } finally {
       close();
     }

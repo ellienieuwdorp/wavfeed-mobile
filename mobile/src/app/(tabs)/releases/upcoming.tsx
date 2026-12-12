@@ -2,10 +2,9 @@
  * Every Upcoming Release from New releases, the shelf's "View more" (DESIGN-UI section 3): the weeks read
  * forwards, nearest first, with no quiet gaps, and the rows are the released weeks' own, their day "13 Oct" and
  * the "1/4" on the art once a Track plays. New releases' filter narrows it as it does the
- * shelf, and a filter that keeps nothing says so with "Clear filters". It hands the Filters sheet
- * its view as New releases does, so the sheet counts even when a link opens this list alone.
+ * shelf, and a filter that keeps nothing says so with "Clear filters".
  */
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { FlatList } from 'react-native';
 
 import { EmptyState } from '@/components/EmptyState';
@@ -18,12 +17,10 @@ import { copy, onDayPhrase, outOnPhrase } from '@/copy';
 import type { UpcomingRelease } from '@/domain/views';
 import { filterNewReleases } from '@/domain/releaseFilter';
 import { releaseDay } from '@/domain/newReleases';
-import { dayKey, releaseDayKey, useNow } from '@/lib/useNow';
+import { dayKey, useNow } from '@/lib/useNow';
 import { buildUpcomingWeekSections } from '@/lib/weekSections';
-import { useAppState, useLiveQuery } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
-import { publishView, useReleaseFilter } from '@/state/releaseFilter';
-import { readNewReleases } from '@/store/queries';
+import { useReleaseFilter } from '@/state/releaseFilter';
 
 type Item =
   | { key: string; kind: 'empty' }
@@ -48,15 +45,7 @@ export default function UpcomingReleases() {
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  // Classification changes at GMT midnight independently of the local-day labels below (ADR-0017).
-  const releaseDate = releaseDayKey(now);
-  const view = useLiveQuery((db) => readNewReleases(db, { now: new Date() }), releaseDate);
-  const { db } = useAppState();
-  useEffect(() => {
-    if (view !== null) publishView(db, view);
-  }, [db, view]);
-
-  const { loaded, settings } = useReleaseFilter();
+  const { loaded, settings, view } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased, as New releases' does.
   const applied = useListFilter(settings, loaded);
 

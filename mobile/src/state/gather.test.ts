@@ -1,20 +1,16 @@
 /// <reference types="node" />
 /**
- * The runner's chain of turns through the real turn, sink and store, against a Bandcamp whose feed pages
- * each cost the clock ten seconds, so a minute's turn walks a handful of pages. An unreachable page costs a minute and
- * fails the turn with no status, so it takes the retry, whose wait the mocked clock jumps; a status fails the turn
- * with no retry (ADR-0017). The app state's hooks module is stood in here, since Node cannot load its TSX; keep awake and the
- * foreground state come from test/register.mjs, and the foreground state is the one `react-native` export these tests move.
- * Each chain's Tallies are collected from the runner's `track`, and each `setStopped` with the probes around it.
+ * The real runner, turn, sink and store on a mocked clock. Feed pages cost ten seconds, an unreachable page a
+ * minute. The rig advances retry waits and moves the foreground state supplied by test/register.mjs (ADR-0017).
  */
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { FAN_ID, feedPayload, nrEntry, purchaseAt } from '../../test/fixtures';
+import { FAN_ID, feedPayload, followingBandsFirstPage, nrEntry, purchaseAt } from '../../test/fixtures';
 import { openTestStore } from '../../test/nodeDb';
-import type { FeedUpdatesPage } from '../bandcamp/session';
+import type { FeedUpdatesPage, OnDocument } from '../bandcamp/session';
 import type { BandcampAnswer, Identity } from '../bandcamp/wire';
 import { loadDemo } from '../demo/demo';
 import type { GatherState, WalkState } from '../fetcher/sink';
@@ -33,7 +29,7 @@ registerHooks({
     return next(specifier, context);
   },
 });
-const { chainStopped, FAILED_RETRIES, runner, STALL_TURNS } = await import('./gather');
+const { chainStopped, FAILED_RETRIES, readDue, runner, STALL_TURNS } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string; heard?: (next: string) => void } };
 
 const START = Date.UTC(2026, 8, 25, 12, 0, 0);
@@ -147,17 +143,10 @@ test('a first walk longer than a dozen turns runs to its end in one sitting whil
 
 test('partial lists wait between automatic attempts and manual-chain continuations, but a new pull retries them', async (t) => {
   feed = feed.slice(0, 40 * PAGE_SIZE);
-  const wishlistAsks: number[] = [];
-  const followsAsks: number[] = [];
-  t.mock.method(session, 'fetchWishlistItems', async () => {
-    wishlistAsks.push(Date.now());
-    return ok({ pages: 1, seen: 0, complete: false });
-  });
-  t.mock.method(session, 'fetchFollowingBands', async () => {
-    followsAsks.push(Date.now());
-    return ok({ pages: 1, seen: 0, complete: false });
-  });
-  const calls = () => [wishlistAsks.length, followsAsks.length];
+  const incomplete = async () => ok({ pages: 1, seen: 0, complete: false });
+  const wishlist = t.mock.method(session, 'fetchWishlistItems', incomplete);
+  const follows = t.mock.method(session, 'fetchFollowingBands', incomplete);
+  const calls = () => [wishlist.mock.callCount(), follows.mock.callCount()];
 
   await gather('refresh');
   assert.ok(turns > 3, 'the manual chain continued through several feed turns');
@@ -513,4 +502,25 @@ test('a poll hides nothing, even with the clock set back since the first walk', 
     return announced(olderThan);
   });
   assert.deepEqual(during[0], whole());
+});
+
+test('opening resumes the missing discographies after a short background turn and skips fresh ones', async (t) => {
+  await patchGather(app(), { initialWalkDone: true, identity: FAN });
+  feed = [];
+  const ids = Array.from({ length: 31 }, (_, i) => i + 1);
+  const asked: number[] = [];
+  t.mock.method(session, 'fetchFollowingBands', async (_id: number, _handle: string, put: OnDocument) => {
+    await put({ endpoint: 'following_bands', payload: followingBandsFirstPage(ids, at()), fetchedAt: at() });
+    return ok({ pages: 1, seen: ids.length, complete: true });
+  });
+  t.mock.method(session, 'fetchBandDetails', async (id: number) => {
+    asked.push(id);
+    return ok({ kind: 'gone', status: 404 });
+  });
+  await gather('background');
+  assert.equal(await readDue(db, Date.now()), 'due');
+  await gather();
+  assert.deepEqual(asked, ids);
+  await gather('refresh');
+  assert.deepEqual(asked, ids);
 });

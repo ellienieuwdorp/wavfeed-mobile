@@ -8,6 +8,7 @@
  */
 import {
   BAND_DETAILS_ENDPOINT,
+  TRALBUM_DETAILS_ENDPOINT,
   FEED_PAGE_ENDPOINT,
   FEED_UPDATES_ENDPOINT,
   type FeedPageEnvelope,
@@ -18,7 +19,9 @@ import {
 } from '../domain/endpoints';
 import { Platform } from 'react-native';
 
+import { catalogBandId, catalogLink } from '../domain/catalogAddress';
 import { utf8Bytes } from '../domain/hash';
+import { followBatch, parseFollowingBands } from '../domain/parseFollowingBands';
 import { asCount, asRecord } from '../domain/wire';
 import { SAMPLE_MODE } from '../dev/sampleMode';
 import { retryAfterMs } from '../lib/retryAfter';
@@ -48,6 +51,7 @@ import {
 } from './wishlist';
 import {
   BAND_DETAILS_PATH,
+  TRALBUM_DETAILS_PATH,
   type BandcampAnswer,
   type BandcampDocument,
   COLLECT_ITEM_ENDPOINT,
@@ -136,6 +140,8 @@ export type Aborted = { readonly kind: 'aborted' };
 
 /** `press` goes ahead of every waiting request without the gap; `signal` withdraws the request. */
 export type SendRequest = { readonly press?: boolean; readonly signal?: AbortSignal };
+type PageRequest = SendRequest & { readonly putRaw?: (document: BandcampDocument) => Promise<unknown> };
+type Address = string | Exclude<ReleasePage, { kind: 'page' }>;
 
 /**
  * A crumb page read: `crumbs` is null when the page carried no readable `#js-crumbs-data` map, and `onBandcamp` says
@@ -185,12 +191,6 @@ function nowIso(): string {
 
 function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function countEntries(value: unknown): number {
-  if (Array.isArray(value)) return value.length;
-  const record = asRecord(value);
-  return record === undefined ? 0 : Object.keys(record).length;
 }
 
 function looksSignedOut(body: Record<string, unknown> | undefined, text: string): boolean {
@@ -412,21 +412,18 @@ export class BandcampSession {
     const sequence = asRecord(followingBands.following_bands);
     const itemCount = asCount(sequence?.item_count);
     let token = typeof sequence?.last_token === 'string' ? sequence.last_token : null;
-    let seen = countEntries(asRecord(followingBands.item_cache)?.following_bands);
-    let complete = itemCount !== undefined && seen >= itemCount;
+    const cache = asRecord(asRecord(followingBands.item_cache)?.following_bands);
+    const firstPage = {
+      fanId, page: 1, snapshotStartedAt, followingBands,
+      snapshotPage: { number: 1, inputToken: null, nextToken: Object.keys(cache ?? {}).length === itemCount ? null : token },
+    };
+    await onDocument({ endpoint: FOLLOWING_BANDS_ENDPOINT, payload: firstPage, fetchedAt });
+    if (cache === undefined || itemCount === undefined) return { kind: 'error', status: first.status };
+    const batch = parseFollowingBands(firstPage);
+    if (batch.skipped.unparsable > 0) return { kind: 'error', status: first.status };
+    const ids = new Set(batch.bandIds);
+    let complete = batch.terminal;
     let pages = 1;
-
-    await onDocument({
-      endpoint: FOLLOWING_BANDS_ENDPOINT,
-      payload: {
-        fanId, page: 1, snapshotStartedAt, followingBands,
-        snapshotPage: {
-          number: 1, inputToken: null,
-          nextToken: complete ? null : token,
-        },
-      },
-      fetchedAt,
-    });
 
     for (let page = 2; page <= FOLLOWING_BANDS_MAX_PAGES && !complete && token !== null; page += 1) {
       const request = { fan_id: fanId, older_than_token: token, count: FOLLOWING_BANDS_PAGE_SIZE };
@@ -440,27 +437,24 @@ export class BandcampSession {
       if (wire === null) return { kind: 'unreachable' };
       if (!wire.ok) return { kind: 'error', status: wire.status };
       const body = asRecord(parseJson(wire.text));
-      if (body === undefined || !Array.isArray(body.items)) return { kind: 'error', status: wire.status };
-
-      await onDocument({
-        endpoint: FOLLOWING_BANDS_ENDPOINT,
-        payload: {
-          fanId, page, snapshotStartedAt, followingBands: body,
-          snapshotPage: { number: page, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
-        },
-        fetchedAt: pageFetchedAt,
-      });
+      if (body === undefined) return { kind: 'error', status: wire.status };
+      const payload = {
+        fanId, page, snapshotStartedAt, followingBands: body, expectedCount: itemCount,
+        snapshotPage: { number: page, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
+      };
+      await onDocument({ endpoint: FOLLOWING_BANDS_ENDPOINT, payload, fetchedAt: pageFetchedAt });
+      if (followBatch(body)?.kind !== 'list') return { kind: 'error', status: wire.status };
+      const parsed = parseFollowingBands(payload);
+      for (const id of parsed.bandIds) ids.add(id);
       pages += 1;
-      seen += body.items.length;
-      if (body.more_available !== true) {
-        complete = true;
-        break;
-      }
+      if (parsed.skipped.unparsable > 0) break;
+      complete = parsed.terminal && ids.size === itemCount;
+      if (body.more_available !== true) break;
       const next = typeof body.last_token === 'string' ? body.last_token : null;
       if (next === null || next === token) break;
       token = next;
     }
-    return { kind: 'ok', value: { pages, seen, complete } };
+    return { kind: 'ok', value: { pages, seen: ids.size, complete } };
   }
 
   async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal): Promise<BandcampAnswer<ListWalk>> {
@@ -498,7 +492,7 @@ export class BandcampSession {
       pages += 1;
       seen += body.items.length;
       // An empty page with more_available is not the end: gifts are filtered server-side.
-      if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: true } };
+      if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: body.more_available === false } };
       const next = typeof body.last_token === 'string' ? body.last_token : null;
       if (next === null || next === token) break;
       token = next;
@@ -527,13 +521,32 @@ export class BandcampSession {
     };
   }
 
-  /**
-   * Stored as the page's two Bandcamp-authored blobs, keyed by the Release it was fetched for. Public, and asked for as
-   * a desktop browser; a Track page comes through here too.
-   */
-  async fetchReleasePage(itemUrl: string, key: ReleaseKey, request: SendRequest): Promise<BandcampAnswer<ReleasePage> | Aborted>;
+  /** A catalog row has ids but no link. Store the public answer before following its link, even when the next request fails. */
+  async resolveReleaseLink(address: string, key: ReleaseKey, request: PageRequest): Promise<BandcampAnswer<Address> | Aborted> {
+    const bandId = catalogBandId(address);
+    if (bandId === null) return { kind: 'ok', value: address };
+    if (!request.putRaw) return { kind: 'ok', value: { kind: 'refused' } };
+    const query = `band_id=${bandId}&tralbum_id=${key.itemId}&tralbum_type=${key.itemType}`;
+    const wire = await this.send(`${this.baseUrl}${TRALBUM_DETAILS_PATH}?${query}`, { headers: { Accept: JSON_ACCEPT }, credentials: 'omit' }, request);
+    if (wire === 'aborted') return { kind: 'aborted' };
+    if (wire === null) return { kind: 'unreachable' };
+    if (GONE_STATUSES.includes(wire.status)) return { kind: 'ok', value: { kind: 'gone', status: wire.status } };
+    if (!wire.ok) return errorOf(wire);
+    const payload = { ...key, bandId, details: parseJson(wire.text) };
+    await request.putRaw({ endpoint: TRALBUM_DETAILS_ENDPOINT, fetchedAt: nowIso(), payload });
+    const link = catalogLink(payload);
+    if (!link) return { kind: 'ok', value: { kind: 'unparsable' } };
+    return { kind: 'ok', value: link.url };
+  }
+
+  /** The page's two Bandcamp-authored blobs, keyed by the Release it was fetched for. */
+  async fetchReleasePage(itemUrl: string, key: ReleaseKey, request: PageRequest): Promise<BandcampAnswer<ReleasePage> | Aborted>;
   async fetchReleasePage(itemUrl: string, key: ReleaseKey): Promise<BandcampAnswer<ReleasePage>>;
-  async fetchReleasePage(itemUrl: string, key: ReleaseKey, request: SendRequest = {}): Promise<BandcampAnswer<ReleasePage> | Aborted> {
+  async fetchReleasePage(address: string, key: ReleaseKey, request: PageRequest = {}): Promise<BandcampAnswer<ReleasePage> | Aborted> {
+    const resolved = await this.resolveReleaseLink(address, key, request);
+    if (resolved.kind !== 'ok') return resolved;
+    const itemUrl = resolved.value;
+    if (typeof itemUrl !== 'string') return { kind: 'ok', value: itemUrl };
     if (!isFetchableTarget(itemUrl, this.baseOrigin)) return { kind: 'ok', value: { kind: 'refused' } };
     const fetchedAt = nowIso();
     const spec: SendSpec = { headers: { Accept: HTML_ACCEPT }, credentials: 'omit', userAgent: RELEASE_PAGE_USER_AGENT };

@@ -14,7 +14,7 @@ const FILL_CAP = 0.99;
 export type WalkProgress = {
   /** Unix seconds: the oldest Story date the walk has reached. */
   readonly reachedAt: number | null;
-  /** 0 to FILL_CAP; null while there is no floor, no sample to estimate from or no count, which draws the sweep. */
+  /** 0 to FILL_CAP; null while there is no floor, no sample to estimate from or no count, leaving the date span. */
   readonly fraction: number | null;
 };
 
@@ -88,7 +88,7 @@ export function walkProgress(walk: WalkState | null, storiesSoFar: number): Walk
 
   if (walk.olderThan <= floor) return { reachedAt, fraction: FILL_CAP };
   const toCome = storiesBetween(knots, floor, walk.olderThan);
-  // No count yet, as when a turn dies between landing a page and counting it: a share of nothing sweeps.
+  // No count yet, as when a turn dies between landing a page and counting it: use the date span.
   if (storiesSoFar <= 0) return { reachedAt, fraction: null };
   return { reachedAt, fraction: Math.min(storiesSoFar / (storiesSoFar + toCome), FILL_CAP) };
 }

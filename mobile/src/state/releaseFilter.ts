@@ -1,10 +1,5 @@
-/**
- * The New releases filter as one store the screen, its button and the Filters sheet share: the settings read once per store from `kv` and written back on every change, and the view the screen last read,
- * so the sheet counts the list's own Releases without reading the store a second time. The sheet is its
- * own route, so the screen publishes its view and the sheet filters it in the same render as the tapped control; the
- * list behind follows as a deferred render. Feed's people link lays its people setting over the saved settings for one
- * visit to the tab and writes nothing; leaving the tab or a change in the sheet ends it.
- */
+/** New releases, Upcoming and Filters share one view from the tab stack. Filter edits update the sheet immediately
+ * and the lists a beat later. Feed links override the saved settings until a filter edit or a tab change. */
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
@@ -54,7 +49,7 @@ export type ReleaseFilterState = {
   readonly loaded: boolean;
   /** The saved settings, or a link's while its visit lasts. */
   readonly settings: FilterSettings | null;
-  /** The view New releases last read, unfiltered; null before it has. */
+  /** The unfiltered view from the tab stack, null until its first read. */
   readonly view: NewReleasesView | null;
   /**
    * Applied to the settings shown, a link's included, then shown everywhere and written to `kv`; a write that fails
@@ -81,7 +76,7 @@ export function useReleaseFilter(): ReleaseFilterState {
   return { loaded: current.loaded, settings: current.settings, view: current.view, update };
 }
 
-/** The screen hands over each view it reads; the sheet filters it. */
+/** The tab stack publishes each view to both lists and the sheet. */
 export function publishView(db: SQLiteDatabase, view: NewReleasesView): void {
   if (snapshot.db === db && snapshot.view !== view) publish({ ...snapshot, view });
 }

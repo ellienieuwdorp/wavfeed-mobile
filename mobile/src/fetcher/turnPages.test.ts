@@ -11,6 +11,7 @@ import { BACKOFF_MS, markReleasePageAttempt, readUndatedReleases, RETRY_AFTER_MS
 import { fold } from '../store/projection';
 import { listDrops, listUpcomingReleases } from '../store/queries';
 import { insertRawDocument } from '../store/rawDocuments';
+import { SWEEP_TURN_MAX } from './turn';
 
 beforeEach(resetRig);
 
@@ -290,6 +291,21 @@ describe('Upcoming Releases', () => {
 });
 
 describe('the band details sweep', () => {
+  test('a turn spends its quota on current follows, even with old visits on file', async () => {
+    await followBands([1]);
+    rig.bandDetails = ok({ kind: 'gone', status: 404 });
+    await turn();
+    assert.deepEqual(rig.bandDetailsAsked, [1]);
+
+    rig.clock += DAY_S * 1000;
+    rig.followed = Array.from({ length: SWEEP_TURN_MAX + 1 }, (_, i) => i + 2);
+    rig.bandDetailsAsked = [];
+    await turn();
+    assert.deepEqual(rig.bandDetailsAsked, rig.followed.slice(0, SWEEP_TURN_MAX));
+    await turn();
+    assert.deepEqual(rig.bandDetailsAsked, rig.followed);
+  });
+
   test('a 429 stops sweeping until the breaker cools down (ADR-0017)', async () => {
     await followBands([1, 2, 3, 4]);
 

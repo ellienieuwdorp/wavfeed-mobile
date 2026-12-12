@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { ScreenFailed } from '@/components/Failed';
 import { AccessoryLayout } from '@/components/player/launchCover';
 import { AccessoryPlayer, playerInAccessory } from '@/components/player/MiniPlayer';
+import { TabStatusProvider } from '@/components/TabStatus';
 import { TAB_GLYPHS } from '@/components/tabGlyphs';
 import { copy } from '@/copy';
 import { useTokens } from '@/theme/tokens';
@@ -20,6 +21,10 @@ import { useTokens } from '@/theme/tokens';
 export const unstable_settings = { anchor: '(feed)', screenErrorBoundary: ScreenFailed };
 
 export default function TabsLayout() {
+  return <TabStatusProvider><Tabs /></TabStatusProvider>;
+}
+
+function Tabs() {
   const { c, dark } = useTokens();
   const accessory = playerInAccessory();
   // The focused tab by its screens' focus events, so a sheet over a tab leaves the behaviour as it was.

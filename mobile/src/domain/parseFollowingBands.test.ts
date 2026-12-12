@@ -1,7 +1,7 @@
 /// <reference types="node" />
 /**
  * One page of a follow-list walk, in both of its shapes: the fan page embeds its first batch keyed by band id, and
- * every continuation answers with an `items` array. A parser that knew only one would hold half a follow list, and a
+ * continuations use `followeers` or `items`. A parser that knew only one would hold half a follow list, and a
  * page called the end of a walk too early would let the fold sweep live follows (ADR-0017).
  */
 import assert from 'node:assert/strict';

@@ -12,6 +12,11 @@ export class ReleasePagePayloadError extends Error {
   override readonly name = 'ReleasePagePayloadError';
 }
 
+/** Where the Fetcher read the page: the Release's own address. */
+export function releasePageUrl(payload: unknown): string | null {
+  return readText(asRecord(payload) ?? {}, 'itemUrl') ?? null;
+}
+
 /** The Fetcher's own key wins; the tralbum's `item_type`/`id` stand in only when it is missing. */
 function readIdentity(
   payload: Record<string, unknown>,

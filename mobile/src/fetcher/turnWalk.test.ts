@@ -3,8 +3,9 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
-import { DAY_S, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
-import { createGatherSink } from '../state/gatherSink';
+import { DAY_S, FAN, session, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
+import { writeKv } from '../store/kv';
+import { createGatherSink, GATHER_KEY, replayAtLaunch } from '../state/gatherSink';
 import { type GatherState } from './sink';
 import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES } from './turn';
 
@@ -251,7 +252,7 @@ describe('list freshness', () => {
     const calls = () => ['wishlist', 'follows'].map((list) => rig.asked.filter((request) => request === list).length);
     const memberships = async () => [
       (await rig.db.getAllAsync<{ item_id: number }>('select item_id from wishlist_items order by item_id')).map((row) => row.item_id),
-      (await rig.sink.readFollowedBands()).map((page) => page.bandId).sort((a, b) => a - b),
+      (await rig.db.getAllAsync<{ band_id: number }>('select band_id from follows order by band_id')).map((row) => row.band_id),
     ];
 
     assert.equal((await turn(REQUEST_MS)).outcome, 'out_of_budget');
@@ -290,4 +291,54 @@ describe('list freshness', () => {
     await turn(600_000, 'refresh');
     assert.deepEqual(calls(), [5, 5]);
   });
+});
+
+test('a completed old walk resumes below its 500 pages, past sparse probes, without blocking new activity', async () => {
+  rig.feed = stories(500 * PAGE_SIZE + 17, 1000);
+  const old = rig.feed[500 * PAGE_SIZE - 1];
+  assert.ok(old);
+  const first = rig.feed[0];
+  assert.ok(first);
+  const save = async (cursor: number) => {
+    const page = await session.fetchFeedUpdates(FAN.fanId, cursor);
+    assert.ok(page.kind === 'ok');
+    await rig.sink.putRaw(page.value.document);
+  };
+  await save(old.at - 600);
+  for (let i = 0; i < 500; i += 1) await save((rig.feed[i * PAGE_SIZE]?.at ?? 0) + 1);
+  await writeKv(rig.db, GATHER_KEY, { identity: FAN, initialWalkDone: true, newestStoryDate: first.at });
+  const deps = { db: rig.db, setGather: (state: GatherState) => (rig.gather = state), invalidate: () => undefined };
+  await replayAtLaunch(deps);
+  assert.equal(rig.gather.repair?.olderThan, old.at);
+  rig.cursors = [];
+  await turn(7 * REQUEST_MS);
+  assert.equal(rig.cursors[1], old.at);
+  const repair = (await rig.sink.readGatherState()).repair;
+  assert.ok(repair && repair.pagesDone > 0);
+  const checkpoint = repair.olderThan;
+  assert.ok(checkpoint < old.at);
+  await replayAtLaunch(deps);
+  rig.feed = [...stories(1, 9000, 60), ...rig.feed];
+  rig.cursors = [];
+  await turn();
+  assert.ok(rig.cursors.slice(1).includes(checkpoint));
+  assert.equal(rig.gather.repair, null);
+  assert.equal(await storyCount(), rig.feed.length);
+  assert.equal(rig.gather.newestStoryDate, rig.feed[0]?.at);
+});
+
+test('an installed repair resumes at its cursor and keeps its estimate separate from the newest poll', async () => {
+  rig.feed = stories(600, 1000, 3600, DAY_S);
+  const cursor = rig.feed[20]?.at;
+  assert.ok(cursor);
+  await writeKv(rig.db, GATHER_KEY, { identity: FAN, initialWalkDone: true, historyBefore: cursor, newestStoryDate: rig.feed[0]?.at });
+  await turn(20 * REQUEST_MS);
+  const repair = rig.gather.repair;
+  assert.ok(repair && repair.probed && repair.floor !== null && repair.floor < repair.olderThan);
+  assert.ok(repair.pagesDone > 0 && repair.olderThan < cursor);
+  assert.equal(await rig.sink.readWalk(), null);
+  rig.cursors = [];
+  await turn();
+  assert.equal(rig.cursors[1], repair.olderThan);
+  assert.equal(rig.gather.repair, null);
 });

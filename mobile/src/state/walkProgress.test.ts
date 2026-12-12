@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { StorySample, WalkState } from '../fetcher/sink';
+import { EMPTY_GATHER_STATE, type StorySample, type WalkState } from '../fetcher/sink';
+import { gatherStatus } from './status';
 import { forwardOnly, walkProgress } from './walkProgress';
 
 const DAY = 24 * 60 * 60;
@@ -107,4 +108,17 @@ test('the fill never moves back for the same walk, and starts over for a new one
   assert.equal(forwardOnly(1, 0.25), 0.3);
   assert.equal(forwardOnly(1, 0.4), 0.4);
   assert.equal(forwardOnly(2, 0.05), 0.05);
+});
+
+test('finding the start advances on empty answers, then the repair shows its date range and reserves room to finish', () => {
+  const stage = (repair: WalkState) => gatherStatus({ ...EMPTY_GATHER_STATE, initialWalkDone: true, stopped: false, repair }, true, null, null, new Date());
+  const finding = (probeChecks: number) => stage(walk({ probed: false, probeChecks, floor: null }));
+  assert.equal(finding(2)?.label, 'Finding start 3/8');
+  assert.ok((finding(2)?.fraction ?? 0) > (finding(1)?.fraction ?? 0));
+  const loaded = stage(walk({ recovered: 520, startedAt: STARTED_AT + 1 }));
+  assert.match(loaded?.label ?? '', /2026 → .*2010/);
+  assert.equal(loaded?.compact, 'Sep 2026');
+  assert.match(loaded.spoken, /September 2026.*Estimated start August 2010/);
+  assert.equal(stage(walk({ floor: null }))?.compact, 'Sep 2026');
+  assert.ok(loaded.fraction && loaded.fraction > 0.2 && loaded.fraction < 0.8);
 });
