@@ -1,15 +1,12 @@
 /**
- * Settings in the order of DESIGN-UI section 11, live on the store: the account, Bandcamp on this phone, keeping up
- * while closed, appearance, the usage switch with its sharing code (hidden in a build that can never send and in the
- * Demo), feedback, privacy and terms (guideline 5.1.1(i)) over the version, and last, removing everything gathered here
- * (which sends `store_removed` first while sharing is on). Android says the account and the status in one tile; a
- * development build adds the store's facts under the version. The Demo has Sign in and no account.
+ * Settings shows the Fan and Bandcamp status together. Only a connected Fan can keep up while closed or sign out.
+ * Sharing stays available after sign-out in builds that can send. Removing the store also clears cached images.
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, PixelRatio, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
@@ -37,7 +34,7 @@ import { connectHref } from '@/tally/actions';
 import { feedbackFacts } from '@/tally/appFacts';
 import { useSharing } from '@/tally/Sharing';
 import { scaledSize } from '@/theme/textSize';
-import { SCROLL_PRESS_DELAY_MS, setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
+import { setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
@@ -48,11 +45,11 @@ function Dot({ colour }: { colour: string }) {
 
 type Status = { colour: string; title: string; sub?: string };
 
-/** Android's status, its dot centred on the title's first line; with no Fan named above it the title is the tile's own. */
+/** The dot sits on the first status line, even when the name or the last update wraps. */
 function StatusLines({ colour, title, sub, heads }: Status & { heads: boolean }) {
   const { c } = useTokens();
   const { fontScale } = useWindowDimensions();
-  const face = heads ? TILE_TITLE : TILE_SUB;
+  const face = heads ? (ios ? { fontSize: 17, lineHeight: 21 } : TILE_TITLE) : TILE_SUB;
   return (
     <View style={{ flexDirection: 'row', gap: 8 }}>
       <View style={{ height: scaledSize(face.lineHeight, fontScale, 'row'), justifyContent: 'center' }}>
@@ -144,6 +141,7 @@ export default function Settings() {
   const version = feedbackFacts(null);
 
   const status = standingOf(identity, gather.pausedReason);
+  const connected = status === 'connected';
   const handle = identity === null ? '' : identity.username || identity.name || String(identity.fanId);
   // A logout Bandcamp never answered leaves the session in the jar, so the phone stays as it was (review REL-3).
   const finishSignOut = async () => {
@@ -173,7 +171,7 @@ export default function Settings() {
     })().finally(() => setRemoving(false));
   };
   const [confirming, setConfirming] = useState(false);
-  const removeBody = s.removeAllBody(status === 'connected');
+  const removeBody = s.removeAllBody(connected);
   const removeAll = () =>
     Alert.alert(s.removeAllTitle, removeBody, [
       { text: s.cancel, style: 'cancel' },
@@ -192,18 +190,32 @@ export default function Settings() {
     />
   );
 
-  const state: Status =
-    status === 'connected'
-      ? { colour: c.online, title: s.signedInAs(handle) }
-      : status === 'signedOut'
-        ? { colour: c.wishlist, title: s.signedOut, sub: gather.lastSuccessAt === null ? undefined : s.lastGathered(gather.lastSuccessAt, now) }
-        : status === 'demo'
-          ? { colour: c.faint, title: copy.demo.status, sub: copy.demo.statusSub }
-          : { colour: c.faint, title: s.notConnected, sub: s.notGathering };
-  const hasSignOut = status === 'connected' || status === 'signedOut';
-  const custody = status === 'demo' ? copy.demo.foot : signOutUnreachable ? s.signOutUnreachable : s.custody;
+  const lastUpdate = gather.lastSuccessAt === null ? undefined : s.lastUpdated(gather.lastSuccessAt, now);
+  let state: Status;
+  switch (status) {
+    case 'connected':
+      state = { colour: c.online, title: s.signedInAs(handle) };
+      break;
+    case 'signedOut':
+      state = { colour: c.wishlist, title: s.signedOut, sub: lastUpdate };
+      break;
+    case 'notConnected':
+      state = { colour: c.faint, title: s.notConnected, sub: lastUpdate ?? s.notGathering };
+      break;
+    case 'demo':
+      state = { colour: c.faint, title: copy.demo.status, sub: copy.demo.statusSub };
+      break;
+  }
+  const custody = status === 'demo' ? copy.demo.foot : signOutUnreachable ? s.signOutUnreachable : connected ? s.custody : '';
   const fan = identity === null || status === 'demo' ? null : identity;
-  const avatar = fan === null ? null : <Avatar url={fan.avatarUrl} initials={fanAvatarInitials({ name: fan.name, username: handle })} />;
+  const displayName = fan?.name || handle;
+  const showName = fan !== null && (!connected || displayName !== handle);
+  const avatar = fan === null ? null : (
+    <Avatar
+      url={fan.avatarUrl}
+      initials={fanAvatarInitials({ name: fan.name, username: handle })}
+    />
+  );
   const open = (url: string) => void openURL(url).catch(() => undefined);
   const canShare = usage.canSend && usage.loaded;
   const versionFeet = (
@@ -214,47 +226,51 @@ export default function Settings() {
   );
   const external = <Glyph name="external" size={ios ? 13 : 20} colour={ios ? c.faint : c.sub} />;
 
-  const iosList = () => (
+  const details = (
     <>
-      {fan !== null ? (
-        <Group>
-          <Cell leading={avatar} title={fan.name ?? handle} sub={s.bandcampLabel + handle} />
-        </Group>
+      {fan !== null && !connected && displayName !== handle ? (
+        <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type>
       ) : null}
-
-      <GroupHead label={s.thisDeviceHead} />
+      <StatusLines {...state} heads={!showName} />
+    </>
+  );
+  const account = (
+    <Group>
+      {ios ? (
+        <Cell leading={avatar} title={showName ? displayName : undefined} sub={details} />
+      ) : (
+        <Tile>
+          <View accessible style={TILE_ROW}>
+            {avatar}
+            <View style={{ flex: 1, gap: 2 }}>
+              {showName ? (
+                <Type style={{ ...TILE_TITLE, fontWeight: '500', color: c.ink }}>{displayName}</Type>
+              ) : null}
+              {details}
+            </View>
+          </View>
+          {!connected ? <TileButton label={s.signIn} onPress={connect} /> : null}
+        </Tile>
+      )}
+      {ios && !connected ? <Cell title={s.signIn} tone="accent" onPress={connect} /> : null}
+      {!ios && connected ? <KeepUpSwitch /> : null}
+    </Group>
+  );
+  const usageGroup = canShare ? (
+    <>
+      <GroupHead label={s.usageHead} />
       <Group>
-        <Cell
-          leading={<Dot colour={state.colour} />}
-          leadingOnTitle
-          title={state.title}
-          sub={state.sub}
-          navigates={status === 'signedOut'}
-          onPress={status === 'signedOut' ? connect : undefined}
-        />
-        {status === 'connected' ? null : <Cell title={s.signIn} tone="accent" onPress={connect} />}
-      </Group>
-      <GroupFoot text={custody} />
-
-      {hasSignOut ? <KeepUpSwitch /> : null}
-
-      <GroupHead label={s.appearanceHead} />
-      <Group>
-        <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View>
-      </Group>
-
-      {canShare ? (
-        <>
-          <GroupHead label={s.usageHead} />
-          <Group>
-            <SwitchCell title={s.share} value={sharingOn} onChange={setSharing} />
-          </Group>
-          {justOff ? null : <GroupFoot text={usageText} />}
+        <SwitchCell title={s.share} sub={justOff ? undefined : usageText} value={sharingOn} onChange={setSharing}>
           {codeFoot}
-        </>
-      ) : null}
-
-      <Group gapAbove>
+        </SwitchCell>
+      </Group>
+      {ios && !justOff ? <GroupFoot text={usageText} /> : null}
+      {ios ? codeFoot : null}
+    </>
+  ) : null;
+  const iosActions = (
+    <>
+      <Group>
         <Cell title={s.feedback} tone="accent" onPress={sendFeedback} />
         <Cell title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
         <Cell title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
@@ -262,48 +278,20 @@ export default function Settings() {
       {versionFeet}
 
       <Group gapAbove>
-        {hasSignOut ? <Cell title={s.signOut} tone="danger" onPress={signingOut ? undefined : signOut} /> : null}
-        <Cell title={s.removeAll} tone="danger" trailing={removing ? <ActivityIndicator size="small" /> : undefined} onPress={removing ? undefined : removeAll} />
+        {connected ? <Cell title={s.signOut} tone="accent" onPress={signingOut ? undefined : signOut} /> : null}
+        <Cell
+          title={s.removeAll}
+          tone="danger"
+          trailing={removing ? <ActivityIndicator size="small" /> : undefined}
+          onPress={removing ? undefined : removeAll}
+        />
       </Group>
     </>
   );
 
-  const account = (
+  const androidActions = (
     <>
-      {avatar}
-      <View style={{ flex: 1, gap: 2 }}>
-        {fan !== null ? <Type style={{ ...TILE_TITLE, fontWeight: '500', color: c.ink }}>{fan.name ?? handle}</Type> : null}
-        {fan !== null && status !== 'connected' ? <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type> : null}
-        <StatusLines {...state} heads={fan === null} />
-      </View>
-    </>
-  );
-  const androidList = () => (
-    <>
-      <GroupHead label={s.thisDeviceHead} />
       <Group>
-        <Tile>
-          {status === 'signedOut' ? (
-            <Pressable onPress={connect} accessibilityRole="button" android_ripple={{ color: c.track }} unstable_pressDelay={SCROLL_PRESS_DELAY_MS} style={TILE_ROW}>{account}</Pressable>
-          ) : (
-            <View accessible style={TILE_ROW}>{account}</View>
-          )}
-          {status === 'connected' ? null : <TileButton label={s.signIn} onPress={connect} />}
-        </Tile>
-        {hasSignOut ? <KeepUpSwitch /> : null}
-      </Group>
-      <GroupFoot text={custody} />
-
-      <GroupHead label={s.appearanceHead} />
-      <Group>
-        <Tile>
-          <View style={{ padding: TILE_PAD }}>{appearance}</View>
-        </Tile>
-      </Group>
-
-      <GroupHead label={s.aboutHead} />
-      <Group>
-        {canShare ? <SwitchCell title={s.share} sub={usageText} value={sharingOn} onChange={setSharing}>{codeFoot}</SwitchCell> : null}
         <TileRow title={s.feedback} trailing={external} onPress={sendFeedback} />
         <TileRow title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
         <TileRow title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
@@ -311,7 +299,7 @@ export default function Settings() {
       {versionFeet}
 
       <Group gapAbove>
-        {hasSignOut ? <TileRow title={s.signOut} tone="danger" disabled={signingOut} onPress={signOut} /> : null}
+        {connected ? <TileRow title={s.signOut} disabled={signingOut} onPress={signOut} /> : null}
         <TileRow title={s.removeAll} tone="danger" busy={removing} onPress={() => setConfirming(true)} />
       </Group>
       {confirming ? (
@@ -331,10 +319,29 @@ export default function Settings() {
   );
 
   return (
-    <ScrollView {...appBar.scroll} refreshControl={refresh.enabled && !signingOut && !removing ? <RefreshControl {...refresh} /> : undefined} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingBottom: 40 + clearance }}>
+    <ScrollView
+      {...appBar.scroll}
+      refreshControl={refresh.enabled && !signingOut && !removing ? <RefreshControl {...refresh} /> : undefined}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ paddingBottom: 40 + clearance }}
+    >
       <ScreenHeader settings />
       {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
-      {ios ? iosList() : androidList()}
+      <GroupHead label={s.bandcampHead} />
+      {account}
+      <GroupFoot text={custody} />
+      {ios && connected ? <KeepUpSwitch /> : null}
+      <GroupHead label={s.appearanceHead} />
+      <Group>
+        {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
+          <Tile>
+            <View style={{ padding: TILE_PAD }}>{appearance}</View>
+          </Tile>
+        )}
+      </Group>
+      {usageGroup}
+      <GroupHead label={s.aboutHead} />
+      {ios ? iosActions : androidActions}
     </ScrollView>
   );
 }

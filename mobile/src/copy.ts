@@ -463,34 +463,32 @@ export const copy = {
   },
   settings: {
     bandcampLabel: 'Bandcamp: ',
-    thisDeviceHead: `Bandcamp on ${thisDevice}`,
+    bandcampHead: 'Bandcamp',
     signedInAs: (name: string) => `Signed in as ${name}`,
     signedOut: 'Signed out on Bandcamp',
-    lastGathered: (at: number, now: Date) => `last gathered ${agoPhrase(at, now)}`,
+    lastUpdated: (at: number, now: Date) => `last updated ${agoPhrase(at, now)}`,
     notConnected: 'Not connected',
     notGathering: `${thisDevice} is not gathering`,
     signIn: 'Sign in to Bandcamp',
-    signOut: `Sign out of Bandcamp on ${thisDevice}`,
+    signOut: 'Sign out of Bandcamp',
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
     keepUp: 'Keep up while closed',
-    /** Android's foot says what its ask says; iOS has one only for a switch that is on while Background App Refresh is off. */
-    keepUpFoot: ios ? '' : KEEPING_UP,
+    keepUpFoot: ios ? '' : 'Checks your Bandcamp feed for new releases while wavfeed is closed.',
     /** iOS greys out wavfeed's own switch while the phone's is off or Low Power Mode is on. */
     refreshOff: 'Background App Refresh is off. If its switch for wavfeed is greyed out, check the one under General, and Low Power Mode.',
     openSettings: 'Open the Settings app',
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', system: 'System' },
-    removeAll: `Remove everything gathered on ${thisDevice}`,
-    removeAllTitle: `Remove everything gathered on ${thisDevice}?`,
+    removeAll: 'Delete local history',
+    removeAllTitle: 'Delete local history?',
     /** The second sentence only while a Bandcamp sign-in is held: the Demo and a signed-out phone have none to keep. */
     removeAllBody: (signedIn: boolean) =>
       `This deletes your feed and its history from ${thisDevice}.${signedIn ? ' Bandcamp is not touched, and you stay signed in.' : ''}`,
-    removeAllConfirm: 'Remove',
+    removeAllConfirm: 'Delete',
     cancel: 'Cancel',
     usageHead: 'Usage',
-    /** Android's head over the usage switch, the links and the version. */
     aboutHead: 'About wavfeed',
     share: 'Help improve wavfeed',
     /** Two sentences at most under the switch; where it goes and for how long is on the privacy page. */

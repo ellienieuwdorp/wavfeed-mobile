@@ -92,6 +92,9 @@ test('every line under a Settings group or on the first screen is two sentences 
 test('the first screen and Settings keep the facts that matter for trust, in the house words', () => {
   const s = copy.settings;
   for (const text of [copy.welcome.custody, s.custody]) assert.match(text, /Bandcamp sign-in stays on this (iPhone|phone)/, text);
+  assert.match(s.removeAllBody(true), /feed and its history from this (iPhone|phone)/);
+  assert.match(s.removeAllBody(true), /you stay signed in/);
+  assert.doesNotMatch(s.removeAllBody(false), /stay signed in/);
   assert.match(copy.welcome.sub, /pages you follow/);
   assert.doesNotMatch(copy.welcome.sub, /labels you follow/);
   assert.match(copy.demo.foot, /sample/);
