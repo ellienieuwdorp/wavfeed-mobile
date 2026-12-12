@@ -7,12 +7,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import vm from 'node:vm';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import * as copy from '@/copy';
-import * as dates from '@/lib/dates';
 import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
@@ -56,18 +55,12 @@ function load(file: string, imports: Record<string, unknown>) {
 /** The route's params, as New releases reads them. */
 type FilterRig = { params: { people?: string } };
 
-type Store = Pick<typeof ReleaseFilter, 'useReleaseFilter' | 'publishView' | 'followLink' | 'endLink'>;
+const settle = () => new Promise<void>((done) => setImmediate(done));
 
-function loadStore(react: object, appState: object): Store {
-  const store = load('./releaseFilter.ts', {
-    react, '@/lib/listeners': listeners, '@/tally/errors': { reportCode: () => assert.fail('filter read failed') }, './appState': appState, './filterSettings': filterSettings,
-  });
-  return {
-    useReleaseFilter: store.useReleaseFilter as Store['useReleaseFilter'],
-    publishView: store.publishView as Store['publishView'],
-    followLink: store.followLink as Store['followLink'],
-    endLink: store.endLink as Store['endLink'],
-  };
+async function openStore(t: TestContext) {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  return db;
 }
 
 function mount(file: string, db: SQLiteDatabase, provider = false, filter: FilterRig = { params: {} }) {
@@ -77,6 +70,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const context = { Provider: Symbol('AppStateProvider') };
   let contextValue: AppState | null = null;
   let focused = true;
+  let filtersOpen = false;
   let cursor = 0;
   let dirty = true;
   let pending: (() => void)[] = [];
@@ -100,12 +94,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       return at.value;
     },
     useCallback: (fn: unknown, deps: readonly unknown[]) => hooks.useMemo(() => fn, deps),
-    useDeferredValue: (value: unknown) => value,
-    useRef: (initial: unknown) => {
-      const at = slot();
-      if (!('value' in at)) at.value = { current: initial };
-      return at.value;
-    },
+    useRef: (initial: unknown) => hooks.useMemo(() => ({ current: initial }), []),
     useEffect: (effect: () => void | (() => void), deps: readonly unknown[]) => {
       const at = slot();
       if (!changes(at.deps, deps)) return;
@@ -137,7 +126,18 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     './mountedScreens': mountedScreens, './storeHandle': { ...storeHandle, openSharedStore: async () => db },
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
-  const store = loadStore(hooks, state);
+  const store = load('./releaseFilter.ts', {
+    react: hooks, '@/lib/listeners': listeners, '@/tally/errors': { reportCode: () => assert.fail('filter read failed') }, './appState': state, './filterSettings': filterSettings,
+  }) as typeof ReleaseFilter;
+  const tabs = [{ name: '(feed)' }, { name: 'releases' }, { name: 'settings' }];
+  type Listener = (event: { data: { state: { index: number; routes: typeof tabs } } }) => void;
+  const heard = new Set<Listener>();
+  const nav = { addListener: (type: string, listener: Listener) => { assert.equal(type, 'state'); heard.add(listener); return () => heard.delete(listener); } };
+  const layout = load('../app/(tabs)/releases/_layout.tsx', {
+    react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useNavigation: () => nav, usePathname: () => filtersOpen ? '/filters' : '/releases' },
+    '@/components/TabStack': {}, '@/copy': copy, '@/state/appState': state, '@/state/releaseFilter': store,
+    '@/components/filter/FilterButton': { FILTERS_ROUTE: '/filters' }, '@/lib/useNow': clock, '@/store/queries': { readNewReleases },
+  }).default as () => unknown;
   const screen = load(file, {
     react: hooks, 'react/jsx-runtime': jsx, 'react-native': { FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'expo-router': {
@@ -151,9 +151,9 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/AppBar': { useAppBar: () => ({ scroll: {} }) },
     '@/components/EmptyState': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
-    '@/copy': copy, '@/lib/dates': dates, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
+    '@/copy': copy, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
     '@/state/refresh': { useRefresh: () => ({ refreshing: false, onRefresh: () => {} }) },
-    '@/domain/newReleases': newReleases, '@/store/queries': { readNewReleases }, '@/theme/tokens': { useTokens: () => ({ c: {} }) },
+    '@/domain/newReleases': newReleases, '@/theme/tokens': { useTokens: () => ({ c: {} }) },
   });
   const render = () => {
     let renders = 0;
@@ -167,7 +167,10 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       }
       slots = screenSlots;
       cursor = 0;
-      if (!provider || contextValue !== null) result = (screen.default as () => Element)();
+      if (!provider || contextValue !== null) {
+        layout();
+        result = (screen.default as () => Element)();
+      }
       const effects = pending;
       pending = [];
       for (const effect of effects) effect();
@@ -178,15 +181,17 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     touch: () => { dirty = true; },
     read: async () => {
       render();
-      await new Promise<void>((done) => setImmediate(done));
+      await settle();
       render();
-      await new Promise<void>((done) => setImmediate(done));
+      await settle();
       render();
       // Upcoming draws the bar's fill after its list, so its root holds the list.
       return (result.props.children?.find((child) => child?.type === 'FlatList') ?? result).props.data;
     },
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
+    openFilters: () => { focused = false; filtersOpen = true; dirty = true; },
+    select: (name: string) => heard.forEach((listener) => listener({ data: { state: { index: tabs.findIndex((tab) => tab.name === name), routes: tabs } } })),
     focus: (on: boolean) => { focused = on; dirty = true; },
     unmount: () => [...screenSlots, ...providerSlots].forEach((at) => at.cleanup?.()),
   };
@@ -225,13 +230,17 @@ async function seedUndetailedUpcoming(db: SQLiteDatabase) {
   await fold(db);
 }
 
-test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesced writes and an unfocused screen respect their gates', async (t) => {
+async function mountedUpcoming(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.parse('2026-10-12T12:00:00.000Z') });
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await openStore(t);
   await seedUndetailedUpcoming(db);
   const at = mount('../app/(tabs)/releases/upcoming.tsx', db, true);
   t.after(at.unmount);
+  return { db, at };
+}
+
+test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesced writes and an unfocused screen respect their gates', async (t) => {
+  const { db, at } = await mountedUpcoming(t);
   assert.equal(badgeOf(await at.read()), null, 'the shelf-held Release initially has no page-derived badge');
   const first = previewPage(1);
   assert.equal((await at.app().putRaw(first)).deduped, false);
@@ -264,13 +273,24 @@ test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesce
   assert.equal(at.app().version, after, 'a crumb extract projects no visible Release facts');
 });
 
+test('open Filters follows new batches even while the list behind it lacks focus', async (t) => {
+  const { at } = await mountedUpcoming(t);
+  await at.read();
+  at.openFilters();
+  await at.read();
+  for (const n of [2, 3]) {
+    const items = Array.from({ length: n }, (_, i) => discographyItem({ item_id: PREORDER_ITEM_ID + i, release_date: '13 Oct 2026 00:00:00 GMT' }));
+    await at.app().putRaw({ endpoint: 'band_details', fetchedAt: new Date().toISOString(), payload: bandDetailsPayload({ items }) });
+    t.mock.timers.tick(2_000);
+    await at.read();
+    const { view, settings } = at.store.useReleaseFilter();
+    assert.ok(view);
+    assert.equal(releaseFilter.filterNewReleases(view, filterSettings.toReleaseFilter(settings)).matching, n, 'open Filters follows each incoming batch');
+  }
+});
+
 test('a preview page whose fold fails keeps the mounted answer and version while retaining its Raw Document', async (t) => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.parse('2026-10-12T12:00:00.000Z') });
-  const { db, close } = await openTestStore();
-  t.after(close);
-  await seedUndetailedUpcoming(db);
-  const at = mount('../app/(tabs)/releases/upcoming.tsx', db, true);
-  t.after(at.unmount);
+  const { db, at } = await mountedUpcoming(t);
   assert.equal(badgeOf(await at.read()), null);
   const version = at.app().version;
   await db.execAsync("create trigger full before update on releases begin select raise(abort, 'database or disk is full'); end");
@@ -282,6 +302,16 @@ test('a preview page whose fold fails keeps the mounted answer and version while
   assert.equal((await countForProjection(db)).waiting, 1, 'the failed fold retains the committed observation');
 });
 
+async function seedPreorder(db: SQLiteDatabase) {
+  await insertRawDocument(db, {
+    endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [preorderNrEntry()] }), fetchedAt: '2026-09-29T10:00:00.000Z',
+  });
+  await insertRawDocument(db, {
+    endpoint: 'release_page', payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }), fetchedAt: '2026-09-29T10:05:00.000Z',
+  });
+  await fold(db);
+}
+
 for (const file of ['../app/(tabs)/releases/index.tsx', '../app/(tabs)/releases/upcoming.tsx']) {
   test(`${file}: offline clock ticks update local labels and release the shelf at GMT midnight`, async (t) => {
     const previousTZ = process.env.TZ;
@@ -289,15 +319,8 @@ for (const file of ['../app/(tabs)/releases/index.tsx', '../app/(tabs)/releases/
     t.after(() => { if (previousTZ === undefined) delete process.env.TZ; else process.env.TZ = previousTZ; });
     // Start just before local midnight; the release day is still ahead in GMT at local 00:00.
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T21:59:59.000Z') });
-    const { db, close } = await openTestStore();
-    t.after(close);
-    await insertRawDocument(db, {
-      endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [preorderNrEntry()] }), fetchedAt: '2026-09-29T10:00:00.000Z',
-    });
-    await insertRawDocument(db, {
-      endpoint: 'release_page', payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }), fetchedAt: '2026-09-29T10:05:00.000Z',
-    });
-    await fold(db);
+    const db = await openStore(t);
+    await seedPreorder(db);
     const at = mount(file, db);
     t.after(at.unmount);
     const label = (items: readonly Item[]) => file.endsWith('/index.tsx') ? items.find((item) => item.kind === 'shelf')?.cards?.[0]?.day : items.find((item) => item.key === `a:${PREORDER_ITEM_ID}`)?.day;
@@ -328,38 +351,16 @@ for (const file of ['../app/(tabs)/releases/index.tsx', '../app/(tabs)/releases/
   });
 }
 
-/** The releases tab's layout, its tab navigator's state events handed to `emit`. */
-function mountTabLayout(db: SQLiteDatabase, store: Store) {
-  const heard: ((event: { data: { state: { index: number; routes: { name: string }[] } } }) => void)[] = [];
-  const layout = load('../app/(tabs)/releases/_layout.tsx', {
-    react: { useEffect: (effect: () => void) => { effect(); } }, 'react/jsx-runtime': { jsx: () => null },
-    'expo-router': { useNavigation: () => ({ addListener: (type: string, listener: (typeof heard)[number]) => { assert.equal(type, 'state'); heard.push(listener); return () => {}; } }) },
-    '@/components/TabStack': {}, '@/copy': copy, '@/state/appState': { useAppState: () => ({ db }) }, '@/state/releaseFilter': store,
-  }).default as () => null;
-  layout();
-  const tabs = [{ name: '(feed)' }, { name: 'releases' }, { name: 'settings' }];
-  return { select: (name: string) => heard.forEach((listener) => listener({ data: { state: { index: tabs.findIndex((tab) => tab.name === name), routes: tabs } } })) };
-}
-
-const settle = () => new Promise<void>((done) => setImmediate(done));
 const SAVED_4: FilterSettings = { people: { on: true, min: 4 }, tags: ['dub'] };
 
 test("New releases shows ?people=1 at 1+ with the Fan's tags for the visit, writes nothing, and leaving the tab restores what is saved", async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T10:00:00.000Z') });
-  const { db, close } = await openTestStore();
-  t.after(close);
-  await insertRawDocument(db, {
-    endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [preorderNrEntry()] }), fetchedAt: '2026-09-29T10:00:00.000Z',
-  });
-  await insertRawDocument(db, {
-    endpoint: 'release_page', payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }), fetchedAt: '2026-09-29T10:05:00.000Z',
-  });
-  await fold(db);
+  const db = await openStore(t);
+  await seedPreorder(db);
   await filterSettings.writeFilterSettings(db, SAVED_4);
   const rig: FilterRig = { params: { people: '1' } };
   const at = mount('../app/(tabs)/releases/index.tsx', db, false, rig);
   t.after(at.unmount);
-  const tab = mountTabLayout(db, at.store);
   const pill = (items: readonly Item[]) => (items.find((item) => item.kind === 'header') as Item & { filteredBy: string | null }).filteredBy;
   const items = await at.read();
   assert.equal(rig.params.people, undefined, 'the param is cleared once taken');
@@ -368,28 +369,26 @@ test("New releases shows ?people=1 at 1+ with the Fan's tags for the visit, writ
   assert.equal(items.map((item) => item.kind).join(','), 'header,nomatch');
   assert.deepEqual(await filterSettings.readFilterSettings(db), SAVED_4, 'a link writes nothing');
   // A push within the tab leaves it selected; another tab ends the visit, and no later render takes the link again.
-  tab.select('releases');
+  at.select('releases');
   assert.equal(pill(await at.read()), 'Filtered by 1+ you follow\u00a0· dub');
-  tab.select('(feed)');
+  at.select('(feed)');
   assert.equal(pill(await at.read()), copy.copy.filter.filteredBy(4, ['dub']));
   rig.params = { people: '1' };
   at.touch();
   assert.equal(pill(await at.read()), 'Filtered by 1+ you follow\u00a0· dub', 'following the link again is a new visit');
 });
 
-/** The filter store alone, its hooks run once per call as a render would. */
-async function filterStore(db: SQLiteDatabase) {
-  const store = loadStore({ useEffect: (effect: () => void) => { effect(); }, useCallback: (fn: unknown) => fn, useSyncExternalStore: (_: unknown, read: () => unknown) => read() }, { useAppState: () => ({ db }) });
-  store.useReleaseFilter();
-  await settle();
-  return store;
+async function savedFilters(t: TestContext) {
+  const db = await openStore(t);
+  await filterSettings.writeFilterSettings(db, SAVED_4);
+  const at = mount('../app/(tabs)/releases/index.tsx', db);
+  t.after(at.unmount);
+  await at.read();
+  return { db, store: at.store };
 }
 
 test('an edit during a linked visit saves the settings shown with the edit, and ends the visit', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
-  await filterSettings.writeFilterSettings(db, SAVED_4);
-  const store = await filterStore(db);
+  const { db, store } = await savedFilters(t);
   store.followLink(db, '1');
   store.useReleaseFilter().update((held) => filterSettings.withTag(held, 'jazz', true));
   await settle();
@@ -400,10 +399,7 @@ test('an edit during a linked visit saves the settings shown with the edit, and 
 });
 
 test('?people=0 over saved people-on shows it off for the visit and keeps it on in kv; Clear saves nothing chosen', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
-  await filterSettings.writeFilterSettings(db, SAVED_4);
-  const store = await filterStore(db);
+  const { db, store } = await savedFilters(t);
   store.followLink(db, '0');
   assert.deepEqual(store.useReleaseFilter().settings, { people: { on: false, min: 4 }, tags: ['dub'] });
   assert.deepEqual(await filterSettings.readFilterSettings(db), SAVED_4);

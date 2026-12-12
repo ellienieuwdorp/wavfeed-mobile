@@ -9,6 +9,7 @@
 import { NativeTabs } from 'expo-router/unstable-native-tabs';
 
 import { ScreenFailed } from '@/components/Failed';
+import { TabStatusProvider } from '@/components/TabStatus';
 import { TAB_GLYPHS } from '@/components/tabGlyphs';
 import { copy } from '@/copy';
 import { useTokens } from '@/theme/tokens';
@@ -17,6 +18,10 @@ import { useTokens } from '@/theme/tokens';
 export const unstable_settings = { anchor: '(feed)', screenErrorBoundary: ScreenFailed };
 
 export default function TabsLayout() {
+  return <TabStatusProvider><Tabs /></TabStatusProvider>;
+}
+
+function Tabs() {
   const { c, dark } = useTokens();
   return (
     <NativeTabs

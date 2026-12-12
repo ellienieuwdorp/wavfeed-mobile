@@ -11,6 +11,7 @@
 import type { SQLiteBindValue, SQLiteDatabase, SQLiteStatement } from 'expo-sqlite';
 import {
   BAND_DETAILS_ENDPOINT,
+  TRALBUM_DETAILS_ENDPOINT,
   FEED_UPDATES_ENDPOINT,
   FOLLOWING_BANDS_ENDPOINT,
   RELEASE_PAGE_ENDPOINT,
@@ -19,7 +20,8 @@ import {
 import { FeedPayloadError, parseFeedUpdates } from '../domain/parse';
 import { BandDetailsPayloadError, parseBandDetails } from '../domain/parseBandDetails';
 import { FollowingBandsPayloadError, parseFollowingBands } from '../domain/parseFollowingBands';
-import { parseReleasePage, ReleasePagePayloadError } from '../domain/parseReleasePage';
+import { catalogAddress, catalogLink, keepAddress } from '../domain/catalogAddress';
+import { releasePageUrl, parseReleasePage, ReleasePagePayloadError } from '../domain/parseReleasePage';
 import { parseWishlistItems, WishlistItemsPayloadError } from '../domain/parseWishlistItems';
 import type {
   ItemType,
@@ -48,9 +50,9 @@ export const REPLAY_STRETCH_MS = 1000;
  * Bumped with every parser fix; the store replays every Raw Document when it does not match (ADR-0004). Version 3 is how
  * a phone holding a pre-order dated by its feed entry mends itself after migration 5; version 4
  * writes the Drops its Raw Documents already hold after migration 6; version 5 counts the Tracks a
- * phone's page names without an id; version 6 lets the Track pages held open their Upcoming albums; version 7 validates whole membership snapshots before removals and replays catalog observations; version 8 fills the artist credit migration 11 adds; version 9 lets a later page correct one.
+ * phone's page names without an id; version 6 lets the Track pages held open their Upcoming albums; version 7 validates whole membership snapshots before removals and replays catalog observations; version 8 fills the artist credit migration 11 adds; version 9 lets a later page correct one. Version 10 recovers discographies without links (ADR-0030).
  */
-export const PROJECTION_VERSION = 9;
+export const PROJECTION_VERSION = 10;
 export const PROJECTION_VERSION_KEY = 'projectionVersion';
 /** Set in the transaction that empties the derived tables, cleared in the one that writes the version (ARCH-1). */
 export const PROJECTION_REBUILDING_KEY = 'projectionRebuildingTo';
@@ -221,7 +223,8 @@ const RELEASE_INSERT = `insert into releases (
   ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   on conflict (item_type, item_id) do update set`;
 
-const RELEASE_CATALOG_SET = `title = excluded.title, url = excluded.url, band_id = excluded.band_id,`;
+const RELEASE_CATALOG_SET = `title = excluded.title, band_id = excluded.band_id,
+  url = ${keepAddress('excluded.url', 'releases.url')},`;
 
 const RELEASE_SHARED_SET = `
   is_preorder = coalesce(?, releases.is_preorder),
@@ -254,7 +257,7 @@ function releaseUpsertDateSource(release: ReleaseUpsert, source: Source): Releas
 
 /** A source silent on `is_preorder` inserts the column default and never unlearns a stated `true` on update. */
 async function upsertRelease(run: Run, release: ReleaseUpsert, seenAt: string, source: Source): Promise<void> {
-  const set = source === 'catalog' ? RELEASE_CATALOG_SET + RELEASE_SHARED_SET : RELEASE_SHARED_SET;
+  const set = source === 'catalog' ? RELEASE_CATALOG_SET + RELEASE_SHARED_SET : `url = ${keepAddress('releases.url', 'excluded.url')}, ${RELEASE_SHARED_SET}`;
   const dateSource = releaseUpsertDateSource(release, source);
   const values: SQLiteBindValue[] = [
     release.itemType,
@@ -294,7 +297,7 @@ type Enrichment = {
   readonly isPreorder: boolean | null;
   readonly numStreamableTracks: number | null;
   readonly numTracks: number | null;
-  /** A page's `tralbum.artist`; the Sweep states none. */
+  readonly url: string | null;
   readonly artistCredit: string | null;
 };
 
@@ -317,6 +320,7 @@ async function enrichReleaseFromPage(
   const outcome = await run(
     `update releases set
        ${releaseDateSet('incoming', 'releases')},
+       url = ${keepAddress('releases.url', 'incoming.url')},
        num_streamable_tracks = coalesce(incoming.num_streamable_tracks, releases.num_streamable_tracks),
        num_tracks = coalesce(incoming.num_tracks, releases.num_tracks),
        is_preorder = coalesce(incoming.is_preorder, releases.is_preorder),
@@ -324,7 +328,7 @@ async function enrichReleaseFromPage(
        artist_credit_page_read_at = case when ${PAGE_CREDIT_TAKES} then incoming.seen_at else releases.artist_credit_page_read_at end,
        last_seen_at = max(releases.last_seen_at, incoming.seen_at)
      from (select ? as release_date, ? as release_date_source, ? as release_date_read_at, ? as num_streamable_tracks,
-                  ? as num_tracks, ? as is_preorder, ? as artist_credit, ? as seen_at) as incoming
+                  ? as num_tracks, ? as is_preorder, ? as artist_credit, ? as seen_at, ? as url) as incoming
      where releases.item_type = ? and releases.item_id = ?`,
     [
       iso(input.releaseDate),
@@ -335,6 +339,7 @@ async function enrichReleaseFromPage(
       flag(input.isPreorder),
       input.artistCredit,
       seenAt,
+      input.url,
       input.itemType,
       input.itemId,
     ],
@@ -480,7 +485,7 @@ async function projectReleasePage({ db, run }: Folding, doc: RawDocument): Promi
     if (err instanceof ReleasePagePayloadError) return result('unparsable');
     throw err;
   }
-  const enriched = await enrichReleaseFromPage(run, parsed, doc.fetchedAt, 'page');
+  const enriched = await enrichReleaseFromPage(run, { ...parsed, url: releasePageUrl(doc.payload) }, doc.fetchedAt, 'page');
   const opened = await openUpcomingAlbum({ db, run }, doc, parsed);
   await foldPageTrackRead(db, doc, parsed);
   await foldTrackPage(db, parsed);
@@ -491,7 +496,7 @@ async function pageExists(db: SQLiteDatabase, bandId: number): Promise<boolean> 
   return (await db.getFirstAsync<{ band_id: number }>('select band_id from pages where band_id = ?', [bandId])) !== null;
 }
 
-/** An item with no link, or for a Page we hold no row for, can only fill in a Release already held (ADR-0017). */
+/** A discography can open a Release by id alone. Only a Page we hold can own it (ADR-0030). */
 async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promise<ProjectDocumentResult> {
   let parsed: ReturnType<typeof parseBandDetails>;
   try {
@@ -501,6 +506,7 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
     throw err;
   }
   const seenAt = doc.fetchedAt;
+  const origin = parsed.pages.find((page) => page.bandId === parsed.bandId)?.url ?? 'https://bandcamp.com';
   const knownBands = new Set<number>();
   const missingBands = new Set<number>();
   for (const page of parsed.pages) {
@@ -515,12 +521,13 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
       if (await pageExists(db, release.bandId)) knownBands.add(release.bandId);
       else missingBands.add(release.bandId);
     }
-    if (release.url !== null && knownBands.has(release.bandId)) {
+    const url = release.url ?? catalogAddress(origin, release);
+    if (url !== null && knownBands.has(release.bandId)) {
       await upsertRelease(
         run,
         {
           ...release,
-          url: release.url,
+          url,
           albumId: null,
           albumTitle: null,
           label: null,
@@ -616,6 +623,15 @@ async function projectRawDocument(folding: Folding, doc: RawDocument): Promise<P
   switch (doc.endpoint) {
     case FEED_UPDATES_ENDPOINT:
       return projectFeedUpdates(folding, doc);
+    case TRALBUM_DETAILS_ENDPOINT: {
+      const link = catalogLink(doc.payload);
+      if (link === null) return result('unparsable');
+      await folding.run(
+        `update releases set url = ${keepAddress('url', '?')} where item_type = ? and item_id = ?`,
+        [link.url, link.itemType, link.itemId],
+      );
+      return result('projected');
+    }
     case RELEASE_PAGE_ENDPOINT:
       return projectReleasePage(folding, doc);
     case BAND_DETAILS_ENDPOINT:

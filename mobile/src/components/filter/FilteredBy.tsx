@@ -1,6 +1,6 @@
 /**
  * "Filtered by 2+ you follow · ambient, dub" under New releases' title while a filter is active (CSS3's `.fby`): the filter glyph at 16, the words and a chevron on the tint, 32 high and fully rounded, its left edge
- * on the title's. It scrolls away with the title, and a tap opens the Filters sheet. Its place is `FilterLineSlot`.
+ * on the title's. It scrolls away with the title, and a tap opens the Filters sheet.
  */
 import { router } from 'expo-router';
 import { Platform, Pressable } from 'react-native';
@@ -11,7 +11,6 @@ import { copy } from '@/copy';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { FILTERS_ROUTE } from './FilterButton';
-import { PILL_HEIGHT } from './FilterLineSlot';
 
 const ios = Platform.OS === 'ios';
 
@@ -27,7 +26,7 @@ export function FilteredBy({ text }: { text: string }) {
       style={({ pressed }) => ({
         alignSelf: 'flex-start',
         maxWidth: '100%',
-        minHeight: PILL_HEIGHT,
+        minHeight: 32,
         flexDirection: 'row',
         alignItems: 'center',
         gap: ios ? 6 : 7,

@@ -8,7 +8,6 @@ import type { FanRef, NewItem } from '@/domain/views';
 import type { CreditLine } from '@/domain/credit';
 import { CURATED_WINDOW_DAYS } from '@/domain/curate';
 import { notOutYet, releaseDay } from '@/domain/newReleases';
-import type { GatherPhase } from '@/fetcher/sink';
 import {
   calendarDaysBetween,
   formatDatePart,
@@ -273,29 +272,26 @@ export function quotedReview(text: string): string {
 
 // The catch-up and freshness line (web syncCopy.ts and useCatchUp.ts).
 
-/** "Updated 12 min ago", under each large title. */
+/** The freshness label at the end of the title bar. */
 export function updatedAgo(at: number, now: Date): string {
   return `Updated ${agoPhrase(at, now)}`;
-}
-
-/** "Couldn't reach Bandcamp · updated 2 hours ago", in its place after a turn Bandcamp never answered. */
-export function unreachedSince(at: number, now: Date): string {
-  return joinMiddot([copy.notice.unreachable, `updated ${agoPhrase(at, now)}`]);
 }
 
 export function soFar(count: number): string {
   return `${new Intl.NumberFormat().format(count)} so far`;
 }
 
-/** "back to March 2021": how far the first walk has reached, a unix-seconds Story date in local time as ADR-0011 reads dates. */
-export function backTo(unixSeconds: number): string {
+/** Local Story dates, including the year even in the compact title (ADR-0011). */
+function monthYear(unixSeconds: number, compact: boolean): string {
   const date = new Date(unixSeconds * 1000);
-  return `back to ${LONG_MONTHS[date.getMonth()] ?? ''} ${date.getFullYear()}`;
+  return `${(compact ? SHORT_MONTHS : LONG_MONTHS)[date.getMonth()] ?? ''} ${date.getFullYear()}`;
 }
 
-/**
- * "2,960 so far, back to June 2026": the catch-up as the one line under each large title while something plays, its first letter raised as that line's other forms start.
- */
+export function backTo(unixSeconds: number, compact = false): string {
+  return `back to ${monthYear(unixSeconds, compact)}`;
+}
+
+/** The spoken count and month reached. */
 export function catchUpHeader(primary: string, secondary: string | null): string {
   const line = secondary === null ? primary : `${primary}, ${secondary}`;
   return raised(line);
@@ -305,24 +301,11 @@ export function raised(line: string): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
-const PHASES: Readonly<Record<Exclude<GatherPhase, 'idle'>, string>> = {
-  probing: 'reaching Bandcamp',
-  walking: 'gathering your feed',
-  lists: 'gathering your follows and wishlist',
-  sweeping: 'checking pages you follow for releases',
-  dating: 'adding release dates',
-};
-
 // New releases' filter.
 
 /** "310 releases", "1 release": a count of Releases, in the header and the sheet's title. */
 export function releasesCount(n: number): string {
   return `${new Intl.NumberFormat('en-GB').format(n)} ${n === 1 ? 'release' : 'releases'}`;
-}
-
-/** "310 releases · updated 12 min ago": New releases' line under its title with nothing chosen. */
-export function countedHeader(n: number, note: string | null): string {
-  return joinMiddot([releasesCount(n), note === null ? null : note.charAt(0).toLowerCase() + note.slice(1)]);
 }
 
 /** "a", "a or b", "a, b or c". */
@@ -362,16 +345,34 @@ export const copy = {
     settings: 'Settings',
   },
   catchUp: {
-    settingUp: 'getting set up',
-    gathering: 'gathering your history',
+    refresh: 'Refresh',
+    updating: 'Updating',
+    history: 'Loading history',
+    account: 'Checking account',
+    lists: 'Checking lists',
+    feed: 'Checking feed',
+    dates: 'Release dates',
+    catalog: 'Checking pages',
+    finding: (step: number, total: number) => `Finding start ${step}/${total}`,
+    reached: (cursor: number) => monthYear(cursor, true),
+    range: (cursor: number, floor: number) => {
+      const from = monthYear(cursor, true);
+      const to = monthYear(floor, true);
+      return from === to ? raised(backTo(cursor, true)) : `${from} → ${to}`;
+    },
+    estimatedStart: (floor: number) => `Estimated start ${monthYear(floor, false)}`,
+    unreachable: 'No response',
+    stalled: 'Update paused',
+    pending: 'More to load',
+    signedOut: 'Signed out',
+    pages: (done: number, total: number) => `${done}/${total} pages`,
+    checking: (done: number, total: number) => `Checking pages you follow, ${done} of ${total}`,
     label: 'Catching up on your Bandcamp history',
-    /** Under each large title while the first walk runs, in the slot "Updated 12 min ago" takes after it. */
     keepOpen: 'Keep wavfeed open while it catches up',
     /** Spoken to a screen reader once, when the first walk ends or a sign-out stops it (VIS-2). */
     finished: 'Caught up on your Bandcamp history',
     paused: 'Catching up paused until you sign in again',
-    /** In the keepOpen slot once a chain has given up with the walk unfinished; a pull starts it again (DESIGN-UI section 9). */
-    stopped: 'Catching up stopped. Pull down to try again',
+    stopped: 'Update paused. Pull down to try again',
   },
   empty: {
     nothing: 'Nothing here yet.',
@@ -464,15 +465,11 @@ export const copy = {
     bandcampLabel: 'Bandcamp: ',
     thisDeviceHead: `Bandcamp on ${thisDevice}`,
     signedInAs: (name: string) => `Signed in as ${name}`,
-    gathered: (at: number, now: Date) => `gathered ${agoPhrase(at, now)}`,
-    notGatheredYet: 'not gathered yet',
     signedOut: 'Signed out on Bandcamp',
     lastGathered: (at: number, now: Date) => `last gathered ${agoPhrase(at, now)}`,
     notConnected: 'Not connected',
     notGathering: `${thisDevice} is not gathering`,
     signIn: 'Sign in to Bandcamp',
-    gatherNow: 'Gather now',
-    phase: (phase: GatherPhase) => (phase === 'idle' ? '' : PHASES[phase]),
     signOut: `Sign out of Bandcamp on ${thisDevice}`,
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */

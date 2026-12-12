@@ -1,11 +1,4 @@
-/**
- * The one-screen native stack each tab wraps its view in (the v2 client canvas, sections 6 and
- * 7): on iOS the large title that collapses into the bar on scroll, transparent on iOS 26 so the system draws its
- * scroll edge; on Android no native header, because the view draws Material's medium flexible app bar itself (see
- * AppBar). The dock floats over the view with the notice and the mini player (see Dock). The header's colours make
- * react-native-screens build its titles at fixed sizes, so both are sized here from the text size (theme/textSize.ts,
- * review VIS-1).
- */
+/** Tab roots share the collapsing title row. Pushed screens keep their native navigation bars. */
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Stack } from 'expo-router';
 import { useAnimatedHeaderHeight } from 'expo-router/native-stack';
@@ -13,8 +6,10 @@ import { Animated, Platform, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AppBarFrame, BAR } from '@/components/AppBar';
+import { TabStatus } from '@/components/TabStatus';
+import { copy } from '@/copy';
 import { WithDock } from '@/components/player/Dock';
-import { largeTitleSize, scaledSize } from '@/theme/textSize';
+import { scaledSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
@@ -31,22 +26,20 @@ function fixedCover(height: number): Animated.Value {
   return cover;
 }
 
-/**
- * How far the bar covers the top of a tab's list, where a sticky week head stops, as an animated value: the glass bar's
- * bottom edge as react-native-screens reports it, live through the large title's collapse, on iOS 26; nothing under an
- * opaque bar, which lays the screen out below it; the collapsed app bar over the tab's own view on Android (AppBar).
- */
+/** The collapsed header covers the list. Only a transparent native bar covers a pushed list. */
 export function useBarCover(pushed: boolean): Animated.AnimatedInterpolation<number> | Animated.Value {
   const header = useAnimatedHeaderHeight();
   const { top } = useSafeAreaInsets();
-  return glassBar ? header : fixedCover(ios || pushed ? 0 : top + BAR);
+  return pushed ? (glassBar ? header : fixedCover(0)) : fixedCover(top + BAR);
 }
 
 /** A screen the tab's view pushes, under a plain native header on both platforms. */
 export type Pushed = { readonly name: string; readonly title: string };
 
-/** `filter`: New releases, whose dock carries the filter button over its lists (see Dock). */
-export function TabStack({ title, raised = false, pushed = [], filter = false }: { title: string; raised?: boolean; pushed?: readonly Pushed[]; filter?: boolean }) {
+export function TabStack({ tab, pushed = [] }: { tab: keyof typeof copy.views; pushed?: readonly Pushed[] }) {
+  const title = copy.views[tab];
+  const raised = tab === 'settings';
+  const filter = tab === 'releases';
   const { c, dark } = useTokens();
   const { fontScale } = useWindowDimensions();
   // In dark mode `raised` is lighter than `bg`, so the `surface` cards would merge with it; the page stays `bg` there.
@@ -56,18 +49,16 @@ export function TabStack({ title, raised = false, pushed = [], filter = false }:
     <View style={{ flex: 1, backgroundColor: background }}>
       <WithDock page={background} filter={filter}>
         <Stack
-          screenLayout={({ route, children }) => (ios || route.name !== 'index' ? children : <AppBarFrame title={title} background={background}>{children}</AppBarFrame>)}
+          screenLayout={({ route, children }) => (route.name !== 'index' ? children : <AppBarFrame tab={tab} status={(count) => <TabStatus tab={tab} count={count} />} background={background}>{children}</AppBarFrame>)}
           screenOptions={{
-            headerShown: ios,
-            headerLargeTitle: true,
-            headerTransparent: glassBar,
+            headerShown: false,
+            headerLargeTitle: false,
+            headerTransparent: false,
             headerShadowVisible: false,
             headerLargeTitleShadowVisible: false,
             headerStyle: bar,
-            headerLargeStyle: bar,
             headerTintColor: c.accent,
             headerTitleStyle: { color: c.ink, fontSize: ios ? Math.round(scaledSize(BAR_TITLE, fontScale, 'head')) : undefined },
-            headerLargeTitleStyle: { color: c.ink, fontSize: largeTitleSize(fontScale) },
             contentStyle: { backgroundColor: background },
           }}
         >
@@ -76,7 +67,7 @@ export function TabStack({ title, raised = false, pushed = [], filter = false }:
             <Stack.Screen
               key={screen.name}
               name={screen.name}
-              options={{ title: screen.title, headerShown: true, headerLargeTitle: false, headerTintColor: ios ? c.accent : c.ink, headerStyle: bar ?? (ios ? undefined : { backgroundColor: background }) }}
+              options={{ title: screen.title, headerShown: true, headerTransparent: glassBar, headerTintColor: ios ? c.accent : c.ink, headerStyle: bar ?? (ios ? undefined : { backgroundColor: background }) }}
             />
           ))}
         </Stack>

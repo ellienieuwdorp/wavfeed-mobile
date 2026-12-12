@@ -56,5 +56,5 @@ async function storeWithTurnDue(): Promise<SQLiteDatabase | null> {
   await replayOnce(db);
   const state = await readKv<Partial<GatherState>>(db, GATHER_KEY);
   if (state?.initialWalkDone !== true || (await holdsNoTurn(db))) return null;
-  return (await readDue(db, Date.now())) === 'no' ? null : db;
+  return (await readDue(db, Date.now(), 'background')) === 'no' ? null : db;
 }

@@ -26,6 +26,7 @@ import { intervalFor, readDiscographyDates, type SweepTier, tierFor } from '../d
 import { readTralbumTracks } from '../domain/tralbumTracks';
 import type { ItemType, StoryType } from '../domain/types';
 import { aheadFrom, handoffFloor, UPCOMING_MAX_RELEASES } from '../domain/upcoming';
+import { GATHER_INTERVAL_MS } from '../fetcher/cadence';
 import type { GatherState, WalkState } from '../fetcher/sink';
 import { DAY_MS } from '../lib/time';
 import { trackIds } from './drops';
@@ -391,11 +392,7 @@ export const REACHED_BY_FOLLOW_OR_STORY = `(exists (select 1 from follows f wher
 export const TRACK_OF_HELD_ALBUM = `(r.item_type = 't' and r.album_id is not null
   and exists (select 1 from releases al where al.item_type = 'a' and al.item_id = r.album_id))`;
 
-/**
- * Releases dated ahead of today's GMT day, or out within the handoff and held before they came out, whose Page is
- * followed or which a Story reaches (ADR-0017), less the Tracks of held albums. Each half, and the ones a named Fan
- * bought, selects its own bounded Releases in one SQLite read, so neither can spend the others' capacity.
- */
+/** Upcoming stays bounded. Released discographies of followed Pages have no age or row cutoff (ADR-0030). */
 export async function listUpcomingReleases(db: SQLiteDatabase, now: Date): Promise<readonly UpcomingReleaseRow[]> {
   const eligible = `select ${UPCOMING_COLUMNS}
     from releases r
@@ -404,11 +401,10 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date): Promi
       and not ${TRACK_OF_HELD_ALBUM}`;
   const ahead = aheadFrom(now).toISOString();
   const rows = await db.getAllAsync<UpcomingRecord>(
-    `with just_out as (
+    `with released as (
        ${eligible}
-         and r.release_date >= ? and r.release_date < ? and ${HELD_BEFORE_OUT}
-       order by r.release_date asc, r.item_type asc, r.item_id asc
-       limit ?
+         and r.release_date < ? and (exists (select 1 from follows f where f.band_id = r.band_id)
+           or (r.release_date >= ? and ${HELD_BEFORE_OUT}))
      ), upcoming as (
        ${eligible}
          and r.release_date >= ?
@@ -420,9 +416,9 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date): Promi
        order by r.release_date asc, r.item_type asc, r.item_id asc
        limit ?
      )
-     select * from just_out union select * from upcoming union select * from bought
+     select * from released union all select * from (select * from upcoming union select * from bought)
      order by release_date asc, item_type asc, item_id asc`,
-    [handoffFloor(now).toISOString(), ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES],
+    [ahead, handoffFloor(now).toISOString(), ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES],
   );
   return rows.flatMap((row) => {
     const release = toUpcomingRow(row);
@@ -649,54 +645,32 @@ export async function readTracklist(db: SQLiteDatabase, itemType: ItemType, item
   };
 }
 
-export type FollowedPage = {
-  readonly bandId: number;
-  /** Null for a followed Page no feed page or discography has named yet. */
-  readonly name: string | null;
-  readonly url: string | null;
-};
-
-export async function readFollowedBands(db: SQLiteDatabase): Promise<readonly FollowedPage[]> {
-  const rows = await db.getAllAsync<{ band_id: number; name: string | null; url: string | null }>(
-    `select f.band_id, p.name, p.url from follows f
-     left join pages p on p.band_id = f.band_id
-     order by p.name is null, p.name collate nocase, f.band_id`,
-  );
-  return rows.map((row) => ({ bandId: row.band_id, name: row.name, url: row.url }));
-}
-
-export type SweepDue = {
-  readonly bandId: number;
-  readonly tier: SweepTier;
-  readonly lastSweptAt: string | null;
-  readonly failures: number;
-};
-
-function asTier(value: string): SweepTier {
-  return value === 'hot' || value === 'warm' ? value : 'cold';
+/** First visits only. An attempted Page in cooldown cannot keep a foreground chain running. */
+export async function catalogCoverage(db: SQLiteDatabase) {
+  return (await db.getFirstAsync<{ total: number; remaining: number; failed: number }>(
+    `select count(*) as total, count(*) - count(b.band_id) as remaining,
+       count(case when b.failures > 0 then 1 end) as failed
+     from follows f left join band_sweeps b on b.band_id = f.band_id`,
+  )) ?? { total: 0, remaining: 0, failed: 0 };
 }
 
 /** Followed Pages owed a discography read by their tier's interval, never-swept first, then oldest (ADR-0017). */
-export async function readSweepDue(db: SQLiteDatabase, now: Date, limit: number): Promise<readonly SweepDue[]> {
+export async function readSweepDue(db: SQLiteDatabase, now: Date, limit: number): Promise<readonly number[]> {
   const cutoff = (tier: SweepTier): string => new Date(now.getTime() - intervalFor(tier)).toISOString();
-  const rows = await db.getAllAsync<{ band_id: number; tier: string; last_swept_at: string | null; failures: number }>(
-    `select f.band_id, coalesce(b.tier, 'cold') as tier, b.last_swept_at, coalesce(b.failures, 0) as failures
+  const rows = await db.getAllAsync<{ band_id: number }>(
+    `select f.band_id
      from follows f
      left join band_sweeps b on b.band_id = f.band_id
      where b.last_swept_at is null
+        or (b.failures between 1 and 2 and b.last_swept_at <= ?)
         or (b.tier = 'hot' and b.last_swept_at <= ?)
         or (b.tier = 'warm' and b.last_swept_at <= ?)
         or (b.tier not in ('hot', 'warm') and b.last_swept_at <= ?)
      order by b.last_swept_at is not null, b.last_swept_at, f.band_id
      limit ?`,
-    [cutoff('hot'), cutoff('warm'), cutoff('cold'), limit],
+    [new Date(now.getTime() - GATHER_INTERVAL_MS).toISOString(), cutoff('hot'), cutoff('warm'), cutoff('cold'), limit],
   );
-  return rows.map((row) => ({
-    bandId: row.band_id,
-    tier: asTier(row.tier),
-    lastSweptAt: row.last_swept_at,
-    failures: row.failures,
-  }));
+  return rows.map((row) => row.band_id);
 }
 
 export type SweepOutcome =

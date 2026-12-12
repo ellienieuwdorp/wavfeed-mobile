@@ -30,7 +30,7 @@ export function Replaying({ done, total }: { done: number; total: number }) {
       </Text>
       <Text style={{ fontSize: type.body, lineHeight: 22, color: c.sub }}>{copy.replay.body}</Text>
       <View accessibilityRole="progressbar" accessibilityValue={progressValue(fraction)} style={{ paddingTop: 12, gap: 8 }}>
-        <CatchUpHairline line={{ moving: true, fraction }} />
+        <CatchUpHairline fraction={fraction} />
         <Text style={{ fontSize: type.body, color: c.sub }}>{copy.replay.done(Math.floor(fraction * 100))}</Text>
       </View>
     </View>

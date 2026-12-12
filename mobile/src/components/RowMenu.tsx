@@ -19,6 +19,8 @@ import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { webUrl } from '@/lib/format';
 import { BodyPress, usePressMotion } from '@/player/motion';
+import { useAppState } from '@/state/appState';
+import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
 import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import type { WishlistTarget } from '@/wishlist/exchange';
@@ -43,7 +45,9 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
   const membership = useMembership(release.itemType, release.itemId);
   const press = useWishlistPress('row_menu');
   const on = membership.known && membership.on;
+  const app = useAppState();
   const url = webUrl(release.itemUrl);
+  const link = (held: string) => releaseLink(app, held, { itemType: release.itemType, itemId: Number(release.itemId) });
   const key = { itemType: release.itemType, itemId: release.itemId };
   const target: WishlistTarget = { ...key, release: key };
   const items = (pause: boolean): readonly RowAction[] => [
@@ -62,7 +66,7 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
       run: () => {
         if (url === null) return;
         track({ name: 'release_opened_on_bandcamp', props: { surface: 'row_menu', was_playing: isPlaying() } });
-        openURL(url).catch(() => undefined);
+        link(url).then(openURL).catch(() => undefined);
       },
     },
     {
@@ -71,7 +75,7 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
      
       enabled: url !== null,
       run: () => {
-        if (url !== null) Share.share(ios ? { url } : { message: url, title: release.title }).catch(() => undefined);
+        if (url !== null) link(url).then((own) => Share.share(ios ? { url: own } : { message: own, title: release.title })).catch(() => undefined);
       },
     },
   ];

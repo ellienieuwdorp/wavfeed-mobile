@@ -1,13 +1,6 @@
-/**
- * The week head (DESIGN-UI section 3): a full-bleed band, "LAST WEEK · Mon 9 – Sun 15 Nov", the week in 11pt bold
- * capitals and its range in 12pt sub colour, one header element that speaks both as written, since the capitals are a
- * text transform. React Native's sticky header stops at the top of the list's frame, which runs under the iOS 26 glass
- * bar and Android's drawn app bar, so `useWeekBands` hands the list a sticky header that reads the scroll offset
- * shifted by the bar's cover (TabStack's useBarCover). As the first band sticks under the glass bar, the bar fills with
- * the band's colour over the next FILL_RUN of scroll and, once solid, drops its scroll edge effect, so bar and band read
- * as one block. Over a list that opens with a band they are one block from the start.
- */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+/** Week headings stick beneath the compact tab title or the native bar of a pushed screen. The first band's
+ * colour extends into the bar as the two meet. A pushed list that opens on a band has the fill from the start. */
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
 import { Animated, Platform, View, type LayoutChangeEvent } from 'react-native';
 // @ts-expect-error: React Native ships ScrollView's own sticky header with no types at its path.
 import ScrollViewStickyHeader from 'react-native/Libraries/Components/ScrollView/ScrollViewStickyHeader';
@@ -172,7 +165,7 @@ function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: Stick
   return <Sticky {...props} onLayout={laidOut} scrollAnimatedValue={shifted} />;
 }
 
-/** The glass bar's fill, and Android's app bar's: the band's colour, its bottom edge on the bar's, its opacity the list's fill. */
+/** The header fill: the band's colour, its bottom edge on the bar's, its opacity the list's fill. */
 function BarFill({ bands, pushed }: { bands: Bands; pushed: boolean }) {
   const { c } = useTokens();
   const cover = useCover(bands, pushed);
@@ -244,15 +237,12 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
       solid: (on) => {
         if (on === solid) return;
         solid = on;
-        if (glassBar) latest.current.setOptions({ scrollEdgeEffects: { top: on ? 'hidden' : 'automatic' } });
+        if (glassBar && pushed) latest.current.setOptions({ scrollEdgeEffects: { top: on ? 'hidden' : 'automatic' } });
       },
     };
   });
   const [StickyHeaderComponent] = useState(() => stuckIn(bands, pushed));
-  useLayoutEffect(() => {
-    if (glassBar && !pushed) navigation.setOptions({ headerBackground: () => <BarFill bands={bands} pushed={false} /> });
-  }, [navigation, bands, pushed]);
-  const appBarFill = useMemo(() => (ios || pushed ? null : <BarFill bands={bands} pushed={false} />), [bands, pushed]);
+  const appBarFill = useMemo(() => (pushed ? null : <BarFill bands={bands} pushed={false} />), [bands, pushed]);
   useAppBarFill(appBarFill);
   const stickyHeaderIndices = useMemo(() => items.flatMap((item, at) => (item.kind === 'week' ? [at] : [])), [items]);
   return { bands: { stickyHeaderIndices, StickyHeaderComponent }, fill: glassBar && pushed ? <PushedFill bands={bands} /> : null };

@@ -5,7 +5,7 @@
  * and due Upcoming Releases, with time held back for all three. A failed list is noted and the turn goes on; a feed or
  * depth answer of 403, 429 or 5xx fails the turn (ADR-0017), and any other non-page asks the probe and, signed in,
  * retries once. The cursor is written after every page and the store folds after every batch, so a killed turn resumes.
- * `lastSuccessAt` moves once per turn to the last feed answer (state/refresh.ts).
+ * The older history cursor is independent of the current feed poll (ADR-0030).
  */
 import type { BandcampSession } from '../bandcamp/session';
 import { parseReleasePage } from '../domain/parseReleasePage';
@@ -29,7 +29,10 @@ export type GatherSession = Pick<
 
 export type GatherReason = 'open' | 'refresh' | 'timer' | 'background';
 
+export type Batch = { phase: 'dating' | 'sweeping'; done: number; total: number };
+
 export type GatherOptions = {
+  readonly onBatch?: (batch: Batch) => void;
   readonly now: () => number;
   readonly reason: GatherReason;
   readonly budgetMs: number;
@@ -83,6 +86,7 @@ export const RATE_PAGES = 5;
 export const FEED_RETRY_AFTER_MS = 5_000;
 
 type Ctx = {
+  readonly onBatch: GatherOptions['onBatch'];
   readonly session: GatherSession;
   readonly sink: GatherSink;
   readonly now: () => number;
@@ -126,6 +130,7 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 async function turn(session: GatherSession, sink: GatherSink, options: GatherOptions): Promise<TurnSummary> {
   const ctx: Ctx = {
+    onBatch: options.onBatch,
     session,
     sink,
     now: options.now,
@@ -149,7 +154,7 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
     summary = {
       reason: options.reason,
       outcome,
-      walkPending: !after.initialWalkDone || (await sink.readWalk()) !== null,
+      walkPending: !after.initialWalkDone || after.repair !== null || (await sink.readWalk()) !== null,
       status: outcome === 'failed' ? after.lastStatus : null,
       failedStep: outcome === 'failed' ? ctx.failedStep : null,
       feedRetried: ctx.feedRetried,
@@ -323,8 +328,14 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   if (ctx.feedReadAt !== null) await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
 
   if (!walkPending && (await runLists(ctx, identity)) === 'paused') return 'paused';
-  if (!outOfBudget(ctx)) await runReleasePages(ctx, dating);
+  if (!outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
   if (!outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
+  if (state.repair !== null && feed === 'done') {
+    // The current poll gets first use of every wake. History never advances its high-water mark.
+    const history = await runFeed(ctx, identity, 0, state.repair);
+    if (history === 'paused') return 'paused';
+    if (history !== 'done') return history === 'pending' ? 'out_of_budget' : 'failed';
+  }
   return feed === 'pending' || outOfBudget(ctx) ? 'out_of_budget' : 'done';
 }
 
@@ -355,13 +366,15 @@ function sampleOf(count: number, oldest: number | null, newest: number | null): 
   return count > 0 && oldest !== null && newest !== null ? { newest, oldest, count } : null;
 }
 
-async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise<FeedEnd> {
+async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: WalkState | null = null): Promise<FeedEnd> {
   const { session, sink } = ctx;
   const state = await sink.readGatherState();
   const held = await sink.readWalk();
   // A poll cut before its first page starts over from now, or it would miss every Story since.
   const resumed = held?.kind === 'feed_poll' && held.pagesDone === 0 ? null : held;
-  let walk = resumed !== null && resumed.fanId === identity.fanId ? resumed : planWalk(state, identity, ctx.now());
+  let walk = repair ?? (resumed !== null && resumed.fanId === identity.fanId ? resumed : planWalk(state, identity, ctx.now()));
+  const history = repair !== null;
+  const save = (next: WalkState) => history ? sink.patchGatherState({ repair: next }) : sink.writeWalk(next);
   const catchingUp = !state.initialWalkDone;
   // A first walk probed before the walk kept samples reads them once from the answers the probe landed.
   if (walk.kind === 'feed_walk' && walk.samples === undefined) {
@@ -369,7 +382,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
   }
   let storiesSoFar = resumed === null ? 0 : state.storiesSoFar;
 
-  await sink.writeWalk(walk);
+  await save(walk);
   await sink.patchGatherState({ phase: 'walking', ...(catchingUp ? { storiesSoFar } : {}) });
 
   if (!walk.poked) {
@@ -381,22 +394,22 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
       await store(ctx, poke.value);
     }
     walk = { ...walk, poked: true };
-    await sink.writeWalk(walk);
-  }
-
-  if (catchingUp && walk.kind === 'feed_walk' && !walk.probed) {
-    if (outOfBudget(ctx, reserveMs)) return 'pending';
-    const probed = await probeDepth(ctx, walk, reserveMs);
-    if (typeof probed === 'string') return probed;
-    walk = probed;
+    await save(walk);
   }
 
   let sinceFold = 0;
   for (;;) {
+    // A repair checks for a real page below the old cap before spending requests on its depth.
+    if ((catchingUp || (history && walk.pagesDone > 0)) && !walk.probed && walk.kind === 'feed_walk') {
+      if (outOfBudget(ctx, reserveMs)) return 'pending';
+      const probed = await probeDepth(ctx, walk, reserveMs, save);
+      if (typeof probed === 'string') return probed;
+      walk = probed;
+    }
     // A poll capped short of what we hold keeps walking, so it leaves no gap (audit B1).
     if (walk.kind === 'feed_poll' && walk.pagesDone >= POLL_MAX_PAGES) {
       walk = { ...walk, kind: 'feed_walk' };
-      await sink.writeWalk(walk);
+      await save(walk);
     }
     if (outOfBudget(ctx, reserveMs)) {
       await sink.afterDocuments();
@@ -417,7 +430,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
     const probedPage = deduped && oldest !== null && walk.probeOldest.includes(oldest);
     if (probedPage) {
       walk = { ...walk, probeOldest: walk.probeOldest.filter((date) => date !== oldest) };
-      await sink.writeWalk(walk);
+      await save(walk);
     }
     if (catchingUp && (!deduped || probedPage)) {
       storiesSoFar += entryCount;
@@ -429,6 +442,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
       ...walk,
       ...(sample === null ? {} : { recent: [...(walk.recent ?? []), sample].slice(-RATE_PAGES) }),
       pagesDone: walk.pagesDone + 1,
+      ...(history ? { recovered: (walk.recovered ?? 0) + entryCount } : {}),
       dedupedRun: probedPage ? walk.dedupedRun : deduped ? walk.dedupedRun + 1 : 0,
       newestSeen:
         newestStoryDate === null ? walk.newestSeen : Math.max(walk.newestSeen ?? newestStoryDate, newestStoryDate),
@@ -442,16 +456,21 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
       oldest >= walk.olderThan ||
       oldest <= DEPTH_PROBE_LOWER ||
       // Already held: the walk has reached what we have.
-      walk.dedupedRun >= DEDUP_STOP_RUN ||
+      (!history && walk.dedupedRun >= DEDUP_STOP_RUN) ||
       // Older than the newest Story a finished walk reached (server feed.ts, stop condition 3).
       (walk.sinceTs !== null && oldest <= walk.sinceTs);
     if (oldest === null || reachedKnown) {
-      await sink.writeWalk(walk);
+      if (history) {
+        await sink.afterDocuments();
+        await sink.patchGatherState({ repair: null });
+        return 'done';
+      }
+      await save(walk);
       return await finishWalk(ctx, walk);
     }
 
     walk = { ...walk, olderThan: oldest };
-    await sink.writeWalk(walk);
+    await save(walk);
     sinceFold += 1;
     if (sinceFold >= PAGES_PER_BATCH) {
       sinceFold = 0;
@@ -466,7 +485,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number): Promise
  * and are kept as fill samples, leaving count and cursor to the walk. The budget, a signed-out answer or a Bandcamp
  * error (which fails the turn, ADR-0017) cut it short with the bounds kept, so the next turn searches on.
  */
-async function probeDepth(ctx: Ctx, walk: WalkState, reserveMs: number): Promise<WalkState | FeedEnd> {
+async function probeDepth(ctx: Ctx, walk: WalkState, reserveMs: number, save: (step: WalkState) => Promise<void>): Promise<WalkState | FeedEnd> {
   let lo = walk.probeLower ?? DEPTH_PROBE_LOWER;
   let known = walk.floor;
   const probeOldest = [...walk.probeOldest];
@@ -475,7 +494,9 @@ async function probeDepth(ctx: Ctx, walk: WalkState, reserveMs: number): Promise
   let cut: 'budget' | Refusal | null = null;
 
   const wide = () => (known ?? walk.olderThan) - lo > DEPTH_PROBE_RESOLUTION_S;
-  for (let asked = probeOldest.length; asked < DEPTH_PROBE_MAX && wide(); asked += 1) {
+  let probeChecks = walk.probeChecks ?? probeOldest.length;
+  const checkpoint = (probed: boolean): WalkState => ({ ...walk, probed, probeChecks, floor: known, probeOldest: [...probeOldest], samples: [...samples], probeLower: lo });
+  while (probeChecks < DEPTH_PROBE_MAX && wide()) {
     if (outOfBudget(ctx, reserveMs)) {
       cut = 'budget';
       break;
@@ -502,10 +523,12 @@ async function probeDepth(ctx: Ctx, walk: WalkState, reserveMs: number): Promise
       const sample = sampleOf(entryCount, oldest, newestStoryDate);
       if (sample !== null) samples.push(sample);
     } else break;
+    probeChecks += 1;
+    await save(checkpoint(false));
   }
 
-  const probed: WalkState = { ...walk, probed: cut === null, floor: known, probeOldest, samples, probeLower: lo };
-  await ctx.sink.writeWalk(probed);
+  const probed = checkpoint(cut === null);
+  await save(probed);
   if (stored) await ctx.sink.afterDocuments();
   if (cut !== null && cut !== 'budget') return await settle(ctx, 'depth probe', cut, 'depth_probe');
   return probed;
@@ -589,7 +612,7 @@ async function refused(ctx: Ctx, what: string, url: string, key: ReleaseKey, ans
 
 /** One public page, stored before anything reads it and booked in the attempts; `refused` ends the pass. */
 async function readPublicPage(ctx: Ctx, what: string, url: string, key: ReleaseKey): Promise<BandcampDocument | 'none' | 'refused'> {
-  const answer = await ctx.session.fetchReleasePage(url, key, { signal: ctx.signal });
+  const answer = await ctx.session.fetchReleasePage(url, key, { signal: ctx.signal, putRaw: (doc) => ctx.sink.putRaw(doc) });
   if (answer.kind === 'aborted') return 'refused';
   if (answer.kind !== 'ok') {
     await refused(ctx, what, url, key, answer);
@@ -670,6 +693,10 @@ async function runReleasePages(ctx: Ctx, quota: number): Promise<void> {
       }
     }
     if (page === undefined) break;
+    // A response can add a parent or its tracks to the remaining work.
+    const queued = new Set(queues.flat().map((entry) => keyOf(entry.key)).filter((key) => !requested.has(key)));
+    queued.add(keyOf(page.key));
+    ctx.onBatch?.({ phase: 'dating', done: asked, total: Math.min(quota, asked + queued.size) });
     requested.add(keyOf(page.key));
     asked += 1;
     const read = await readPublicPage(ctx, page.what, page.url, page.key);
@@ -697,18 +724,15 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
   if (quota <= 0 || (await waits())) return 0;
   await sink.patchGatherState({ phase: 'sweeping' });
 
-  // Only Pages the Fan follows are swept (ADR-0017), whatever the queue holds.
-  const followed = new Set((await sink.readFollowedBands()).map((band) => band.bandId));
-  const due = (await sink.readSweepDue(ctx.now(), SWEEP_TURN_MAX))
-    .filter((band) => followed.has(band.bandId))
-    .slice(0, quota);
+  const due = await sink.readSweepDue(ctx.now(), quota);
   let wrote = false;
   let asked = 0;
 
-  for (const band of due) {
+  for (const bandId of due) {
     if (outOfBudget(ctx)) break;
+    ctx.onBatch?.({ phase: 'sweeping', done: asked, total: due.length });
     asked += 1;
-    const answer = await session.fetchBandDetails(band.bandId, ctx.signal);
+    const answer = await session.fetchBandDetails(bandId, ctx.signal);
     if (answer.kind !== 'ok' && withdrawn(ctx, answer)) break;
     const at = ctx.now();
     await booked(ctx, 'band_details', answer);
@@ -718,11 +742,11 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
         await store(ctx, answer.value.document);
         wrote = true;
       }
-      await sink.markSwept(band.bandId, at, true);
+      await sink.markSwept(bandId, at, true);
       continue;
     }
 
-    await sink.markSwept(band.bandId, at, false);
+    await sink.markSwept(bandId, at, false);
     if (answer.kind === 'unreachable') {
       await note(ctx, 'bandcamp_unreachable');
       break;

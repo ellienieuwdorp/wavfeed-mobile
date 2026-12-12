@@ -165,16 +165,16 @@ export function useAppState(): AppState {
 }
 
 /** The version a screen reads at: the live one while it is in view, else the live one once it settles or the screen returns. */
-function useFollowedVersion(version: number): number {
-  const focused = useIsFocused();
+function useFollowedVersion(version: number, visibleBehindSheet: boolean): number {
+  const visible = useIsFocused() || visibleBehindSheet;
   const [followed, setFollowed] = useState(version);
   // In view it follows at once, set during render so the screen never paints the old version first.
-  if (focused && followed !== version) setFollowed(version);
+  if (visible && followed !== version) setFollowed(version);
   useEffect(() => {
-    if (focused || followed === version) return;
+    if (visible || followed === version) return;
     const timer = setTimeout(() => setFollowed(version), UNFOCUSED_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [version, focused, followed]);
+  }, [version, visible, followed]);
   return followed;
 }
 
@@ -189,9 +189,13 @@ type Live<T> =
  * thrown while drawing unless a newer read replaced it, for the tab's boundary (ARCH-2). `key` is one value so the
  * effect's dependencies stay static for the React Compiler (TECH-12).
  */
-export function useLiveQuery<T>(read: (db: SQLiteDatabase) => Promise<T>, key: string | number | null = null): T | null {
+export function useLiveQuery<T>(
+  read: (db: SQLiteDatabase) => Promise<T>,
+  key: string | number | null = null,
+  visibleBehindSheet = false,
+): T | null {
   const { db, version: live } = useAppState();
-  const version = useFollowedVersion(live);
+  const version = useFollowedVersion(live, visibleBehindSheet);
   const [answer, setAnswer] = useState<Live<T>>({ status: 'loading' });
   const readNow = useEffectEvent(read);
   useEffect(() => {

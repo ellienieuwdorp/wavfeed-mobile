@@ -9,7 +9,7 @@ import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, PixelRatio, Platform, Pressable, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
@@ -29,6 +29,7 @@ import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { turnRunning } from '@/state/gather';
 import { patchGather, readStoredIdentity } from '@/state/gatherSink';
+import { useRefresh } from '@/state/refresh';
 import { standingOf } from '@/state/standing';
 import { countRawDocuments } from '@/store/rawDocuments';
 import { readOverview } from '@/store/queries';
@@ -101,7 +102,7 @@ export default function Settings() {
   const appBar = useAppBar();
   const scheme = useAppearanceChoice();
   const [signingOut, setSigningOut] = useState(false);
-  const [gathering, setGathering] = useState(false);
+  const refresh = useRefresh('settings');
   const identity = useLiveQuery(readStoredIdentity) ?? null;
   const connect = () => router.push(connectHref('settings'));
   const usage = useSharing();
@@ -144,18 +145,6 @@ export default function Settings() {
 
   const status = standingOf(identity, gather.pausedReason);
   const handle = identity === null ? '' : identity.username || identity.name || String(identity.fanId);
-  const busy = gathering || gather.phase !== 'idle';
-  const gatheredAgo = gather.lastSuccessAt === null ? s.notGatheredYet : s.gathered(gather.lastSuccessAt, now);
-
-  const gatherNow = () => {
-    setGathering(true);
-    usage.track({ name: 'feed_refreshed', props: { from: 'gather_now', hit_ceiling: false } });
-    void app
-      .runGather('refresh')
-      .catch(() => undefined)
-      .finally(() => setGathering(false));
-  };
-
   // A logout Bandcamp never answered leaves the session in the jar, so the phone stays as it was (review REL-3).
   const finishSignOut = async () => {
     const result = await app.session.signOut();
@@ -203,10 +192,9 @@ export default function Settings() {
     />
   );
 
-  const gathered = (busy && s.phase(gather.phase)) || gatheredAgo;
   const state: Status =
     status === 'connected'
-      ? { colour: c.online, title: s.signedInAs(handle), sub: gathered }
+      ? { colour: c.online, title: s.signedInAs(handle) }
       : status === 'signedOut'
         ? { colour: c.wishlist, title: s.signedOut, sub: gather.lastSuccessAt === null ? undefined : s.lastGathered(gather.lastSuccessAt, now) }
         : status === 'demo'
@@ -244,12 +232,7 @@ export default function Settings() {
           navigates={status === 'signedOut'}
           onPress={status === 'signedOut' ? connect : undefined}
         />
-        {status === 'connected' ? (
-          <Cell title={s.gatherNow} tone="accent" trailing={busy ? <ActivityIndicator size="small" /> : undefined} onPress={busy ? undefined : gatherNow} />
-        ) : (
-          <Cell title={s.signIn} tone="accent" onPress={connect} />
-        )}
-        {hasSignOut ? <Cell title={s.signOut} tone="accent" onPress={signingOut ? undefined : signOut} /> : null}
+        {status === 'connected' ? null : <Cell title={s.signIn} tone="accent" onPress={connect} />}
       </Group>
       <GroupFoot text={custody} />
 
@@ -279,6 +262,7 @@ export default function Settings() {
       {versionFeet}
 
       <Group gapAbove>
+        {hasSignOut ? <Cell title={s.signOut} tone="danger" onPress={signingOut ? undefined : signOut} /> : null}
         <Cell title={s.removeAll} tone="danger" trailing={removing ? <ActivityIndicator size="small" /> : undefined} onPress={removing ? undefined : removeAll} />
       </Group>
     </>
@@ -290,7 +274,7 @@ export default function Settings() {
       <View style={{ flex: 1, gap: 2 }}>
         {fan !== null ? <Type style={{ ...TILE_TITLE, fontWeight: '500', color: c.ink }}>{fan.name ?? handle}</Type> : null}
         {fan !== null && status !== 'connected' ? <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type> : null}
-        <StatusLines {...state} sub={status === 'connected' ? undefined : state.sub} heads={fan === null} />
+        <StatusLines {...state} heads={fan === null} />
       </View>
     </>
   );
@@ -306,9 +290,7 @@ export default function Settings() {
           )}
           {status === 'connected' ? null : <TileButton label={s.signIn} onPress={connect} />}
         </Tile>
-        {status === 'connected' ? <TileRow title={s.gatherNow} sub={raised(gathered)} trailing={<Glyph name="refresh" size={24} colour={c.sub} />} busy={busy} onPress={gatherNow} /> : null}
         {hasSignOut ? <KeepUpSwitch /> : null}
-        {hasSignOut ? <TileRow title={s.signOut} disabled={signingOut} onPress={signOut} /> : null}
       </Group>
       <GroupFoot text={custody} />
 
@@ -329,6 +311,7 @@ export default function Settings() {
       {versionFeet}
 
       <Group gapAbove>
+        {hasSignOut ? <TileRow title={s.signOut} tone="danger" disabled={signingOut} onPress={signOut} /> : null}
         <TileRow title={s.removeAll} tone="danger" busy={removing} onPress={() => setConfirming(true)} />
       </Group>
       {confirming ? (
@@ -348,8 +331,8 @@ export default function Settings() {
   );
 
   return (
-    <ScrollView {...appBar.scroll} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: ios ? 16 : 0, paddingBottom: 40 + clearance }}>
-      <ScreenHeader quiet />
+    <ScrollView {...appBar.scroll} refreshControl={refresh.enabled && !signingOut && !removing ? <RefreshControl {...refresh} /> : undefined} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingBottom: 40 + clearance }}>
+      <ScreenHeader settings />
       {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
       {ios ? iosList() : androidList()}
     </ScrollView>

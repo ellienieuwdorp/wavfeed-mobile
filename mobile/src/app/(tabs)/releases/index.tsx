@@ -3,7 +3,7 @@
  * first (DESIGN-UI section 3). A released row is its title and credit line with the faces of who bought it,
  * its week head dating it. A Drop is the same row
  * on its day, with no day line, its count "1/4" on its art saying it is not all out (the author's request of
- * 2026-10-15), and its art plays the Release from the newest Track it let out. The filter narrows the shelf and the weeks; with nothing chosen the line under the title counts the view,
+ * 2026-10-15), and its art plays the Release from the newest Track it let out. The filter narrows the shelf and the weeks; the title counts the view at rest,
  * while a filter is active the "Filtered by" pill stands there, and a filter that keeps nothing says so with "Clear
  * filters". The filter button floats over the list (see Dock). A link to
  * `/releases?people=1` shows the people filter on at 1+ and `?people=0` off, each keeping the tags, for this visit.
@@ -27,19 +27,17 @@ import { copy, dayLabel, onDayPhrase, outOnPhrase } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { filterNewReleases } from '@/domain/releaseFilter';
 import { releaseDay } from '@/domain/newReleases';
-import { dayKey, releaseDayKey, useNow } from '@/lib/useNow';
+import { dayKey, useNow } from '@/lib/useNow';
 import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
-import { useAppState, useLiveQuery } from '@/state/appState';
+import { useAppState } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
-import { followLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
+import { followLink, useReleaseFilter } from '@/state/releaseFilter';
 import { useRefresh } from '@/state/refresh';
-import { readNewReleases } from '@/store/queries';
-import { useTokens } from '@/theme/tokens';
 
 type Row = RowRelease & { readonly buyers: readonly FanRef[] };
 
 type Item =
-  | { key: string; kind: 'header'; count: number | null; filteredBy: string | null }
+  | { key: string; kind: 'header'; filteredBy: string | null }
   | { key: string; kind: 'nomatch'; named: string }
   | { key: string; kind: 'shelf'; cards: readonly ShelfCard[] }
   | { key: string; kind: 'week'; heading: string; detail: string }
@@ -50,7 +48,7 @@ type Item =
 function render({ item }: { item: Item }) {
   switch (item.kind) {
     case 'header':
-      return <ScreenHeader filterable count={item.count} filteredBy={item.filteredBy} />;
+      return <ScreenHeader filteredBy={item.filteredBy} />;
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'shelf':
@@ -67,23 +65,16 @@ function render({ item }: { item: Item }) {
 }
 
 export default function NewReleases() {
-  const { c } = useTokens();
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  // Classification changes at GMT midnight independently of the local-day labels below (ADR-0017).
-  const releaseDate = releaseDayKey(now);
-  const view = useLiveQuery((db) => readNewReleases(db, { now: new Date() }), releaseDate);
-  const { refreshing, onRefresh } = useRefresh('releases');
-  const appBar = useAppBar();
+  const refresh = useRefresh('releases');
   const { db } = useAppState();
-  const { loaded, settings } = useReleaseFilter();
+  const { loaded, settings, view } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased (components/filter/FilterEase.tsx).
   const applied = useListFilter(settings, loaded);
   const filtered = useMemo(() => (view === null ? null : filterNewReleases(view, toReleaseFilter(applied))), [view, applied]);
-  useEffect(() => {
-    if (view !== null) publishView(db, view);
-  }, [db, view]);
+  const appBar = useAppBar(filtered?.matching ?? null);
   // The quiet runs are the whole view's, so a week the filter empties never reads as a quiet one.
   const sections = useMemo(() => (view === null ? null : buildSectionsFromWeeks(view.weeks.map((w) => ({ start: w.weekStart, entries: w.releases })), new Date(day))), [view, day]);
 
@@ -104,7 +95,6 @@ export default function NewReleases() {
       {
         key: 'header',
         kind: 'header',
-        count: filtered?.total ?? null,
         filteredBy: named === null ? null : copy.filter.filteredBy(named.min, named.tags),
       },
     ];
@@ -161,7 +151,7 @@ export default function NewReleases() {
       ListFooterComponent={empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
       ListFooterComponentStyle={EMPTY_PLACE}
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[c.accent]} progressBackgroundColor={c.surface} progressViewOffset={appBar.refreshOffset} />}
+      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     />
   );
 }

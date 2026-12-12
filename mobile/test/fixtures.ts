@@ -176,7 +176,7 @@ export function feedPayload(parts: FeedPayloadParts): Record<string, unknown> {
 
 /** What a release page says a record came out, in the feed's date form. */
 const PAGE_RELEASE_DATE = '05 Aug 2026 00:00:00 GMT';
-const ITEM_URL = 'https://nightgraft.bandcamp.com/album/slow-harbour';
+export const ITEM_URL = 'https://nightgraft.bandcamp.com/album/slow-harbour';
 
 /** A signed preview URL's shape; the host and signature are made up. */
 function streamUrl(trackId: number): string {
