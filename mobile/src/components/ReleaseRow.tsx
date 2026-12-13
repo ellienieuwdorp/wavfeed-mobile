@@ -14,7 +14,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { creditText, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { BodyPress, usePressMotion } from '@/player/motion';
-import { ripple, rowText, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
+import { ripple, rowText, SCROLL_PRESS_DELAY_MS, type, useTokens } from '@/theme/tokens';
 import { useMembership } from '@/wishlist/state';
 
 import { AvatarStack } from './AvatarStack';
@@ -27,17 +27,26 @@ import { useHiddenWhileSwiped, useTakenBySwipe, WishlistSwipe } from './Wishlist
 
 const ios = Platform.OS === 'ios';
 export const ART = { size: 56, radius: ios ? 6 : 8 } as const;
-export const GAP = ios ? 12 : 16;
+const GAP = ios ? 12 : 16;
 /** The 56 art with 6pt above and below it on iOS, 8dp on Android; a row with the day line or a larger text grows. */
 export const MIN_HEIGHT = ios ? 68 : 72;
-/** The room a week's first and last rows add beside its bands, so the 6 a row leaves round its art grows to 12. */
-export const WEEK_AIR = 6;
-export const TRAILING = 16;
+const TRAILING = 16;
+
+/** New releases, Upcoming and the loading placeholder share the same row layout. */
+export const RELEASE_ROW: ViewStyle = {
+  flexDirection: 'row',
+  alignItems: 'center',
+  minHeight: MIN_HEIGHT,
+  paddingLeft: type.gutter,
+  paddingRight: TRAILING,
+  gap: GAP,
+};
+
 /** A row's faces: 24pt discs, three then "+N" (the author's request of 2026-10-15). */
 const FACE = 24;
 const FACES_CAP = 3;
 /** The iOS hairline starts at the text column: the 20pt gutter, the art and the gap. */
-const RULE_LEFT = 20 + ART.size + GAP;
+const RULE_LEFT = type.gutter + ART.size + GAP;
 
 /**
  * Spread on a FlatList of rows or Upcoming cards. `strictMode` memoises the row renderer so a row re-renders only with
@@ -62,9 +71,6 @@ type RowProps = {
   from?: string | null;
   /** The iOS hairline under the row; false above a week head or anything else that is not a row. */
   rule: boolean;
-  /** A week's first and last row: WEEK_AIR more beside the band, inside the row, so its lights and presses reach it. */
-  first?: boolean;
-  last?: boolean;
 };
 
 /**
@@ -145,11 +151,10 @@ function IosBody({ onPress, onLongPress, onPressIn, onPressOut, style, children 
   );
 }
 
-/** The art's press area is the row's full height, air included, the art centred in the rest, so no strip is dead. */
+/** The art stays centred while its press area spans the full row height. */
 const ART_COLUMN: ViewStyle = { alignSelf: 'stretch', justifyContent: 'center' };
 
-const BODY_PAD = 6;
-const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center', gap: 1 };
+const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center', paddingVertical: 6, gap: 1 };
 const TEXT_AND_FACES: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 8 };
 const TEXT: ViewStyle = { flex: 1, minWidth: 0, gap: 2 };
 
@@ -180,8 +185,8 @@ const styles = StyleSheet.create({
  * Memoised: a list hands its rows the view's own Release objects and plain values, so when a filter change rebuilds the
  * list's items a row still standing skips its render (the author's request of 2026-10-14).
  */
-export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule, first = false, last = false }: RowProps) {
-  const { c, type } = useTokens();
+export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule }: RowProps) {
+  const { c } = useTokens();
   const play = usePlay();
   const { width } = useWindowDimensions();
   const { progress, onPressIn, onPressOut } = usePressMotion();
@@ -214,11 +219,6 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
       </View>
     </>
   );
-  const top = first ? WEEK_AIR : 0;
-  const bottom = last ? WEEK_AIR : 0;
-  const row: ViewStyle = { flexDirection: 'row', alignItems: 'center', minHeight: MIN_HEIGHT + top + bottom, paddingLeft: type.gutter, paddingRight: TRAILING, gap: GAP };
-  const artColumn: ViewStyle = { ...ART_COLUMN, paddingTop: top, paddingBottom: bottom };
-  const body: ViewStyle = { ...BODY, paddingTop: BODY_PAD + top, paddingBottom: BODY_PAD + bottom };
   return (
     <BodyPress.Provider value={progress}>
       <RowMenu release={release} boughtBy={buyers} from={from}>
@@ -232,16 +232,16 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
               spoken={count === null ? undefined : spokenFacts([count, heardDay])}
               badge={badge}
               hitSlop={{ left: type.gutter }}
-              style={artColumn}
+              style={ART_COLUMN}
             />
           );
           if (!ios) {
             return (
               <WishlistSwipe release={release} width={width}>
-                <View style={row}>
+                <View style={RELEASE_ROW}>
                   <RowLight release={release} rule={rule} />
                   {art}
-                  <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
+                  <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
                     {lines}
                   </TalkBackBody>
                 </View>
@@ -250,11 +250,11 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
           }
           return (
             <WishlistSwipe release={release} width={width}>
-              <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={row}>
+              <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={RELEASE_ROW}>
                 <RowLight release={release} rule={rule} />
                 <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }, lit]} />
                 {art}
-                <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={body}>
+                <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
                   {lines}
                 </IosBody>
               </SpokenRow>
