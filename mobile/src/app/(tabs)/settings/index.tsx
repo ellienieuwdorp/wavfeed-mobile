@@ -1,5 +1,5 @@
 /**
- * Settings shows the Fan and Bandcamp status together. Only a connected Fan can keep up while closed or sign out.
+ * Settings shows the Fan and Bandcamp status together. Only a connected Fan can enable background updates or sign out.
  * Sharing stays available after sign-out in builds that can send. Removing the store also clears cached images.
  */
 import { Image } from 'expo-image';

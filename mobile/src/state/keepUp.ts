@@ -1,6 +1,6 @@
 /**
- * Keeping up while wavfeed is closed: the switch in `kv`, which "Remove everything gathered" takes with the store, when
- * wakes are wanted, and what a wake runs. Before an answer iOS keeps up, and Android waits for a yes (`KeepUpAsk`).
+ * Background updates use the switch stored in `kv` until local history is deleted. iOS defaults to on.
+ * Android waits for an explicit yes after sign-in or in Settings (ADR-0029).
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { Platform } from 'react-native';

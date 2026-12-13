@@ -1,4 +1,4 @@
-/** Settings' switch for keeping up while wavfeed is closed, with what the phone's own settings allow read afresh on every return. On Android it is a tile of its group. */
+/** Settings' background updates switch, with what the phone's own settings allow read afresh on every return. On Android it is a tile of its group. */
 import { openSettings } from 'expo-linking';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -8,14 +8,14 @@ import { copy } from '@/copy';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { wakesAllowed } from '@/state/wakes';
 
-import { useKeepUpAsk } from './KeepUpAsk';
+import { KeepUpAsk } from './KeepUpAsk';
 import { Cell, Group, GroupFoot, SwitchCell } from './SettingsList';
 
 const s = copy.settings;
 
 export function KeepUpSwitch() {
-  const { on, setOn } = useKeepUp();
-  const { dialog, ask } = useKeepUpAsk(setOn);
+  const { answer, on, setOn } = useKeepUp();
+  const [asking, setAsking] = useState(false);
   const [allowed, setAllowed] = useState(true);
   useFocusEffect(
     useCallback(() => {
@@ -27,13 +27,26 @@ export function KeepUpSwitch() {
       return () => change.remove();
     }, []),
   );
+  if (answer === undefined) return null;
   const blocked = on && !allowed;
   if (Platform.OS === 'android') {
     // Play wants its disclosure straight before every yes.
     return (
       <>
-        <SwitchCell title={s.keepUp} sub={s.keepUpFoot} value={on} onChange={(next) => (next ? ask() : setOn(false))} />
-        {dialog}
+        <SwitchCell
+          title={s.keepUp}
+          sub={s.keepUpFoot}
+          value={on}
+          onChange={(next) => (next ? setAsking(true) : setOn(false))}
+        />
+        {asking ? (
+          <KeepUpAsk
+            onAnswer={(accepted) => {
+              setAsking(false);
+              if (accepted) setOn(true);
+            }}
+          />
+        ) : null}
       </>
     );
   }

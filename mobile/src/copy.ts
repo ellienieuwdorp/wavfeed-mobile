@@ -24,8 +24,6 @@ const thisDevice = ios ? 'this iPhone' : 'this phone';
 const ThisDevice = ios ? 'This iPhone' : 'This phone';
 const store = ios ? 'TestFlight' : 'Google Play';
 
-const KEEPING_UP = 'wavfeed fetches new releases from your Bandcamp feed, also when the app is closed or not in use.';
-
 /** A no-break space before the dot, so a wrapped line never starts with it; a screen reader reads it as a space. */
 export const sep = '\u00a0· ';
 
@@ -474,8 +472,8 @@ export const copy = {
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
-    keepUp: 'Keep up while closed',
-    keepUpFoot: ios ? '' : 'Checks your Bandcamp feed for new releases while wavfeed is closed.',
+    keepUp: 'Background updates',
+    keepUpFoot: 'Check for new releases even when wavfeed is closed.',
     /** iOS greys out wavfeed's own switch while the phone's is off or Low Power Mode is on. */
     refreshOff: 'Background App Refresh is off. If its switch for wavfeed is greyed out, check the one under General, and Low Power Mode.',
     openSettings: 'Open the Settings app',
@@ -511,9 +509,9 @@ export const copy = {
   },
   /** Android's ask, once by itself and again when the switch is turned on (Play's disclosure for data fetched in the background). */
   keepUpAsk: {
-    title: 'Keep up while wavfeed is closed?',
-    body: KEEPING_UP,
-    yes: 'Yes',
+    title: 'Turn on background updates?',
+    body: 'Even when the app is closed, wavfeed can check your Bandcamp feed, wishlist and the pages you follow for new releases. This data stays on your phone.',
+    yes: 'Turn on',
     no: 'Not now',
   },
   /** The one-time ask after a sign-in, in Ellie's own voice; nothing is sent before its yes, and the no is never sent. */

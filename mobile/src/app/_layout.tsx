@@ -16,7 +16,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { AppFailed } from '@/components/Failed';
 import { FirstRunAsk } from '@/components/FirstRunAsk';
-import { KeepUpAsk } from '@/components/KeepUpAsk';
 import { NoticeProvider } from '@/components/noticeState';
 import { LaunchCover } from '@/components/player/launchCover';
 import { PlayerProvider } from '@/components/player/playerState';
@@ -90,10 +89,9 @@ export default function RootLayout() {
           <SampleGate>
             <SharingProvider>
               <GatherSchedule />
-              <FirstRunAsk />
               <ScreenTally />
               <KeepUpProvider>
-                <KeepUpAsk />
+                <FirstRunAsk />
                 <PlayerProvider>
                   <NoticeProvider>
                     <StatusBar style={dark ? 'light' : 'dark'} />

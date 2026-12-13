@@ -66,7 +66,11 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
 - Expo Go on Android has no lock screen service, so a play there warns where
   the dev build does not. The emulator lags its input while Gradle builds.
 
-## Keeping up while closed
+## Background updates
+
+iOS defaults to on. Android asks after sign-in, before the optional usage
+question. The first history walk runs in the foreground on both platforms.
+Background updates can start once it finishes.
 
 `src/entry.ts` registers the wake handler before expo-router loads, since a
 wake starts the JavaScript with no screen. On Android WorkManager wakes it
