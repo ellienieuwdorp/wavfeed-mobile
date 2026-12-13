@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppBarTitle, useAppBarAtRest } from '@/components/AppBar';
 import { WideButton } from '@/components/WideButton';
 import { copy, FEEDBACK_ADDRESS } from '@/copy';
+import { endLaunch } from '@/lib/launch';
 import type { Screen } from '@/tally/catalogue';
 import { feedbackFacts } from '@/tally/appFacts';
 import { buildErrorReport } from '@/tally/errorReport';
@@ -34,6 +35,9 @@ function FailedView({ title, body, place, children }: { title: string; body: str
   const { c, type, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const whole = place === 'whole';
+  useEffect(() => {
+    if (whole) endLaunch();
+  }, [whole]);
   const top = whole ? insets.top + 64 : place === 'tab' ? 0 : ios ? 16 : 24;
   return (
     <ScrollView
