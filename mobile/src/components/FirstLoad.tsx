@@ -16,7 +16,7 @@ import { rowText, useTokens } from '@/theme/tokens';
 
 import { awaitFirstLoad, type FirstLoadView } from './filter/FilterEase';
 import { CARD_ART, cardSurface, COVER, COVER_DATE, ModuleHead, SENTENCE } from './Curated';
-import { ART, GAP, MIN_HEIGHT, TRAILING, WEEK_AIR } from './ReleaseRow';
+import { ART, MIN_HEIGHT, RELEASE_ROW } from './ReleaseRow';
 import { Type } from './Type';
 import { WeekHead } from './WeekHead';
 
@@ -132,11 +132,9 @@ function FeedShape() {
 }
 
 function Row({ n }: { n: number }) {
-  const { type } = useTokens();
   const [title, credit] = widthsAt(n);
-  const top = n === 0 ? WEEK_AIR : 0;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', minHeight: MIN_HEIGHT + top, paddingTop: top, paddingLeft: type.gutter, paddingRight: TRAILING, gap: GAP }}>
+    <View style={RELEASE_ROW}>
       <Block {...ART} />
       <View style={{ flex: 1, gap: 2, paddingVertical: 6 }}>
         <Line width={title} style={rowText.title} />
