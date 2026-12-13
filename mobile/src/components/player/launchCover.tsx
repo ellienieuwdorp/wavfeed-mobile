@@ -22,17 +22,17 @@ const WINDOW_WIDTH = 120;
 const WINDOW_HEIGHT = 65;
 const ACCESSORY_FADE_MS = 280;
 const WINDOW_FOCUS_TIMEOUT_MS = 450;
-const TURN = Easing.bezier(0.42, 0, 0.58, 1);
-const RELEASE = Easing.bezier(0.38, 0, 0.13, 1);
-const DURATION = 650;
+const PULLBACK_MS = 135;
+const DURATION_MS = 550;
+const MIN_SCALE = 0.8;
+const PULLBACK = Easing.bezier(0.42, 0, 0.58, 1);
+const RELEASE = Easing.bezier(0.44, 0, 0.19, 1);
 
-// Keep the rebound inside the logo. Once the page shows, the blue only moves outwards.
-// Each reversal has zero velocity. Ease the final zoom in log space across screen sizes.
+// Both curves meet at rest. From there the W grows continuously in log space.
 function launchScale(ms: number, target: number): number {
-  if (ms < 135) return 1 - 0.2 * TURN(ms / 135);
-  if (ms < 250) return 0.8 + 0.43 * TURN((ms - 135) / 115);
-  if (ms < 320) return 1.23 - 0.13 * TURN((ms - 250) / 70);
-  return 1.1 * (target / 1.1) ** RELEASE((ms - 320) / (DURATION - 320));
+  if (ms < PULLBACK_MS) return 1 - (1 - MIN_SCALE) * PULLBACK(ms / PULLBACK_MS);
+  const t = (ms - PULLBACK_MS) / (DURATION_MS - PULLBACK_MS);
+  return MIN_SCALE * (target / MIN_SCALE) ** RELEASE(t);
 }
 
 const { subscribe, notify } = listeners();
@@ -93,8 +93,8 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     }
     // Send one continuous curve to the native driver, including the pullback.
     const animation = Animated.timing(scale, {
-      toValue: target, delay, duration: DURATION, useNativeDriver: true,
-      easing: (t) => (launchScale(t * DURATION, target) - 1) / (target - 1),
+      toValue: target, delay, duration: DURATION_MS, useNativeDriver: true,
+      easing: (t) => (launchScale(t * DURATION_MS, target) - 1) / (target - 1),
     });
     const start = () => {
       animation.start(({ finished }) => {
