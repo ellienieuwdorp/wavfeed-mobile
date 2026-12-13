@@ -111,7 +111,7 @@ test('overlapping digests merge at the event time, with one union and including 
 test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releases out', () => {
   process.env.TZ = 'Asia/Tokyo';
   const saturday = new Date(2027, 1, 6, 9, 30);
-  const event = first({ ...friday, fridayMinute: 600 }, [
+  const event = first({ ...friday, fridayDay: 6, fridayMinute: 600 }, [
     release, { ...release, key: 'a:2', day: '2027-02-06', releasedAt: saturday.getTime() },
   ], saturday.getTime(), saturday);
   assert.equal(event.at, new Date(2027, 1, 6, 10).getTime());

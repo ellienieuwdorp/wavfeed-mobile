@@ -9,6 +9,7 @@ export type Preferences = {
   readonly weekday: number;
   readonly minute: number;
   readonly friday: boolean;
+  readonly fridayDay?: number;
   readonly fridayMinute: number | null;
   readonly since: number;
   readonly fridaySince?: number;

@@ -95,7 +95,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
         await part('pages')?.setPage?.('42', 'full');
       } else {
         part('controls')?.change({ frequency: 'weekly', weekday: 2, minute: 480 });
-        part('controls')?.change({ friday: true, fridayMinute: 840 });
+        part('controls')?.change({ friday: true, fridayDay: 6, fridayMinute: 840 });
         if (action === 'clear') part('controls')?.change({ frequency: 'off', friday: false });
         if (action === 'pause') part('press')?.onPress?.();
       }
@@ -118,7 +118,8 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       assert.equal(saved[0].frequency, 'off');
     } else if (confirm) {
       const first = saved[0];
-      assert.deepEqual([first?.frequency, first?.weekday, first?.minute, first?.friday, first?.fridayMinute], ['weekly', 2, 480, true, 840]);
+      assert.equal(first?.fridayDay, 6);
+      assert.deepEqual([first.frequency, first.weekday, first.minute, first.friday, first.fridayMinute], ['weekly', 2, 480, true, 840]);
     }
   }
 });

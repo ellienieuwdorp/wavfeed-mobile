@@ -54,7 +54,7 @@ export function changed(old: Selection, patch: Partial<Preferences>, now: number
   const next = { ...before, ...patch };
   const resumed = before.paused && !next.paused;
   const reset = resumed || next.frequency !== before.frequency || next.minute !== before.minute || next.weekday !== before.weekday;
-  const fridaySince = next.friday && (resumed || !before.friday || next.fridayMinute !== before.fridayMinute)
+  const fridaySince = next.friday && (resumed || !before.friday || next.fridayDay !== before.fridayDay || next.fridayMinute !== before.fridayMinute)
     ? now : before.fridaySince ?? 0;
   const since = reset || !before.since ? now : before.since;
   const watches = patch.wishlist === 'off' ? {} : next.watches;

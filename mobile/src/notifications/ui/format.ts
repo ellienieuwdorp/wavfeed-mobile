@@ -18,5 +18,8 @@ export function useCalendar() {
   const calendar = useCalendars().at(0);
   const hours24 = calendar?.uses24hourClock ?? !new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hour12;
   const first = (calendar?.firstWeekday ?? 2) - 1;
-  return { hours24, first, timeLabel: (minute: number) => clock(minute, locale, hours24) };
+  const hourLabel = (hour: number) => new Date(2024, 0, 1, hour).toLocaleTimeString(locale, {
+    hour: hours24 ? '2-digit' : 'numeric', hourCycle: hours24 ? 'h23' : 'h12',
+  });
+  return { hours24, first, hourLabel, timeLabel: (minute: number) => clock(minute, locale, hours24) };
 }

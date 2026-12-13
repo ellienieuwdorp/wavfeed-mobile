@@ -1,6 +1,6 @@
 /** Local wall-clock cutoffs and the announced Pacific windows for Bandcamp Friday (ADR-0031). */
 import { addDays } from '@/lib/dates';
-import { DAY_MS } from '@/lib/time';
+import { DAY_MS, MINUTE_MS } from '@/lib/time';
 
 import type { Preferences } from './types';
 
@@ -31,36 +31,50 @@ export function afterQuietHours(now: Date): Date {
   return now;
 }
 
-function slots(start: number, after: number, minutes: readonly number[]) {
-  const first = new Date(start);
-  return [first, addDays(first, 1)].flatMap((date) =>
-    minutes.map((minute) => ({ minute, at: atMinute(date, minute) })),
-  ).filter(({ at }) => at.getTime() >= start && at.getTime() < start + DAY_MS && at.getTime() > after);
+export type FridayWindow = { day: number; date: Date; first: number; last: number };
+
+function wallMinute(date: Date) {
+  return date.getHours() * 60 + date.getMinutes();
 }
 
-export function fridayOptions(now: Date, event?: string | null): readonly { minute: number; at: Date }[] {
-  for (const { start, day } of fridays) {
-    if (event && day !== event) continue;
-    if (start + DAY_MS <= now.getTime()) continue;
-    const options = slots(start, now.getTime(), presets);
-    if (options.length) return options;
-  }
-  return [];
+// Split at local midnight. The closing minute belongs to the next Pacific day.
+function windows(start: number): FridayWindow[] {
+  const beginning = new Date(start);
+  const end = new Date(start + DAY_MS - 1);
+  const dates = beginning.getDay() === end.getDay() ? [beginning] : [beginning, end];
+  return dates.map((date) => ({
+    date, day: date.getDay(),
+    first: date === beginning ? wallMinute(beginning) : 0,
+    last: date.getDay() === end.getDay() ? wallMinute(end) : 1439,
+  }));
 }
 
-function events(minute: number, alternate: number | null, since: number) {
+export function suggestedMinute(range: FridayWindow) {
+  return presets.find((minute) => minute >= range.first && minute <= range.last) ?? range.first;
+}
+
+// Re-evaluate the saved weekday in each window after travel or a seasonal offset change.
+// If the requested weekday disappears, fall back to Friday. Never infer Saturday from the hour.
+function events(prefs: Preferences, since: number) {
   return fridays.flatMap(({ start, day }) => {
-    // Resolve against opt-in, not each wake. An explicit clock time can land on the adjacent local day.
-    const preferred = slots(start, since, [alternate ?? minute])[0];
-    const at = alternate !== null || preferred?.at.getDay() === 5
-      ? preferred?.at
-      : slots(start, since, presets)[0]?.at ?? preferred?.at;
-    return at ? [{ day, at }] : [];
+    const ranges = windows(start);
+    const range = ranges.find((r) => r.day === (prefs.fridayDay ?? 5)) ?? ranges.find((r) => r.day === 5);
+    if (!range) return [];
+    let minute = prefs.fridayMinute;
+    if (minute === null) {
+      // Only a new opt-in can move the default to a later slot. A wake cannot reschedule a delivered event.
+      const first = Math.max(range.first, Math.floor((since - atMinute(range.date, 0).getTime()) / MINUTE_MS) + 1);
+      if (first > range.last) return [];
+      minute = suggestedMinute({ ...range, first });
+    }
+    const at = atMinute(range.date, Math.min(range.last, Math.max(range.first, minute)));
+    return at.getTime() > since && at.getTime() >= start && at.getTime() < start + DAY_MS ? [{ day, at, ranges }] : [];
   });
 }
 
-export function nextFriday(now: Date, minute: number, alternate: number | null): Date | null {
-  return events(minute, alternate, now.getTime())[0]?.at ?? null;
+export function fridayChoices(now: Date, p: Preferences) {
+  const since = (p.friday && p.fridaySince) || now.getTime();
+  return events(p, since).find(({ at }) => at > now);
 }
 
 function localDay(date: Date) {
@@ -72,7 +86,7 @@ type Cutoff = { id: string; at: number; from: number | null; friday: string | nu
 export function roundupTimes(prefs: Preferences, now: Date): readonly Cutoff[] {
   const cutoffs: Cutoff[] = [];
   const since = prefs.fridaySince ?? prefs.since;
-  const dates = prefs.friday ? events(600, prefs.fridayMinute, since) : [];
+  const dates = prefs.friday ? events(prefs, since) : [];
   if (prefs.frequency !== 'off') {
     const step = prefs.frequency === 'daily' ? 1 : 7;
     // A weekly Friday belongs to the named event even when its local delivery falls on Saturday.

@@ -9,14 +9,13 @@ import { Type } from '@/components/Type';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import type { Preferences } from '../types';
-import { fridayChoices } from './choices';
 import { useCalendar } from './format';
 import { timeValue, weekday, words } from './copy';
 
 const ios = Platform.OS === 'ios';
 type Schedule = { p: Preferences; change: (patch: Partial<Preferences>) => void };
 
-function Time({ label, localDay, minute, choose }: { label: string; localDay?: string; minute: number; choose: (value: number) => void }) {
+function Time({ label, minute, choose }: { label: string; minute: number; choose: (value: number) => void }) {
   const { c, dark } = useTokens();
   const [open, setOpen] = useState(false);
   const { hours24, timeLabel } = useCalendar();
@@ -28,7 +27,6 @@ function Time({ label, localDay, minute, choose }: { label: string; localDay?: s
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: ios ? 40 : 48 }}>
       <Type style={{ flex: 1, color: c.ink, fontSize: 16 }}>{label}</Type>
-      {localDay ? <Type style={{ color: c.sub, fontSize: 15 }}>{localDay}</Type> : null}
       {ios ? (
         <DateTimePicker mode="time" display="compact" value={value} onValueChange={(_, date) => save(date)}
           accessibilityLabel={label} themeVariant={dark ? 'dark' : 'light'} accentColor={c.accentText} />
@@ -85,37 +83,6 @@ export function Roundup({ p, frequency, change }: Schedule & { frequency: 'weekl
         })}
       </View>
       <Time label={daily ? words.everyDay : words.every(weekday(p.weekday))} minute={p.minute} choose={(minute) => change({ minute })} />
-    </>
-  );
-}
-
-export function Friday({ p, now, change }: Schedule & { now: Date }) {
-  const { c } = useTokens();
-  const { timeLabel } = useCalendar();
-  const { at, options } = fridayChoices(now, p);
-  if (!at) return <Type style={{ color: c.sub }}>{words.waiting}</Type>;
-  const spansDays = options.some((slot) => slot.at.getDay() !== at.getDay());
-  return (
-    <>
-      <Time label={words.everyFriday} localDay={at.getDay() === 5 ? undefined : weekday(at.getDay())}
-        minute={at.getHours() * 60 + at.getMinutes()} choose={(fridayMinute) => change({ fridayMinute })} />
-      {spansDays ? <View style={{ flexDirection: 'row', gap: 6 }}>
-        {options.map((slot) => {
-          const chosen = at.getTime() === slot.at.getTime();
-          return (
-            <Pressable key={slot.minute} accessibilityRole="button" accessibilityState={{ selected: chosen }}
-              onPress={() => change({ fridayMinute: slot.minute })} android_ripple={ripple(c.track)}
-              style={({ pressed }) => ({
-                flex: 1, minHeight: ios ? 44 : 48, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed),
-                borderRadius: 16, backgroundColor: chosen ? c.tint : c.track, overflow: 'hidden',
-              })}>
-              <Type style={{ color: chosen ? c.accentText : c.ink, fontSize: 15, textAlign: 'center' }}>
-                {slot.at.toLocaleDateString(undefined, { weekday: 'short' })}{' '}{timeLabel(slot.minute)}
-              </Type>
-            </Pressable>
-          );
-        })}
-      </View> : null}
     </>
   );
 }

@@ -35,6 +35,11 @@ export const words = {
   every: (day: string) => `Every ${day}`,
   everyDay: 'Every day',
   everyFriday: 'Every Bandcamp Friday',
+  hour: 'Hour',
+  minute: 'Minute',
+  timing: 'Reminder time',
+  dismiss: 'Cancel',
+  setTime: (day: string, time: string) => `Set for ${day} at ${time}`,
   friday: 'Bandcamp Friday',
   waiting: 'No upcoming Bandcamp Friday dates are listed yet.',
   pages: 'Pages you follow',
@@ -58,6 +63,6 @@ export function timeValue(minute: number) {
   return new Date(2024, 0, 1, 0, minute);
 }
 
-export function weekday(day: number, width: 'long' | 'narrow' = 'long') {
+export function weekday(day: number, width: 'long' | 'narrow' | 'short' = 'long') {
   return new Date(2024, 0, 7 + day).toLocaleDateString(undefined, { weekday: width });
 }
