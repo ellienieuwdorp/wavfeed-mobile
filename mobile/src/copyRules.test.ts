@@ -72,6 +72,7 @@ test('the first screen and Settings keep the facts that matter for trust, in the
   assert.match(s.removeAllBody(true), /you stay signed in/);
   assert.doesNotMatch(s.removeAllBody(false), /stay signed in/);
   assert.match(copy.welcome.title, /^Discover new music from pages you follow/);
+  assert.match(copy.welcome.sub, /^Explore releases/);
   assert.doesNotMatch(Object.values(copy.welcome).join(' '), /labels you follow|mobile data/i);
   assert.match(copy.demo.foot, /sample/);
   for (const text of [...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.connect.again, copy.demo.foot]) {
