@@ -20,10 +20,20 @@ const WINDOW = require('../../../assets/images/launch-window.png');
 const CREST_Y = (448 - 510) / 11.2;
 const WINDOW_WIDTH = 120;
 const WINDOW_HEIGHT = 65;
-const PULLBACK = -0.04;
 const ACCESSORY_FADE_MS = 280;
 const WINDOW_FOCUS_TIMEOUT_MS = 450;
-const STOPS = Array.from({ length: 33 }, (_, i) => i / 32);
+const TURN = Easing.bezier(0.42, 0, 0.58, 1);
+const RELEASE = Easing.bezier(0.38, 0, 0.13, 1);
+const DURATION = 650;
+
+// Keep the rebound inside the logo. Once the page shows, the blue only moves outwards.
+// Each reversal has zero velocity. Ease the final zoom in log space across screen sizes.
+function launchScale(ms: number, target: number): number {
+  if (ms < 135) return 1 - 0.2 * TURN(ms / 135);
+  if (ms < 250) return 0.8 + 0.43 * TURN((ms - 135) / 115);
+  if (ms < 320) return 1.23 - 0.13 * TURN((ms - 250) / 70);
+  return 1.1 * (target / 1.1) ** RELEASE((ms - 320) / (DURATION - 320));
+}
 
 const { subscribe, notify } = listeners();
 let accessorySized = false;
@@ -57,7 +67,9 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   const [displayed, setDisplayed] = useState(false);
   const [laidOut, setLaidOut] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
-  const [progress] = useState(() => new Animated.Value(0));
+  const [scale] = useState(() => new Animated.Value(1));
+  // The disc inside the crest must clear every corner before removing the cover.
+  const target = Math.hypot(width, height + 2 * Math.abs(CREST_Y)) / 8;
   const sized = useSyncExternalStore(subscribe, () => accessorySized);
   const reduce = useReduceMotion();
 
@@ -79,14 +91,11 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       const timer = setTimeout(() => setGone(true), delay);
       return () => clearTimeout(timer);
     }
-    const animation = Animated.sequence([
-      Animated.timing(progress, {
-        toValue: PULLBACK, delay, duration: 150, easing: Easing.inOut((t) => Easing.quad(t)), useNativeDriver: true,
-      }),
-      Animated.spring(progress, {
-        toValue: 1, stiffness: 34, damping: 6.8, mass: 1, overshootClamping: true, useNativeDriver: true,
-      }),
-    ]);
+    // Send one continuous curve to the native driver, including the pullback.
+    const animation = Animated.timing(scale, {
+      toValue: target, delay, duration: DURATION, useNativeDriver: true,
+      easing: (t) => (launchScale(t * DURATION, target) - 1) / (target - 1),
+    });
     const start = () => {
       animation.start(({ finished }) => {
         if (finished) setGone(true);
@@ -110,15 +119,11 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     }
     start();
     return () => animation.stop();
-  }, [gone, progress, ready, reduce, timedOut, waitForPlayer, waiting]);
+  }, [gone, ready, reduce, scale, target, timedOut, waitForPlayer, waiting]);
 
   if (gone) return children;
   if (timedOut && !ready) return null;
-  // The disc inside the crest must clear every corner before removing the cover.
-  // Interpolating zoom stops keeps the spring perceptible even at phone-to-tablet scales.
   const extent = Math.ceil(Math.max(width, height) * 0.65);
-  const target = Math.hypot(width, height + 2 * Math.abs(CREST_Y)) / 8;
-  const scale = progress.interpolate({ inputRange: [PULLBACK, ...STOPS], outputRange: [0.82, ...STOPS.map((t) => target ** t)] });
   // Mount the backing in the page colour so hiding the splash never races a colour change.
   const opening = scale.interpolate({ inputRange: [2, 9], outputRange: [0, width / 2 + 1], extrapolate: 'clamp' });
   return (
