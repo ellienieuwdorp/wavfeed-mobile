@@ -1,14 +1,16 @@
 /** A first sign-in edits a private draft. Settings applies each change to the signed-in Fan immediately (ADR-0031). */
+import { applicationId } from 'expo-application';
 import { openSettings } from 'expo-linking';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph } from '@/components/Glyph';
 import { Group, GroupFoot, GroupHead } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
+import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
 import { copy } from '@/copy';
 import { closeSheet } from '@/lib/sheet';
@@ -44,6 +46,21 @@ function Header({ pages }: { pages: boolean }) {
   );
 }
 
+async function notificationSettings() {
+  // UIApplication.openNotificationSettingsURLString on iOS 15.4 and later.
+  if (ios) {
+    await Linking.openURL('app-settings:notifications').catch(() => openSettings());
+    return;
+  }
+  if (Platform.OS === 'android' && Number(Platform.Version) >= 26 && applicationId) {
+    await Linking.sendIntent('android.settings.APP_NOTIFICATION_SETTINGS', [
+      { key: 'android.provider.extra.APP_PACKAGE', value: applicationId },
+    ]).catch(() => openSettings());
+    return;
+  }
+  await openSettings();
+}
+
 function Permission() {
   const { permission, request, preferences } = useNotifications();
   const [failed, setFailed] = useState(false);
@@ -51,13 +68,14 @@ function Permission() {
   if (permission === 'unavailable') return <GroupFoot text={words.unavailable} />;
   const denied = permission === 'denied';
   if (!denied && !selected(preferences)) return null;
+  const blocked = ios && parseInt(String(Platform.Version), 10) >= 18 ? words.blockedIos : words.blocked;
   const recover = () => {
     setFailed(false);
-    void (denied ? openSettings() : request()).catch(() => setFailed(true));
+    void (denied ? notificationSettings() : request()).catch(() => setFailed(true));
   };
   return (
     <>
-      {denied ? <GroupFoot text={words.blocked} /> : null}
+      {denied ? <GroupFoot text={selected(preferences) ? blocked : words.denied} /> : null}
       <View style={{ marginHorizontal: 16, marginTop: 10 }}>
         <WideButton kind="tonal" label={denied ? copy.settings.openSettings : words.request} onPress={recover} />
       </View>
@@ -70,6 +88,14 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const now = useNow();
+  const scroll = useRef<ScrollViewInstance>(null);
+  const offset = useRef(0);
+  const show = (edge: number, animated: boolean) => {
+    scroll.current?.measureInWindow((_, top, __, height) => {
+      const by = edge + 16 - top - height;
+      if (by > 0) scroll.current?.scrollTo({ y: offset.current + by, animated });
+    });
+  };
   const background = useKeepUp().on;
   const { loaded, permission, preferences, update } = useNotifications();
   const [draft, setDraft] = useState(NO_REMINDERS);
@@ -97,7 +123,7 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
       fail(error);
     });
   };
-  const bottom = insets.bottom + 28;
+  const bottom = insets.bottom + (setup ? 20 : 28);
   const blocked = permission === 'unavailable' || permission === 'denied';
   return (
     <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: insets.top }}>
@@ -106,45 +132,42 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
       {!setup && !loaded ? <ActivityIndicator /> : pages ? (
         <Pages bottom={bottom} permission={<Permission />} />
       ) : (
-        <ScrollView contentContainerStyle={{ width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingBottom: bottom }}>
-          {setup ? (
-            <View style={{ alignItems: 'center', justifyContent: 'center', paddingTop: 32, paddingBottom: 28, gap: 18, flexGrow: 1 }}>
-              <View style={{ backgroundColor: c.tint, width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' }}>
-                <Glyph name="bellOn" size={36} colour={c.accentText} />
+        <>
+          <ScrollView ref={scroll} style={{ flex: 1 }} onScroll={(e) => { offset.current = e.nativeEvent.contentOffset.y; }}
+            scrollEventThrottle={16} contentContainerStyle={{ width: '100%', maxWidth: setup ? 520 : 560, alignSelf: 'center', paddingBottom: setup ? 16 : bottom }}>
+            {setup ? (
+              <View style={{ paddingHorizontal: 24, paddingTop: 32, paddingBottom: ios ? 14 : 20 }}>
+                <WelcomeHeading title={words.title} sub={words.intro} />
               </View>
-              <Type accessibilityRole="header" scale="head"
-                style={{ paddingHorizontal: 20, fontSize: ios ? 34 : 32, textAlign: 'center', letterSpacing: -0.5, fontWeight: ios ? '700' : '500', color: c.ink }}>
-                {words.title}
-              </Type>
+            ) : <Permission />}
+            <View pointerEvents={busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={saved}
+              importantForAccessibility={saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: saved ? 0.6 : 1 }}>
+              <Controls show={show} p={p} now={now} change={change} />
             </View>
-          ) : <Permission />}
-          <View pointerEvents={busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={saved}
-            importantForAccessibility={saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: saved ? 0.6 : 1 }}>
-            <Controls p={p} now={now} change={change} />
-          </View>
-          {!setup ? (
-            <>
-              <GroupHead label={words.pages} />
-              <Group>
-                <Row title={words.select} detail={words.count(Object.keys(p.pages).length)} onPress={() => router.push('/notifications?pages=1')} />
-              </Group>
-              <GroupFoot text={words.pageHelp} />
-              {!background && selected(p) ? <GroupFoot text={words.background} /> : null}
-            </>
-          ) : (
-            <View style={{ flexGrow: 1, justifyContent: 'flex-end', paddingTop: 16 }}>
-              {enabled && loaded && blocked ? <GroupFoot text={permission === 'denied' ? words.denied : words.unavailable} /> : null}
-            </View>
-          )}
-          {failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
+            {!setup ? (
+              <>
+                <GroupHead label={words.pages} />
+                <Group>
+                  <Row title={words.select} detail={words.count(Object.keys(p.pages).length)} onPress={() => router.push('/notifications?pages=1')} />
+                </Group>
+                <GroupFoot text={words.pageHelp} />
+                {!background && selected(p) ? <GroupFoot text={words.background} /> : null}
+              </>
+            ) : null}
+            {!setup && failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
+          </ScrollView>
           {setup ? (
-            <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
+            <View style={{ alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: 12, paddingBottom: bottom }}>
+              {enabled && loaded && blocked ? (
+                <Type style={{ fontSize: 15, color: c.sub, marginBottom: 10 }}>{permission === 'denied' ? words.denied : words.unavailable}</Type>
+              ) : null}
+              {failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingBottom: 8 }}>{words[failure]}</Type> : null}
               <WideButton kind="filled" label={saved ? words.retry : blocked ? words.save : words.confirm}
                 busy={busy} disabled={!enabled || !loaded} onPress={confirm} />
               <WideButton kind="plain" label={saved ? words.continue : words.skip} disabled={busy} onPress={feed} />
             </View>
           ) : null}
-        </ScrollView>
+        </>
       )}
     </View>
   );

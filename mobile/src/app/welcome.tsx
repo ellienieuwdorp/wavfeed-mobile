@@ -1,5 +1,4 @@
 /** The first screen for an empty store. Sign-in and the Demo each open the tabs by writing a Fan (ADR-0020). */
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, ScrollView, View } from 'react-native';
@@ -7,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph, type GlyphName } from '@/components/Glyph';
 import { Type } from '@/components/Type';
+import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
 import { copy } from '@/copy';
 import { loadDemo } from '@/demo/demo';
@@ -16,10 +16,6 @@ import { connectHref } from '@/tally/actions';
 import { useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
-/** The bare W, tinted with the accent of the theme in force. */
-const MARK = require('../../assets/images/splash-icon.png');
-const MARK_WIDTH = 76;
-const MARK_HEIGHT = Math.round((MARK_WIDTH * 138) / 300);
 
 function Step({ icon, title, detail }: { icon: GlyphName; title: string; detail: string }) {
   const { c } = useTokens();
@@ -66,12 +62,8 @@ export default function Welcome() {
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 20 }}
     >
-      <Image source={MARK} tintColor={c.accent} accessible accessibilityLabel={w.mark} style={{ width: MARK_WIDTH, height: MARK_HEIGHT }} />
-      <View style={{ flexGrow: 1, paddingTop: 22, gap: 10 }}>
-        <Type accessibilityRole="header" scale="head" style={{ fontSize: ios ? 34 : 32, lineHeight: 39, fontWeight: ios ? '700' : '500', letterSpacing: -0.7, color: c.ink }}>
-          {w.title}
-        </Type>
-        <Type style={{ fontSize: 17, lineHeight: 24, color: c.sub }}>{w.sub}</Type>
+      <View style={{ flexGrow: 1 }}>
+        <WelcomeHeading title={w.title} sub={w.sub} />
       </View>
       <View style={{ flexGrow: 1.5, paddingTop: 40, paddingBottom: 36, gap: 28 }}>
         <Step icon="phone" title={w.account} detail={w.custody} />

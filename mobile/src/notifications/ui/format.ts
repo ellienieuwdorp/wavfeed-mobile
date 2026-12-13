@@ -1,7 +1,7 @@
 /** Use the iPhone's region override for the same clock as its native time picker. */
 import { Platform, Settings } from 'react-native';
 
-import { clock, occurrence } from './copy';
+import { clock } from './copy';
 
 function regionLocale() {
   if (Platform.OS !== 'ios') return;
@@ -14,4 +14,3 @@ function regionLocale() {
 
 const locale = regionLocale();
 export const timeLabel = (minute: number) => clock(minute, locale);
-export const nextLabel = (at: Date) => occurrence(at, locale);

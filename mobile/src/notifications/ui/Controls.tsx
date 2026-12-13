@@ -1,74 +1,100 @@
-/** A switch changes one subscription. Its adjacent schedule opens an editor without moving the other rows (ADR-0031). */
-import { useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+/** A switch reveals only its own controls. Measure at full width so larger text can grow the panel (ADR-0031). */
+import { useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import Animated, { Easing, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
-import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
+import { Segmented } from '@/components/Segmented';
 import { Type } from '@/components/Type';
+import { useReduceMotion } from '@/player/motion';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import type { Preferences } from '../types';
-import { fridayChoices } from './choices';
-import { nextLabel, timeLabel } from './format';
-import { weekday, words } from './copy';
-import { Editor, type Topic } from './Editor';
+import { Friday, Roundup } from './Schedule';
+import { words } from './copy';
 
 const ios = Platform.OS === 'ios';
+const ease = { duration: 260, easing: Easing.inOut(Easing.cubic) };
 
-export function Controls({ p, change, now }: { p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
+type Reveal = (bottom: number, animated: boolean) => void;
+
+function Topic({ title, detail, on, toggle, children, show }: {
+  show: Reveal;
+  title: string; detail: string; on: boolean; toggle: (value: boolean) => void; children: ReactNode;
+}) {
   const { c } = useTokens();
-  const [topic, edit] = useState<Topic | null>(null);
-  const { at } = fridayChoices(now, p);
-  const enabled = { wishlist: p.wishlist !== 'off', roundup: p.frequency !== 'off', friday: p.friday };
-  // Keep the last mode visible when toggling off and back on within this visit.
+  const [height, measure] = useState(0);
+  const reduce = useReduceMotion();
+  const reveal = useAnimatedStyle(() => {
+    const target = on ? height : 0;
+    return {
+      height: reduce ? target : withTiming(target, ease),
+      opacity: reduce ? Number(on) : withTiming(Number(on), ease),
+    };
+  });
+  const opening = useRef(false);
+  const select = (value: boolean) => {
+    opening.current = value;
+    toggle(value);
+  };
+  const control = <NativeSwitch label={title} value={on} onChange={select} />;
+  return (
+    <View style={{ backgroundColor: c.surface, borderRadius: ios ? 22 : 18, overflow: 'hidden' }}>
+      <Pressable accessible={!ios} accessibilityRole={ios ? undefined : 'switch'} accessibilityState={ios ? undefined : { checked: on, expanded: on }}
+        accessibilityLabel={ios ? undefined : title} accessibilityHint={ios ? undefined : detail} onPress={() => select(!on)} android_ripple={ripple(c.track)}
+        style={({ pressed }) => ({
+          flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: ios ? 13 : 15, gap: 12, opacity: pressedOpacity(pressed),
+        })}>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Type style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
+          <Type style={{ fontSize: ios ? 15 : 14, lineHeight: 20, color: c.sub }}>{detail}</Type>
+        </View>
+        {ios ? control : <View pointerEvents="none">{control}</View>}
+      </Pressable>
+      <Animated.View style={[{ overflow: 'hidden' }, reveal]} pointerEvents={on ? 'auto' : 'none'}
+        onLayout={(e) => {
+          if (!opening.current || !on || !height || e.nativeEvent.layout.height < height - 1) return;
+          opening.current = false;
+          if (typeof e.currentTarget !== 'number') e.currentTarget.measureInWindow((_, y, __, h) => show(y + h, !reduce));
+        }}
+        accessibilityElementsHidden={!on} importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}>
+        <View onLayout={(e) => measure(e.nativeEvent.layout.height)} style={{
+          position: 'absolute', top: 0, left: 16, right: 16, borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth,
+          paddingVertical: ios ? 8 : 10, gap: 6,
+        }}>
+          {children}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+export function Controls({ p, change, now, show }: { show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
+  const { c } = useTokens();
   const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('ask');
   const [lastFrequency, setLastFrequency] = useState<'weekly' | 'daily'>('weekly');
   const wishlist = p.wishlist === 'off' ? lastWishlist : p.wishlist;
   const frequency = p.frequency === 'off' ? lastFrequency : p.frequency;
-  const toggle = (key: Topic, on: boolean) => {
-    if (key === 'wishlist') {
-      setLastWishlist(wishlist);
-      change({ wishlist: on ? wishlist : 'off' });
-    } else if (key === 'roundup') {
-      setLastFrequency(frequency);
-      change({ frequency: on ? frequency : 'off' });
-    } else change({ friday: on });
-  };
-  const summary = {
-    wishlist: wishlist === 'always' ? words.always : words.ask,
-    roundup: `${frequency === 'daily' ? words.everyDay : words.every(weekday(p.weekday))} · ${timeLabel(p.minute)}`,
-    friday: at ? nextLabel(at) : words.waiting,
-  };
   return (
-    <View style={{ marginHorizontal: 16, marginTop: 12, gap: ios ? 12 : 4 }}>
-      {(['wishlist', 'roundup', 'friday'] as const).map((key) => {
-        const title = words[key];
-        const control = <NativeSwitch label={title} value={enabled[key]} onChange={(on) => toggle(key, on)} />;
-        return (
-          <View key={key} style={{
-            backgroundColor: c.surface, borderRadius: ios ? 22 : 18, overflow: 'hidden',
-            flexDirection: 'row', alignItems: 'center', paddingRight: 16,
-          }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={words.edit(title)} accessibilityValue={{ text: summary[key] }}
-              onPress={() => edit(key)} android_ripple={ripple(c.track)}
-              style={({ pressed }) => ({ flex: 1, paddingHorizontal: 18, paddingVertical: 17, gap: 6, opacity: pressedOpacity(pressed) })}>
-              <Type style={{ fontSize: ios ? 18 : 17, color: c.ink, fontWeight: ios ? '600' : '500' }}>{title}</Type>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <Type style={{ fontSize: 15, flexShrink: 1, color: c.accentText }}>{summary[key]}</Type>
-                <Glyph name="chevron" size={ios ? 12 : 17} colour={c.accentText} />
-              </View>
-            </Pressable>
-            {ios ? control : (
-              <Pressable accessibilityRole="switch" accessibilityState={{ checked: enabled[key] }} accessibilityLabel={title}
-                style={{ minHeight: 48, justifyContent: 'center' }} onPress={() => toggle(key, !enabled[key])}>
-                <View pointerEvents="none">{control}</View>
-              </Pressable>
-            )}
-          </View>
-        );
-      })}
-      {topic ? <Editor topic={topic} enabled={enabled[topic]} p={{ ...p, wishlist, frequency }} now={now}
-        save={(patch) => { change(patch); edit(null); }} close={() => edit(null)} /> : null}
+    <View style={{ marginHorizontal: 16, marginTop: 12, gap: ios ? 10 : 6 }}>
+      <Topic show={show} title={words.friday} detail={words.details.friday} on={p.friday} toggle={(friday) => change({ friday })}>
+        <Friday p={p} now={now} change={change} />
+      </Topic>
+      <Topic show={show} title={frequency === 'weekly' ? words.roundup : words.dailyRoundup} detail={words.details.roundup}
+        on={p.frequency !== 'off'} toggle={(on) => {
+          setLastFrequency(frequency);
+          change({ frequency: on ? frequency : 'off' });
+        }}>
+        <Roundup p={p} frequency={frequency} change={change} />
+      </Topic>
+      <Topic show={show} title={words.wishlist} detail={words.details.wishlist} on={p.wishlist !== 'off'} toggle={(on) => {
+        setLastWishlist(wishlist);
+        change({ wishlist: on ? wishlist : 'off' });
+      }}>
+        <Segmented value={wishlist} onChange={(value) => change({ wishlist: value })}
+          segments={[{ key: 'ask', label: words.ask }, { key: 'always', label: words.always }]} />
+        <Type style={{ fontSize: 14, lineHeight: 19, color: c.sub }}>{words.alwaysDetail}</Type>
+      </Topic>
     </View>
   );
 }

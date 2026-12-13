@@ -13,7 +13,7 @@ import { words } from './copy';
 import { offerSetup, takeSetup } from './firstRun';
 
 type Props = {
-  onPress?: () => void; children?: unknown; label?: string; kind?: string;
+  onPress?: () => void; disabled?: boolean; children?: unknown; label?: string; kind?: string;
   change: (patch: Partial<Preferences>) => void;
 };
 type Node = { type: string | ((props: Props) => Node | null); props: Props };
@@ -51,7 +51,7 @@ function mount(file: string, stubs: Record<string, unknown>) {
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
-  for (const action of ['empty', 'skip', 'confirm', 'retry']) {
+  for (const action of ['empty', 'skip', 'clear', 'confirm', 'denied', 'retry']) {
     const saved: Preferences[] = [];
     const exits: string[] = [];
     const render = mount('../../app/notifications.tsx', {
@@ -62,7 +62,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       '@/lib/useNow': { useNow: () => new Date() },
       '@/components/WideButton': { WideButton: 'button' },
       '@/notifications/context': { useNotifications: () => ({
-        loaded: true, permission: 'undetermined', update: async (p: Preferences) => {
+        loaded: true, permission: action === 'denied' ? 'denied' : 'undetermined', update: async (p: Preferences) => {
           saved.push(p);
           if (action === 'retry') throw new ScheduleError();
         },
@@ -73,14 +73,22 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       'expo-status-bar': {},
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
-    assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [words.confirm, words.skip]);
+    const primary = action === 'denied' ? words.save : words.confirm;
+    assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [primary, words.skip]);
+    assert.equal(part('button')?.disabled, true);
     if (action !== 'empty') {
-      part('controls')?.change({ frequency: 'weekly' });
-      assert.equal(part('button')?.label, words.confirm);
+      part('controls')?.change({ frequency: 'weekly', weekday: 2, minute: 480 });
+      part('controls')?.change({ friday: true, fridayMinute: 840 });
+      assert.equal(part('button')?.disabled, false);
+      if (action === 'clear') {
+        part('controls')?.change({ frequency: 'off', friday: false });
+        assert.equal(part('button')?.disabled, true);
+        part('button')?.onPress?.();
+      }
     }
     assert.equal(saved.length, 0);
-    const confirm = action === 'confirm' || action === 'retry';
-    render().find((n) => n.props.label === (confirm ? words.confirm : words.skip))?.props.onPress?.();
+    const confirm = action === 'confirm' || action === 'retry' || action === 'denied';
+    render().find((n) => n.props.label === (confirm ? primary : words.skip))?.props.onPress?.();
     await setImmediate();
     if (action === 'retry') {
       assert.deepEqual(exits, []);
@@ -89,7 +97,10 @@ test('only confirming a nonempty draft activates notifications and all exits rea
     }
     assert.deepEqual(exits, ['/']);
     assert.equal(saved.length, confirm ? 1 : 0);
-    if (action === 'confirm') assert.deepEqual([saved[0]?.frequency, saved[0]?.weekday, saved[0]?.minute], ['weekly', 5, 600]);
+    if (confirm) {
+      const first = saved[0];
+      assert.deepEqual([first?.frequency, first?.weekday, first?.minute, first?.friday, first?.fridayMinute], ['weekly', 2, 480, true, 840]);
+    }
   }
 });
 
