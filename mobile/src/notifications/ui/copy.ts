@@ -1,6 +1,7 @@
 /** Setup and the matching Settings controls (ADR-0031). */
 export const words = {
   title: 'Notifications',
+  wishlistCount: (count: number) => `${count} on your wishlist`,
   intro: 'Choose when you’d like to hear about new music. You can change this in Settings.',
   enable: 'Enable notifications',
   paused: 'Notifications are off in wavfeed Settings.',

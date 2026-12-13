@@ -9,13 +9,13 @@ import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 
-export function Row({ title, detail, onPress, trailing }: {
-  title: string; detail?: string; onPress: () => void; trailing?: ReactNode;
+export function Row({ title, detail, onPress, leading, trailing }: {
+  title: string; detail?: string; onPress: () => void; leading?: ReactNode; trailing?: ReactNode;
 }) {
   const { c } = useTokens();
   const end = trailing ?? <Glyph name="chevron" size={ios ? 14 : 22} colour={c.sub} />;
-  if (!ios) return <TileRow title={title} sub={detail} trailing={end} onPress={onPress} />;
-  return <Cell title={title} sub={detail && <Type style={{ ...TILE_SUB, color: c.sub }}>{detail}</Type>} trailing={end} onPress={onPress} />;
+  if (!ios) return <TileRow leading={leading} title={title} sub={detail} trailing={end} onPress={onPress} />;
+  return <Cell leading={leading} title={title} sub={detail && <Type style={{ ...TILE_SUB, color: c.sub }}>{detail}</Type>} trailing={end} onPress={onPress} />;
 }
 
 export function Options<K extends string | number>({ title, items, value, choose }: {

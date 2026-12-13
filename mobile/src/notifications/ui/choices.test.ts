@@ -3,10 +3,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { followingBandsFirstPage } from '../../../test/fixtures';
 import { testDb } from '../../../test/nodeDb';
 import { DEMO_FAN_ID } from '../../demo/fan';
+import { FOLLOWING_BANDS_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../../domain/endpoints';
 import { saveSignIn } from '../../state/signIn';
 import { IDENTITY_KEY, writeKv } from '../../store/kv';
+import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../store/projection';
+import { insertRawDocument } from '../../store/rawDocuments';
 import { selected, NO_REMINDERS as off } from '../types';
 import { summary } from './choices';
 import { clock, words } from './copy';
@@ -29,6 +33,50 @@ test('a fresh sign-in or Demo replacement offers setup once, never for a differe
     await signIn();
     assert.equal(await takeSetup(db, 7, active), false);
   }
+});
+
+test('the first follow batch and continuations populate the picker before a Sweep, including on upgrade', async (t) => {
+  const db = await testDb(t);
+  const at = '2026-10-10T12:00:00.000Z';
+  const follow = async (payload: unknown) => {
+    await insertRawDocument(db, { endpoint: FOLLOWING_BANDS_ENDPOINT, payload, fetchedAt: at });
+    assert.equal((await fold(db)).documentsFailed, 0);
+  };
+  await follow(followingBandsFirstPage([12, 14]));
+  assert.deepEqual((await followedPages(db)).map((row) => [row.name, row.imageId]), [['Band 12', 40118822], ['Band 14', 40118822]]);
+  await follow({ page: 2, followingBands: { followeers: [{ id: 21, name: 'Coda', image_id: null }], more_available: false } });
+  const items = [14, 21, 21, 99].map((band_id, i) => ({ band_id, item_type: 'album', item_id: 50 + i }));
+  await insertRawDocument(db, { endpoint: WISHLIST_ITEMS_ENDPOINT, fetchedAt: at, payload: {
+    snapshot_started_at: at, request: { older_than_token: `${Date.parse(at) / 1000}::a::` },
+    response: { items: [...items, items[0]], more_available: false },
+  } });
+  assert.equal((await fold(db)).documentsFailed, 0);
+  const ranked = await followedPages(db);
+  assert.deepEqual(ranked.map((row) => [row.name, row.imageId, row.wishlisted]), [
+    ['Coda', null, 2], ['Band 14', 40118822, 1], ['Band 12', 40118822, 0],
+  ]);
+  await writeKv(db, PROJECTION_VERSION_KEY, 12);
+  await db.execAsync('delete from pages');
+  assert.equal(await ensureProjectionVersion(db), true);
+  assert.deepEqual(await followedPages(db), ranked);
+});
+
+test('follow names supersede wishlist credits, preserve catalog names and accept later Page links', async (t) => {
+  const db = await testDb(t);
+  const at = '2026-10-10T12:00:00.000Z';
+  await db.execAsync(`
+    insert into pages(band_id, name, first_seen_at, last_seen_at, catalog_read_at) values
+      (3, 'Artist credit', '', '', null), (4, 'Catalog name', '', '', '2026-09-01');`);
+  await insertRawDocument(db, { endpoint: FOLLOWING_BANDS_ENDPOINT, payload: followingBandsFirstPage([3, 4, 5]), fetchedAt: at });
+  await fold(db);
+  const items = [{ band_id: 5, band_name: 'Other credit', band_url: 'https://label.bandcamp.com', item_type: 'album', item_id: 11, item_title: 'Music' }];
+  await insertRawDocument(db, { endpoint: WISHLIST_ITEMS_ENDPOINT, fetchedAt: at, payload: {
+    snapshot_started_at: at, response: { items, more_available: false },
+  } });
+  await fold(db);
+  assert.deepEqual((await followedPages(db)).map((row) => [row.name, row.url]), [
+    ['Band 5', 'https://label.bandcamp.com'], ['Band 3', null], ['Catalog name', null],
+  ]);
 });
 
 test('pick only followed Pages, retaining two labels with the same name and different IDs', async (t) => {

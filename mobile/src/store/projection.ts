@@ -51,9 +51,9 @@ export const REPLAY_STRETCH_MS = 1000;
 
 /**
  * Bumped with every parser fix so an older store replays every Raw Document (ADR-0004).
- * Version 12 distinguishes first catalog membership from an earlier wishlist or purchase read (ADR-0031).
+ * Version 13 restores Page names and images from the follow list (ADR-0031).
  */
-export const PROJECTION_VERSION = 12;
+export const PROJECTION_VERSION = 13;
 export const PROJECTION_VERSION_KEY = 'projectionVersion';
 /** Set in the transaction that empties the derived tables, cleared in the one that writes the version (ARCH-1). */
 export const PROJECTION_REBUILDING_KEY = 'projectionRebuildingTo';
@@ -181,8 +181,10 @@ const PAGE_SHARED_SET = `
   first_seen_at = min(pages.first_seen_at, excluded.first_seen_at),
   last_seen_at = max(pages.last_seen_at, excluded.last_seen_at)`;
 
-async function upsertPage(run: Run, page: ParsedPage, seenAt: string, source: Source): Promise<void> {
-  const set = source === 'catalog' ? PAGE_CATALOG_SET + PAGE_SHARED_SET : PAGE_SHARED_SET;
+async function upsertPage(run: Run, page: ParsedPage, seenAt: string, source: Source | 'follow'): Promise<void> {
+  const name = source === 'follow' ? 'name = case when pages.catalog_read_at is null then excluded.name else pages.name end,' : '';
+  const profile = source === 'catalog' ? PAGE_CATALOG_SET : 'url = coalesce(pages.url, excluded.url),';
+  const set = name + profile + PAGE_SHARED_SET;
   await run(`${PAGE_INSERT} ${set}`, [page.bandId, page.name, page.url, page.imageId, page.genreId, seenAt, seenAt]);
 }
 
@@ -634,6 +636,7 @@ async function projectFollowingBands({ db, run }: Folding, doc: RawDocument): Pr
     throw err;
   }
   const seenAt = iso(parsed.snapshotStartedAt) ?? doc.fetchedAt;
+  for (const page of parsed.pages) await upsertPage(run, page, seenAt, 'follow');
   for (const bandId of parsed.bandIds) {
     await run(
       `insert into follows (band_id, first_seen_at, last_seen_at) values (?, ?, ?)
@@ -648,7 +651,7 @@ async function projectFollowingBands({ db, run }: Folding, doc: RawDocument): Pr
     const swept = await run('delete from follows where last_seen_at < ?', [parsed.snapshotStartedAt.toISOString()]);
     removed = swept.changes;
   }
-  return result('projected', { followsUpserted: parsed.bandIds.length, followsRemoved: removed }, parsed.skipped);
+  return result('projected', { pagesUpserted: parsed.pages.length, followsUpserted: parsed.bandIds.length, followsRemoved: removed }, parsed.skipped);
 }
 
 /** A wishlist fills gaps. Its credit ranks below any release page's, and only a public read can confirm a sale. */
