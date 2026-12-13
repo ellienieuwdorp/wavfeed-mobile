@@ -61,3 +61,9 @@ export function largeTitleSize(fontScale: number): number {
   for (const [multiplier, size] of LARGE_TITLE) if (fontScale >= multiplier - 0.001) points = size;
   return Math.min(points, Math.round(LARGE_TITLE_BASE * SCALE_CAP.head));
 }
+
+/** Spend spare phone height on spacing. Give it back to the text at larger system sizes. */
+export function onboardingSpace(availableHeight: number, fontScale = 1) {
+  const available = availableHeight - 360 * Math.max(0, fontScale - 1);
+  return Math.round(Math.min(12, Math.max(0, (available - 580) / 22)));
+}

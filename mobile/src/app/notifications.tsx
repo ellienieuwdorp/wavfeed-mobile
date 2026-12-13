@@ -22,6 +22,7 @@ import { Pages } from '@/notifications/ui/Pages';
 import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { standingOf } from '@/state/standing';
+import { onboardingSpace } from '@/theme/textSize';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
@@ -97,8 +98,11 @@ function Screen({ setup }: { setup: boolean }) {
   };
   const background = useKeepUp().on;
   const { loaded, permission, preferences, update, request, setPage } = useNotifications();
-  const { height } = useWindowDimensions();
-  const spacing = Math.max(12, Math.min(32, (height - 660) / 8));
+  const { height, width, fontScale } = useWindowDimensions();
+  // On narrow phones the topic descriptions wrap beside the switches.
+  const wrapAllowance = Math.min(60, Math.max(0, 410 - width) * 3);
+  const space = setup ? onboardingSpace(height - insets.top - insets.bottom - wrapAllowance, fontScale) : 0;
+  const spacing = 14 + space * 1.5;
   const [pages, openPages] = useState(false);
   const [optedIn, optIn] = useState(false);
   const [draft, setDraft] = useState(NO_REMINDERS);
@@ -171,7 +175,7 @@ function Screen({ setup }: { setup: boolean }) {
             </View>
             <View pointerEvents={!enabled || busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={!enabled || saved}
               importantForAccessibility={!enabled || saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: enabled && !saved ? 1 : 0.78 }}>
-              <Controls spacing={setup ? Math.round(spacing / 3) : 0} show={show} p={p} now={now} change={change} choosePages={() => openPages(true)} />
+              <Controls space={space} show={show} p={p} now={now} change={change} choosePages={() => openPages(true)} />
             </View>
             {!setup && failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
           </ScrollView>

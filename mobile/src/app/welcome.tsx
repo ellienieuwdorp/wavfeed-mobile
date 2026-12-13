@@ -1,7 +1,7 @@
 /** The first screen for an empty store. Sign-in and the Demo each open the tabs by writing a Fan (ADR-0020). */
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import { Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph, type GlyphName } from '@/components/Glyph';
@@ -14,20 +14,22 @@ import { welcomeLaidOut, welcomeMarkDisplayed } from '@/lib/launch';
 import { useAppState } from '@/state/appState';
 import { loadGatherState } from '@/state/gatherSink';
 import { connectHref } from '@/tally/actions';
+import { onboardingSpace } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 
-function Step({ icon, title, detail }: { icon: GlyphName; title: string; detail: string }) {
+function Step({ space, icon, title, detail }: { space: number; icon: GlyphName; title: string; detail: string }) {
   const { c } = useTokens();
+  const badge = 36 + space;
   return (
-    <View accessible style={{ flexDirection: 'row', gap: 10 }}>
-      <View aria-hidden style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tint }}>
-        <Glyph name={icon} size={20} weight="medium" colour={c.accentText} />
+    <View accessible style={{ flexDirection: 'row', gap: 10 + space / 3 }}>
+      <View aria-hidden style={{ width: badge, height: badge, borderRadius: badge / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tint }}>
+        <Glyph name={icon} size={20 + space / 3} weight="medium" colour={c.accentText} />
       </View>
-      <View style={{ flex: 1, gap: 3 }}>
-        <Type scale="head" style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
-        <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{detail}</Type>
+      <View style={{ flex: 1, gap: 3 + space / 4 }}>
+        <Type scale="head" style={{ fontSize: (ios ? 17 : 16) + space / 12, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
+        <Type style={{ fontSize: 15 + space / 12, lineHeight: 21 + space / 6, color: c.sub }}>{detail}</Type>
       </View>
     </View>
   );
@@ -36,6 +38,8 @@ function Step({ icon, title, detail }: { icon: GlyphName; title: string; detail:
 export default function Welcome() {
   const { c } = useTokens();
   const insets = useSafeAreaInsets();
+  const { height, fontScale } = useWindowDimensions();
+  const space = onboardingSpace(height - insets.top - insets.bottom, fontScale);
   const app = useAppState();
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -62,15 +66,13 @@ export default function Welcome() {
     <ScrollView
       onLayout={welcomeLaidOut}
       style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 20 }}
+      contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 14 + space * 1.5, paddingBottom: insets.bottom + 12 + space * 2 / 3 }}
     >
-      <View style={{ flexGrow: 1 }}>
-        <WelcomeHeading title={w.title} sub={w.sub} onMarkDisplayed={welcomeMarkDisplayed} />
-      </View>
-      <View style={{ flexGrow: 1.5, paddingTop: 40, paddingBottom: 36, gap: 28 }}>
-        <Step icon="phone" title={w.account} detail={w.custody} />
-        <Step icon="mail" title={w.email} detail={w.confirm} />
-        <Step icon="history" title={w.history} detail={w.progress} />
+      <WelcomeHeading title={w.title} sub={w.sub} onMarkDisplayed={welcomeMarkDisplayed} />
+      <View style={{ flexGrow: 1, justifyContent: 'space-evenly', paddingVertical: 24 + space, gap: 16 }}>
+        <Step space={space} icon="phone" title={w.account} detail={w.custody} />
+        <Step space={space} icon="mail" title={w.email} detail={w.confirm} />
+        <Step space={space} icon="history" title={w.history} detail={w.progress} />
       </View>
       <View style={{ gap: 10 }}>
         <WideButton label={w.signIn} kind="filled" disabled={loading} onPress={() => router.push(connectHref('first_run'))} />
