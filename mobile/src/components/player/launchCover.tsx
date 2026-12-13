@@ -54,14 +54,15 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   const hasFan = useAppState().gather.identity !== null;
   const [waitForPlayer] = useState(() => hasFan && playerInAccessory());
   const [gone, setGone] = useState(launchFinished);
-  const [loaded, setLoaded] = useState(false);
+  const [displayed, setDisplayed] = useState(false);
   const [laidOut, setLaidOut] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const [progress] = useState(() => new Animated.Value(0));
   const sized = useSyncExternalStore(subscribe, () => accessorySized);
   const reduce = useReduceMotion();
 
-  const ready = loaded && laidOut;
+  // onLoad can precede the native image assignment. Keep the splash until the cutout is in place.
+  const ready = displayed && laidOut;
   const waiting = !ready || (waitForPlayer && !sized);
   useEffect(() => {
     if (gone || !waiting) return;
@@ -112,12 +113,13 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   }, [gone, progress, ready, reduce, timedOut, waitForPlayer, waiting]);
 
   if (gone) return children;
+  if (timedOut && !ready) return null;
   // The disc inside the crest must clear every corner before removing the cover.
   // Interpolating zoom stops keeps the spring perceptible even at phone-to-tablet scales.
   const extent = Math.ceil(Math.max(width, height) * 0.65);
   const target = Math.hypot(width, height + 2 * Math.abs(CREST_Y)) / 8;
   const scale = progress.interpolate({ inputRange: [PULLBACK, ...STOPS], outputRange: [0.82, ...STOPS.map((t) => target ** t)] });
-  // The page-coloured backing parts behind the cutout. The page itself stays still and fully opaque.
+  // Mount the backing in the page colour so hiding the splash never races a colour change.
   const opening = scale.interpolate({ inputRange: [2, 9], outputRange: [0, width / 2 + 1], extrapolate: 'clamp' });
   return (
     <View
@@ -130,7 +132,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
         <Animated.View
           key={side}
           style={{
-            position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: loaded ? c.bg : light.accent,
+            position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: c.bg,
             left: side < 0 ? 0 : width / 2 - 1, transform: [{ translateX: Animated.multiply(opening, side) }],
           }}
         />
@@ -143,7 +145,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
           transform: [{ translateY: CREST_Y }, { scale }],
         }}
       >
-        <Image source={WINDOW} allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onLoad={() => setLoaded(true)} />
+        <Image source={WINDOW} allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
       </Animated.View>
     </View>
   );
