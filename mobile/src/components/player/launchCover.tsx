@@ -8,7 +8,7 @@ import { endLaunch, holdLaunch, launchFinished } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
-import { light } from '@/theme/palette';
+import { light, useTokens } from '@/theme/tokens';
 
 import { playerInAccessory } from './MiniPlayer';
 
@@ -50,6 +50,7 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
 // A native dialog sits above every React view. Mount first-run questions only after the cover is gone.
 export function LaunchCover({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
+  const { c } = useTokens();
   const hasFan = useAppState().gather.identity !== null;
   const [waitForPlayer] = useState(() => hasFan && playerInAccessory());
   const [gone, setGone] = useState(launchFinished);
@@ -116,7 +117,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   const extent = Math.ceil(Math.max(width, height) * 0.65);
   const target = Math.hypot(width, height + 2 * Math.abs(CREST_Y)) / 8;
   const scale = progress.interpolate({ inputRange: [PULLBACK, ...STOPS], outputRange: [0.82, ...STOPS.map((t) => target ** t)] });
-  // The white backing parts behind the cutout. The page itself stays still and fully opaque.
+  // The page-coloured backing parts behind the cutout. The page itself stays still and fully opaque.
   const opening = scale.interpolate({ inputRange: [2, 9], outputRange: [0, width / 2 + 1], extrapolate: 'clamp' });
   return (
     <View
@@ -129,7 +130,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
         <Animated.View
           key={side}
           style={{
-            position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: loaded ? light.onAccent : light.accent,
+            position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: loaded ? c.bg : light.accent,
             left: side < 0 ? 0 : width / 2 - 1, transform: [{ translateX: Animated.multiply(opening, side) }],
           }}
         />
