@@ -53,7 +53,13 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26
+      # Reuse Metro's content-keyed transforms. Always export both bundles and inspect the new output.
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/metro-cache
+          key: metro-v1-${{ runner.os }}-${{ runner.arch }}-node26-${{ hashFiles('mobile/package-lock.json', 'mobile/metro.config.*', 'mobile/babel.config.*', 'mobile/tsconfig.json') }}
       # --ci installs mobile/ and dev/lint/ from their lockfiles itself.
       - run: dev/check.sh --ci mobile
         env:
+          EXPO_METRO_CACHE_OUTPUT_DIR: ${{ runner.temp }}/metro-cache
           MIGRATION_BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}
