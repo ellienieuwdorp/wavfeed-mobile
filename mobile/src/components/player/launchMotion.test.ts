@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { launchFrame, launchTarget, LAUNCH_MS } from './launchMotion';
+import { launchFrame, launchTarget, launchTiming, LAUNCH_MS } from './launchMotion';
 
 test('the first frame matches the native mark and the pullback keeps the page hidden', () => {
   const target = launchTarget(440, 956);
@@ -38,5 +38,27 @@ test('the page emerges through the wide crest and the last frame clears every co
     assert.equal(previous.backingOpacity, 0);
     const diameter = Math.min(previous.scaleX, previous.scaleY) * 96 / 11.2;
     assert.ok(diameter > Math.hypot(width, height + 2 * Math.abs(previous.translateY)));
+  }
+});
+
+test('only returning launches shorten the wave and overlap the accessory fade', () => {
+  assert.deepEqual(launchTiming(false, false, true), { duration: 435, delay: 0 });
+  assert.deepEqual(launchTiming(true, false, true), { duration: 360, delay: 0 });
+  assert.deepEqual(launchTiming(true, true, true), { duration: 360, delay: 75 });
+  assert.deepEqual(launchTiming(true, true, false), { duration: 0, delay: 280 });
+  assert.deepEqual(launchTiming(true, false, false), { duration: 0, delay: 0 });
+  assert.deepEqual(launchTiming(false, false, false), { duration: 0, delay: 0 });
+});
+
+test('the shorter wave covers the full player fade and keeps the original reveal frame for frame', () => {
+  const { delay, duration } = launchTiming(true, true, true);
+  for (const [width, height] of [[320, 568], [375, 667], [390, 844], [440, 956], [411, 924], [768, 1024]] as const) {
+    const target = launchTarget(width, height);
+    const frame = (ms: number) => launchFrame(ms, target, height, true);
+    assert.deepEqual(frame(0), launchFrame(0, target, height));
+    for (let ms = 0; ms <= duration; ms++) {
+      if (ms + delay <= 280) assert.equal(frame(ms).backingOpacity, 1);
+      if (ms >= 200) assert.deepEqual(frame(ms), launchFrame(ms + LAUNCH_MS - duration, target, height));
+    }
   }
 });

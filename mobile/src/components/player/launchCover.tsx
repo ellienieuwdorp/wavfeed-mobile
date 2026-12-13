@@ -1,18 +1,19 @@
 /** Continue the native splash over the first screen or the tabs until iOS has drawn its player accessory (ADR-0020). */
 import { Image } from 'expo-image';
+import { usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { endLaunch, holdLaunch, launchFinished, useWelcomeReady } from '@/lib/launch';
+import { endLaunch, holdLaunch, launchFinished, useLaunchReady } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
 import { light, useTokens } from '@/theme/tokens';
 
-import { LAUNCH_MS, launchFrame, launchTarget } from './launchMotion';
+import { launchFrame, launchTarget, launchTiming } from './launchMotion';
 import { playerInAccessory } from './MiniPlayer';
 
 holdLaunch();
@@ -22,7 +23,6 @@ holdLaunch();
 const WINDOW = require('../../../assets/images/launch-window.png');
 const WINDOW_WIDTH = 120;
 const WINDOW_HEIGHT = 65;
-const ACCESSORY_FADE_MS = 280;
 const WINDOW_FOCUS_TIMEOUT_MS = 450;
 
 const { subscribe, notify } = listeners();
@@ -52,21 +52,22 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
   const { c } = useTokens();
   const hasFan = useAppState().gather.identity !== null;
-  const [waitForPlayer] = useState(() => hasFan && playerInAccessory());
+  const [returning] = useState(hasFan);
+  const waitForPlayer = returning && playerInAccessory();
   const [gone, setGone] = useState(launchFinished);
   const [displayed, setDisplayed] = useState(false);
   const [laidOut, setLaidOut] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const elapsed = useSharedValue(0);
-  const welcomeReady = useWelcomeReady();
+  const screenReady = useLaunchReady(returning, usePathname());
   const target = launchTarget(width, height);
   const sized = useSyncExternalStore(subscribe, () => accessorySized);
   const reduce = useReduceMotion();
 
   // onLoad can precede the native image assignment. Keep the splash until the cutout is in place.
   const ready = displayed && laidOut;
-  const waiting = !timedOut && (!ready || (!hasFan && !welcomeReady) || (waitForPlayer && !sized));
-  const frame = useDerivedValue(() => launchFrame(elapsed.get(), target, height));
+  const waiting = !timedOut && (!ready || !screenReady || (waitForPlayer && !sized));
+  const frame = useDerivedValue(() => launchFrame(elapsed.get(), target, height, returning));
   const waveform = useAnimatedStyle(() => {
     const { translateY, scaleX, scaleY } = frame.get();
     return { transform: [{ translateY }, { scaleX }, { scaleY }] };
@@ -83,14 +84,14 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (gone || waiting) return;
     endLaunch();
-    const delay = waitForPlayer && !timedOut ? ACCESSORY_FADE_MS : 0;
-    if (reduce || !ready) {
+    const { delay, duration } = launchTiming(returning, waitForPlayer && !timedOut, !reduce && ready);
+    if (!duration) {
       const timer = setTimeout(() => setGone(true), delay);
       return () => clearTimeout(timer);
     }
     // A single UI-thread clock keeps the backing fade in step with the crest.
     const start = () => {
-      elapsed.set(withDelay(delay, withTiming(LAUNCH_MS, { duration: LAUNCH_MS, easing: Easing.linear }, (finished) => {
+      elapsed.set(withDelay(delay, withTiming(duration, { duration, easing: Easing.linear }, (finished) => {
         if (finished) scheduleOnRN(setGone, true);
       })));
     };
@@ -112,7 +113,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     }
     start();
     return () => cancelAnimation(elapsed);
-  }, [elapsed, gone, ready, reduce, timedOut, waitForPlayer, waiting]);
+  }, [elapsed, gone, ready, reduce, returning, timedOut, waitForPlayer, waiting]);
 
   if (gone) return children;
   if (timedOut && !ready) return null;

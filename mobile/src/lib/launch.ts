@@ -10,6 +10,7 @@ let finished = false;
 const { subscribe, notify } = listeners();
 let laidOut = false;
 let displayed = false;
+let feedReady = false;
 
 export function welcomeLaidOut(): void {
   if (laidOut) return;
@@ -23,8 +24,18 @@ export function welcomeMarkDisplayed(): void {
   notify();
 }
 
-export function useWelcomeReady(): boolean {
-  return useSyncExternalStore(subscribe, () => laidOut && displayed);
+export function feedRead(): void {
+  if (finished || feedReady) return;
+  feedReady = true;
+  notify();
+}
+
+// A notification or deep link can open another screen without ever mounting Feed.
+export function useLaunchReady(returning: boolean, pathname: string): boolean {
+  return useSyncExternalStore(subscribe, () => {
+    if (finished) return true;
+    return returning ? pathname !== '/' || feedReady : laidOut && displayed;
+  });
 }
 
 export function holdLaunch(): void {
@@ -38,5 +49,6 @@ export function launchFinished(): boolean {
 
 export function endLaunch(): void {
   finished = true;
+  notify();
   SplashScreen.hide();
 }
