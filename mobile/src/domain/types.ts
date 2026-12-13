@@ -120,6 +120,7 @@ export type ParsedFollowingBands = {
   /** The walk's start; null on a document that folds additively and sweeps nothing. */
   readonly snapshotStartedAt: Date | null;
   readonly bandIds: readonly number[];
+  readonly pages: readonly ParsedPage[];
   readonly terminal: boolean;
   readonly skipped: SkippedCounts;
 };
