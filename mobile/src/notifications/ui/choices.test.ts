@@ -11,11 +11,12 @@ import { saveSignIn } from '../../state/signIn';
 import { IDENTITY_KEY, writeKv } from '../../store/kv';
 import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../store/projection';
 import { insertRawDocument } from '../../store/rawDocuments';
+import { save, selection } from '../preferences';
 import { selected, NO_REMINDERS as off } from '../types';
 import { summary } from './choices';
 import { clock, words } from './copy';
 import { fridayChoices, roundupTimes } from '../calendar';
-import { takeSetup } from './firstRun';
+import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
 import { followedPages } from './followed';
 
 test('a fresh sign-in or Demo replacement offers setup once, never for a different Fan or a reconnect', async (t) => {
@@ -26,13 +27,37 @@ test('a fresh sign-in or Demo replacement offers setup once, never for a differe
     if (demo) await writeKv(db, IDENTITY_KEY, { fanId: DEMO_FAN_ID });
     assert.equal(await takeSetup(db, 7, active), false);
     await signIn();
+    assert.equal(await needsInvitation(db, 7), false);
     assert.equal(await takeSetup(db, 8, active), false);
     assert.equal(await takeSetup(db, 7, () => false), false);
     assert.equal(await takeSetup(db, 7, active), true);
+    assert.equal(await needsInvitation(db, 7), false);
     assert.equal(await takeSetup(db, 7, active), false);
     await signIn();
     assert.equal(await takeSetup(db, 7, active), false);
   }
+});
+
+test('a returning Fan sees one invitation, without creating preferences or overwriting pending setup', async (t) => {
+  const db = await testDb(t);
+  assert.equal(await needsInvitation(db, 7), false);
+  await writeKv(db, IDENTITY_KEY, { fanId: 7 });
+  assert.equal(await needsInvitation(db, 8), false);
+  await finishInvitation(db, 8);
+  assert.equal(await needsInvitation(db, 7), true);
+  await finishInvitation(db, 7);
+  assert.equal(await needsInvitation(db, 7), false);
+  assert.equal(await takeSetup(db, 7, () => true), false);
+  await offerSetup(db, 7);
+  await finishInvitation(db, 7);
+  assert.equal(await takeSetup(db, 7, () => true), true);
+});
+
+test('already configured Fans skip the invitation even with reminders off', async (t) => {
+  const db = await testDb(t);
+  await writeKv(db, IDENTITY_KEY, { fanId: 7 });
+  await save(db, await selection(db, 7));
+  assert.equal(await needsInvitation(db, 7), false);
 });
 
 test('the first follow batch and continuations populate the picker before a Sweep, including on upgrade', async (t) => {
