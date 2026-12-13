@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash, createHmac } from 'node:crypto';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -75,8 +75,9 @@ test('the upload is a PUT signed for R2 at the fixed clock, over the body it car
   assert.deepEqual(Buffer.from(await request.arrayBuffer()), body);
 });
 
-function project(files) {
+function project(t, files) {
   const root = mkdtempSync(join(tmpdir(), 'wavfeed-map-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(join(root, path, '..'), { recursive: true });
     writeFileSync(join(root, path), text);
@@ -94,14 +95,14 @@ const plist = (version) => `<plist><dict><key>CFBundleVersion</key>\n\t<string>$
 describe('as the EAS Build hook', () => {
   const quiet = () => undefined;
 
-  test('iOS uploads SOURCEMAP_FILE under the build number EAS wrote, from the plist or the setting it names', async () => {
+  test('iOS uploads SOURCEMAP_FILE under the build number EAS wrote, from the plist or the setting it names', async (t) => {
     /** @type {[Record<string, string>, string][]} */
     const cases = [
       [{ 'ios/wavfeed/Info.plist': plist('38') }, '38'],
       [{ 'ios/wavfeed/Info.plist': plist('$(CURRENT_PROJECT_VERSION)'), 'ios/wavfeed.xcodeproj/project.pbxproj': 'CURRENT_PROJECT_VERSION = 39;' }, '39'],
     ];
     for (const [files, want] of cases) {
-      const root = project({ 'ios/wavfeed.xcodeproj/project.pbxproj': '', ...files, 'index.ios.map': MAP });
+      const root = project(t, { 'ios/wavfeed.xcodeproj/project.pbxproj': '', ...files, 'index.ios.map': MAP });
       const { puts, send } = bucket();
       const env = { ...KEYS, EAS_BUILD_PLATFORM: 'ios', SOURCEMAP_FILE: 'index.ios.map' };
       assert.equal(await main({ argv: [], env, cwd: root, send, log: quiet }), `maps/wavfeed/ios/${want}/index.map`);
@@ -109,22 +110,22 @@ describe('as the EAS Build hook', () => {
     }
   });
 
-  test("Android uploads gradle's composed map under versionCode", async () => {
-    const root = project({ 'android/app/build.gradle': 'android {\n  defaultConfig {\n    versionCode 41\n    versionName "1.0.0"\n  }\n}', [ANDROID_MAP]: MAP });
+  test("Android uploads gradle's composed map under versionCode", async (t) => {
+    const root = project(t, { 'android/app/build.gradle': 'android {\n  defaultConfig {\n    versionCode 41\n    versionName "1.0.0"\n  }\n}', [ANDROID_MAP]: MAP });
     const { puts, send } = bucket();
     assert.equal(await main({ argv: [], env: { ...KEYS, EAS_BUILD_PLATFORM: 'android' }, cwd: root, send, log: quiet }), 'maps/wavfeed/android/41/index.map');
     assert.equal(puts.length, 1);
   });
 
-  test('Android takes the versionCode the release build merged, as EAS injects a remote one outside build.gradle', async () => {
+  test('Android takes the versionCode the release build merged, as EAS injects a remote one outside build.gradle', async (t) => {
     const manifest = (code) => `<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:versionCode="${code}" android:versionName="1.0.0" package="com.wavfeed.app"/>`;
     const gradle = { 'android/app/build.gradle': 'android {\n  defaultConfig {\n    versionCode 1\n  }\n}' };
     const merged = 'android/app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml';
     const bundled = 'android/app/build/intermediates/bundle_manifest/release/processApplicationManifestReleaseForBundle/AndroidManifest.xml';
-    const root = project({ ...gradle, [merged]: manifest(2), [bundled]: manifest(2), [ANDROID_MAP]: MAP });
+    const root = project(t, { ...gradle, [merged]: manifest(2), [bundled]: manifest(2), [ANDROID_MAP]: MAP });
     const { send } = bucket();
     assert.equal(await main({ argv: [], env: { ...KEYS, EAS_BUILD_PLATFORM: 'android' }, cwd: root, send, log: quiet }), 'maps/wavfeed/android/2/index.map');
-    const split = project({ ...gradle, [merged]: manifest(2), [bundled]: manifest(3), [ANDROID_MAP]: MAP });
+    const split = project(t, { ...gradle, [merged]: manifest(2), [bundled]: manifest(3), [ANDROID_MAP]: MAP });
     await assert.rejects(main({ argv: [], env: { ...KEYS, EAS_BUILD_PLATFORM: 'android' }, cwd: split, send, log: quiet }), /disagree/);
   });
 
@@ -145,8 +146,8 @@ describe('as the EAS Build hook', () => {
     assert.equal(puts.length, 0);
   });
 
-  test('a build with the token but no map fails loudly, and a refused upload fails after its retries', async () => {
-    const root = project({ 'ios/wavfeed.xcodeproj/project.pbxproj': '', 'ios/wavfeed/Info.plist': plist('38') });
+  test('a build with the token but no map fails loudly, and a refused upload fails after its retries', async (t) => {
+    const root = project(t, { 'ios/wavfeed.xcodeproj/project.pbxproj': '', 'ios/wavfeed/Info.plist': plist('38') });
     await assert.rejects(main({ argv: [], env: { ...KEYS, EAS_BUILD_PLATFORM: 'ios' }, cwd: root, log: quiet }), /SOURCEMAP_FILE is not set/);
     await assert.rejects(main({ argv: [], env: { ...KEYS, EAS_BUILD_PLATFORM: 'ios', SOURCEMAP_FILE: 'gone.map' }, cwd: root, log: quiet }), /no map at gone.map/);
     const refused = [];

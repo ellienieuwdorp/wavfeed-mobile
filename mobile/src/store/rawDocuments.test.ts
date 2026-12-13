@@ -1,12 +1,10 @@
 /// <reference types="node" />
 /** Catalog observations preserve reversions and replay without duplicating immutable bodies. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { bandDetailsPayload, discographyItem, feedPayload, ITEM_ID, nrEntry, releasePagePayload } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { storeFile, testDb } from '../../test/nodeDb';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT } from '../domain/endpoints';
 import { fold, rebuild } from './projection';
 import { countForProjection, countRawDocuments, insertRawDocument, latestReleasePageDocument } from './rawDocuments';
@@ -19,8 +17,7 @@ const B = '2026-11-13T00:00:00.000Z';
 
 for (const endpoint of [BAND_DETAILS_ENDPOINT, RELEASE_PAGE_ENDPOINT]) {
   test(`${endpoint}: returning to an earlier date is a new observation and survives replay`, async (t) => {
-    const { db, close } = await openTestStore();
-    t.after(close);
+    const db = await testDb(t);
     // Release pages enrich a Release already reached by a Story; the Sweep opens its own catalog row.
     if (endpoint === RELEASE_PAGE_ENDPOINT) {
       await insertRawDocument(db, { endpoint: FEED_UPDATES_ENDPOINT, payload: feedPayload({ entries: [nrEntry()] }), fetchedAt: FIRST });
@@ -54,8 +51,7 @@ for (const endpoint of [BAND_DETAILS_ENDPOINT, RELEASE_PAGE_ENDPOINT]) {
 }
 
 test('an unchanged Page read stays deduped across another Page, while a known feed body still stops pagination', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const page = bandDetailsPayload();
   await insertRawDocument(db, { endpoint: BAND_DETAILS_ENDPOINT, payload: page, fetchedAt: FIRST });
   await insertRawDocument(db, { endpoint: BAND_DETAILS_ENDPOINT, payload: bandDetailsPayload({ bandId: 999 }), fetchedAt: CHANGED });
@@ -67,12 +63,9 @@ test('an unchanged Page read stays deduped across another Page, while a known fe
 });
 
 test('concurrent confirmations on two connections record one catalog reversion', async (t) => {
-  const dir = mkdtempSync(join('build', 'observations-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, 'store.db');
-  const first = await openTestStore(file);
-  const second = await openTestStore(file);
-  t.after(() => { second.close(); first.close(); });
+  const { open } = storeFile(t);
+  const first = await open();
+  const second = await open();
   const a = bandDetailsPayload({ items: [discographyItem({ item_id: ITEM_ID, release_date: A })] });
   const b = bandDetailsPayload({ items: [discographyItem({ item_id: ITEM_ID, release_date: B })] });
   await insertRawDocument(first.db, { endpoint: BAND_DETAILS_ENDPOINT, payload: a, fetchedAt: FIRST });

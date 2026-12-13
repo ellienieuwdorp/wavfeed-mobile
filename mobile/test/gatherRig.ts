@@ -4,10 +4,11 @@
  * Stories newest first behind the feed's `older_than` cursor, and release and Track pages by key. Each request costs
  * the clock a second. A test file calls `beforeEach(resetRig)` and sets what it needs on `rig`.
  */
+import type { SuiteContext, TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { FAN_ID, feedPayload, followingBandsFirstPage, purchaseAt, releasePagePayload } from './fixtures';
-import { openTestStore } from './nodeDb';
+import { testDb } from './nodeDb';
 import type { BandcampAnswer, Identity } from '../src/bandcamp/wire';
 import type { BandDetails, FeedUpdatesPage, ReleasePage } from '../src/bandcamp/session';
 import { createGatherSink } from '../src/state/gatherSink';
@@ -167,8 +168,15 @@ type Rig = {
 // Each field is set by resetRig before a test reads it.
 export const rig = {} as Rig;
 
-export async function resetRig(): Promise<void> {
-  ({ db: rig.db } = await openTestStore());
+export async function resetRig(t: TestContext | SuiteContext): Promise<void> {
+  if (!('mock' in t)) throw new Error('resetRig needs a test context');
+  rig.db = await testDb(t);
+  const warn = console.warn.bind(console);
+  t.mock.method(console, 'warn', (message: unknown, ...args: unknown[]) => {
+    if (typeof message === 'string' && / answered (error \d+|unreachable|logged_out)$/.test(message) && !args.length) {
+      t.diagnostic(`Simulated gather: ${message}`);
+    } else warn(message, ...args);
+  });
   rig.gather = EMPTY_GATHER_STATE;
   rig.sink = createGatherSink({ db: rig.db, setGather: (state) => (rig.gather = state), invalidate: () => undefined });
   rig.clock = START;

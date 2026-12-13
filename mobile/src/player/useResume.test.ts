@@ -6,26 +6,20 @@
  * saves and the restore read a real store through `resume.ts`.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
-import vm from 'node:vm';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { compile } from '../../test/compile';
 import { insertRawDocument } from '@/store/rawDocuments';
 
 import { FAN_ID, ITEM_ID, OTHER_FAN_ID, releasePagePayload } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import * as resume from './resume';
 import type { PlayableRelease } from './transport';
 import type { useResume } from './useResume';
 import type { PlayerClock, Transport } from './useTransport';
 
-const require = createRequire(import.meta.url);
-const ts = require('typescript') as typeof import('typescript');
-const source = ts.transpileModule(readFileSync(new URL('./useResume.ts', import.meta.url), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const source = compile(new URL('./useResume.ts', import.meta.url));
 
 const RELEASE: PlayableRelease = {
   itemType: 'album', itemId: String(ITEM_ID), title: 'Slow Harbour', artist: 'Nightgraft',
@@ -42,8 +36,7 @@ function playing(on: boolean): Player {
 }
 
 async function store(t: TestContext): Promise<SQLiteDatabase> {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   await db.runAsync(
     `insert into releases (item_type, item_id, band_id, title, url, first_seen_at, last_seen_at)
      values ('a', ?, 1, 'Slow Harbour', ?, '2026-10-01', '2026-10-01')`,
@@ -99,14 +92,14 @@ function launch(t: TestContext, db: SQLiteDatabase, fanId: number | null) {
     },
   };
   const module = { exports: {} as { useResume: typeof useResume } };
-  vm.runInNewContext(source, {
+  source.runInNewContext({
     module, exports: module.exports, setTimeout, clearTimeout, setInterval, clearInterval,
     require: (name: string) => {
       const imports: Record<string, unknown> = { react: hooks, 'react-native': { AppState }, './resume': resume };
       assert.ok(name in imports, `unexpected dependency ${name}`);
       return imports[name];
     },
-  }, { filename: 'useResume.ts' });
+  });
 
   const restore = (r: resume.Resume) => { restored.push(r); };
   const forget = () => { forgotten += 1; };

@@ -5,7 +5,10 @@
  * a file opens a second connection for each exclusive transaction and begins it deferred, as expo-sqlite does; one in
  * memory has no second connection to open, so its exclusive transactions run on the one it has (review finding ARCH-8).
  */
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { migrate } from '../src/store/migrations';
@@ -67,6 +70,23 @@ class NodeDb {
   }
 }
 
+export function storeFile(t: TestContext) {
+  mkdirSync('build', { recursive: true });
+  const dir = mkdtempSync(join('build', 'store-'));
+  const file = join(dir, 'store.db');
+  const handles: DatabaseSync[] = [];
+  t.after(() => {
+    for (const handle of handles) if (handle.isOpen) handle.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  async function open() {
+    const store = await openTestStore(file);
+    handles.push(store.sync);
+    return store;
+  }
+  return { file, open };
+}
+
 /** A migrated store; in memory unless `file` names one. */
 export async function openTestStore(file = ':memory:'): Promise<{ db: SQLiteDatabase; sync: DatabaseSync; close: () => void }> {
   const node = new NodeDb(file);
@@ -75,4 +95,10 @@ export async function openTestStore(file = ':memory:'): Promise<{ db: SQLiteData
   const db = node as unknown as SQLiteDatabase;
   await migrate(db);
   return { db, sync: node.d, close: () => node.d.close() };
+}
+
+export async function testDb(t: TestContext): Promise<SQLiteDatabase> {
+  const { db, close } = await openTestStore();
+  t.after(close);
+  return db;
 }

@@ -5,12 +5,10 @@
  * owners. It renders no screen and exercises no native audio or event scheduling.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import type { TestContext } from 'node:test';
-import vm from 'node:vm';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { compile } from './compile';
 import { openTestStore } from './nodeDb';
 import type { BandcampSession } from '../src/bandcamp/session';
 import type { BandcampDocument } from '../src/bandcamp/wire';
@@ -22,11 +20,7 @@ import { insertRawDocument } from '../src/store/rawDocuments';
 import * as actions from '../src/tally/actions';
 import type { Tally } from '../src/tally/catalogue';
 
-const require = createRequire(import.meta.url);
-const ts = require('typescript') as typeof import('typescript');
-const source = ts.transpileModule(readFileSync(new URL('../src/player/useTransport.ts', import.meta.url), 'utf8'), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-}).outputText;
+const source = compile(new URL('../src/player/useTransport.ts', import.meta.url));
 export const RELEASE: transport.PlayableRelease = {
   itemType: 'album', itemId: '1', title: 'Upcoming', artist: 'Page',
   url: 'https://page.bandcamp.com/album/upcoming', artUrl: null, hue: 0,
@@ -108,10 +102,10 @@ function mount(deps: transport.TransportDeps & TransportTallies) {
     './start': start, './transport': transport,
   };
   const module = { exports: {} as { useTransport: typeof useTransport } };
-  vm.runInNewContext(source, {
+  source.runInNewContext({
     module, exports: module.exports, Date, AbortController,
     require: (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; },
-  }, { filename: 'useTransport.ts' });
+  });
   const view = () => {
     cursor = 0;
     const result = module.exports.useTransport(deps);

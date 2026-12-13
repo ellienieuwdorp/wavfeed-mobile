@@ -82,7 +82,8 @@ describe('the depth probe', () => {
     assert.ok(held.floor >= oldest && held.floor - oldest <= DEPTH_PROBE_RESOLUTION_S, `floor ${held.floor}`);
   });
 
-  test('a turn killed between counting a page the probe landed and moving the cursor counts it once', async () => {
+  test('a turn killed between counting a page the probe landed and moving the cursor counts it once', async (t) => {
+    const warning = t.mock.method(console, 'warn', () => undefined);
     rig.feed = [...stories(5, 1000), ...daily(5, 2000, 2016, 5, 1), ...daily(5, 3000, 2011, 0, 1), ...daily(5, 4000, 2010, 11, 20)];
     const store = rig.sink;
     let walking = false;
@@ -107,6 +108,8 @@ describe('the depth probe', () => {
     };
     assert.equal((await turn()).outcome, 'failed');
     assert.ok(killed);
+    assert.deepEqual(warning.mock.calls.map((call) => call.arguments), [['gather turn stopped on the store:', 'killed']]);
+    warning.mock.restore();
     assert.equal((await turn()).outcome, 'done');
     assert.equal(rig.gather.storiesSoFar, rig.feed.length);
   });

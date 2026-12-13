@@ -5,86 +5,39 @@
  */
 import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
-import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { FAN_ID, feedPayload, purchaseAt } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
-import type { FeedUpdatesPage } from '../bandcamp/session';
-import type { BandcampAnswer, Identity } from '../bandcamp/wire';
-import { EMPTY_GATHER_STATE, type GatherSink } from '../fetcher/sink';
-import { runGatherTurn, type GatherReason, type GatherSession } from '../fetcher/turn';
-import { createGatherSink } from '../state/gatherSink';
+import { FAN, ok, resetRig, rig, stories, turn } from '../../test/gatherRig';
+import { EMPTY_GATHER_STATE } from '../fetcher/sink';
+import type { GatherReason } from '../fetcher/turn';
 import type { Tally } from './catalogue';
 import { gatherTallies } from './tally';
 
-const START = Date.UTC(2026, 8, 29, 12, 0, 0);
-const PAGE_SIZE = 5;
-const FAN: Identity = { fanId: FAN_ID, username: 'diggerfan' };
-
-let db: SQLiteDatabase;
-let sink: GatherSink;
-let clock: number;
-let feedAt: number[];
-let pagesAsked: number;
-let probe: BandcampAnswer<Identity>;
-
-const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
-const iso = (): string => new Date(clock).toISOString();
-
-const session: GatherSession = {
-  probeIdentity: async () => probe,
-  pokeFeedPage: async (username) => ok({ endpoint: 'fan_feed_page', payload: { url: `/${username}/feed`, status: 200, bytes: 0 }, fetchedAt: iso() }),
-  fetchWishlistItems: async () => ok({ pages: 0, seen: 0, complete: true }),
-  fetchFollowingBands: async () => ok({ pages: 0, seen: 0, complete: true }),
-  fetchBandDetails: async () => ({ kind: 'error', status: 429 }),
-  fetchReleasePage: async () => ({ kind: 'error', status: 404 }),
-  async fetchFeedUpdates(_fanId, olderThan): Promise<BandcampAnswer<FeedUpdatesPage>> {
-    clock += 1_000;
-    pagesAsked += 1;
-    const page = feedAt.filter((at) => at < olderThan).slice(0, PAGE_SIZE);
-    return ok({
-      document: {
-        endpoint: 'fan_dash_feed_updates',
-        payload: feedPayload({ entries: page.map((at) => purchaseAt(1000 + feedAt.indexOf(at), at)) }),
-        fetchedAt: iso(),
-      },
-      entryCount: page.length,
-      oldestStoryDate: page.length === 0 ? null : Math.min(...page),
-      newestStoryDate: page.length === 0 ? null : Math.max(...page),
-    });
-  },
-};
-
 /** One chain of a single turn, measured the way `runChain` will: state and walk before, state after. */
 async function chain(budgetMs: number, reason: GatherReason = 'open'): Promise<Tally[]> {
+  const { db, sink, clock: startedAt } = rig;
   const before = await sink.readGatherState();
   const walkAtStart = await sink.readWalk();
-  const startedAt = clock;
-  const last = await runGatherTurn(session, sink, { now: () => clock, reason, budgetMs });
+  const last = await turn(budgetMs, reason);
   const after = await sink.readGatherState();
   const feedPages = (await db.getFirstAsync<{ n: number }>(
     "select count(*) as n from raw_documents where endpoint = 'fan_dash_feed_updates'",
   ))?.n ?? 0;
   return gatherTallies(before, after, {
-    reason, last, turns: 1, retries: 0, startedAt, endedAt: clock, walkAtStart, feedPages,
+    reason, last, turns: 1, retries: 0, startedAt, endedAt: rig.clock, walkAtStart, feedPages,
     releasePagesFailed: 0, sweepBreakerOpened: false,
   });
 }
 
-beforeEach(async () => {
-  ({ db } = await openTestStore());
-  sink = createGatherSink({ db, setGather: () => undefined, invalidate: () => undefined });
-  clock = START;
-  const newest = Math.floor(START / 1000) - 3600;
-  feedAt = Array.from({ length: 23 }, (_, i) => newest - 60 * i);
-  pagesAsked = 0;
-  probe = ok(FAN);
-});
-
 describe('the gather diff', () => {
+  beforeEach(async (t) => {
+    await resetRig(t);
+    rig.feed = stories(23, 1000);
+    rig.releasePage = () => ({ kind: 'error', status: 404 });
+  });
+
   test('the chain that finishes the first walk sends one sync_run_finished, and later chains none', async () => {
     const first = await chain(600_000);
-    assert.equal(pagesAsked, 14, "the depth probe's eight, five full pages and the empty one that ends the walk");
+    assert.equal(rig.cursors.length, 14, "the depth probe's eight, five full pages and the empty one that ends the walk");
     assert.deepEqual(first, [
       { name: 'sync_run_finished', props: { pages: '6 to 20', stories: '21 to 100', took: '10 to 60s' } },
       {
@@ -96,7 +49,7 @@ describe('the gather diff', () => {
         },
       },
     ]);
-    clock += 15 * 60_000;
+    rig.clock += 15 * 60_000;
     assert.deepEqual((await chain(600_000, 'timer')).map((t) => t.name), ['gather_finished']);
   });
 
@@ -104,17 +57,17 @@ describe('the gather diff', () => {
     const cut = await chain(3_500);
     assert.deepEqual(cut.map((t) => t.name), ['gather_finished']);
     assert.equal(cut[0]?.name === 'gather_finished' && cut[0].props.walk_pending, true);
-    clock += 20 * 60_000;
-    pagesAsked = 0;
+    rig.clock += 20 * 60_000;
+    rig.cursors.length = 0;
     const [sync, gather] = await chain(600_000);
     // The cut came mid-probe: the probe searches on between its kept bounds, then the walk's two pages.
-    assert.equal(pagesAsked, 10);
+    assert.equal(rig.cursors.length, 10);
     assert.equal(sync?.name === 'sync_run_finished' && sync.props.took, '10m+');
     assert.equal(gather?.name === 'gather_finished' && gather.props.took, '10 to 60s');
   });
 
   test('an unreachable Bandcamp ends the chain failed with its code, and no Sync Run', async () => {
-    probe = { kind: 'unreachable' };
+    rig.probe = { kind: 'unreachable' };
     const [only, ...rest] = await chain(600_000);
     assert.deepEqual(rest, []);
     assert.equal(only?.name, 'gather_finished');
@@ -125,12 +78,12 @@ describe('the gather diff', () => {
   });
 
   test('a signed-out probe pauses the chain: logged_out once a Fan was held, not_connected before', async () => {
-    probe = { kind: 'logged_out' };
+    rig.probe = { kind: 'logged_out' };
     const [fresh] = await chain(600_000);
     assert.equal(fresh?.name === 'gather_finished' && fresh.props.paused, 'not_connected');
-    probe = ok(FAN);
+    rig.probe = ok(FAN);
     await chain(600_000);
-    probe = { kind: 'logged_out' };
+    rig.probe = { kind: 'logged_out' };
     const [held] = await chain(600_000);
     assert.equal(held?.name === 'gather_finished' && held.props.paused, 'logged_out');
     assert.equal(held?.name === 'gather_finished' && held.props.outcome, 'paused');
@@ -138,10 +91,10 @@ describe('the gather diff', () => {
 
   test('a chain paused at the probe does not repeat the failure an earlier chain left standing', async () => {
     await chain(600_000);
-    probe = { kind: 'unreachable' };
+    rig.probe = { kind: 'unreachable' };
     const [offline] = await chain(600_000);
     assert.equal(offline?.name === 'gather_finished' && offline.props.failure, 'bandcamp_unreachable');
-    probe = { kind: 'logged_out' };
+    rig.probe = { kind: 'logged_out' };
     for (let i = 0; i < 2; i += 1) {
       const [paused] = await chain(600_000, 'timer');
       assert.deepEqual(

@@ -5,14 +5,11 @@
  * send cycle against a fake ingest Worker that stores each batch id once.
  */
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
-import { beforeEach, describe, test } from 'node:test';
+import { rmSync } from 'node:fs';
+import { beforeEach, describe, test, type TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { openTestStore } from '../../test/nodeDb';
+import { openTestStore, storeFile, testDb } from '../../test/nodeDb';
 import { DEMO_FAN_ID } from '../demo/fan';
 import { withFoldLock } from '../store/foldLock';
 import { IDENTITY_KEY, writeKv } from '../store/kv';
@@ -63,8 +60,9 @@ function report(t: number, frames = ''): ErrorReport {
   return buildErrorReport(error, { t, source: 'global', fatal: true, screen: 'feed' });
 }
 
-beforeEach(async () => {
-  ({ db } = await openTestStore());
+beforeEach(async (t) => {
+  if (!('after' in t)) throw new Error('expected a test context');
+  db = await testDb(t);
   ids = 0;
 });
 
@@ -114,17 +112,11 @@ describe('sharing', () => {
 
 describe('turning off beside a fold (review SEC-2)', () => {
   /** Two connections to one file, as the fold's own and the main one are on the phone. */
-  async function twoConnections(t: { after: (run: () => void) => void }) {
-    const dir = mkdtempSync(join(tmpdir(), 'wavfeed-tally-'));
-    const file = join(dir, 'wavfeed.db');
-    const fold = await openTestStore(file);
-    const main = await openTestStore(file);
-    t.after(() => {
-      main.close();
-      fold.close();
-      rmSync(dir, { recursive: true, force: true });
-    });
-    return { file, fold: fold.db, main: main.db };
+  async function twoConnections(t: TestContext) {
+    const { open } = storeFile(t);
+    const fold = await open();
+    const main = await open();
+    return { other: fold.sync, fold: fold.db, main: main.db };
   }
 
   test('an off pressed while a fold holds the write lock lands once the fold lets go', async (t) => {
@@ -148,12 +140,23 @@ describe('turning off beside a fold (review SEC-2)', () => {
   });
 
   test('an off that cannot take the lock rejects and the yes stays, so Settings can say so', async (t) => {
-    const { file, main } = await twoConnections(t);
+    const { other, main } = await twoConnections(t);
     await turnSharingOn(main, INSTALL, NOW);
-    const other = new DatabaseSync(file);
     other.exec('begin exclusive');
-    t.after(() => other.close());
-    await assert.rejects(turnSharingOff(main));
+    // The writer cannot release until this test rolls it back. Check the transaction's timeout, then cap only this wait.
+    const exclusive = main.withExclusiveTransactionAsync.bind(main);
+    let requested = 0;
+    t.mock.method(main, 'withExclusiveTransactionAsync', (task: Parameters<typeof exclusive>[0]) => exclusive(async (txn) => {
+      const exec = txn.execAsync.bind(txn);
+      t.mock.method(txn, 'execAsync', async (sql: string) => {
+        await exec(sql);
+        requested = (await txn.getFirstAsync<{ timeout: number }>('pragma busy_timeout'))?.timeout ?? 0;
+        await exec('pragma busy_timeout = 20');
+      }, { times: 1 });
+      await task(txn);
+    }));
+    await assert.rejects(turnSharingOff(main), { errcode: 5 });
+    assert.equal(requested, 5000);
     other.exec('rollback');
     assert.equal((await readSharing(main))?.install, INSTALL);
   });
@@ -161,16 +164,14 @@ describe('turning off beside a fold (review SEC-2)', () => {
 
 describe('"Remove everything gathered"', () => {
   test('deleting the store file with its -wal and -shm leaves sharing off and the outbox empty', async (t) => {
-    const dir = mkdtempSync(join(tmpdir(), 'wavfeed-tally-'));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    const file = join(dir, 'wavfeed.db');
-    const first = await openTestStore(file);
+    const { file, open } = storeFile(t);
+    const first = await open();
     await turnSharingOn(first.db, INSTALL, NOW);
     await enqueueTally(first.db, OPENED, at(NOW));
     first.close();
     for (const suffix of ['', '-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true });
 
-    const fresh = await openTestStore(file);
+    const fresh = await open();
     assert.equal(await readSharing(fresh.db), null);
     assert.equal((await fresh.db.getFirstAsync<{ n: number }>('select count(*) as n from tally_outbox'))?.n, 0);
     fresh.close();

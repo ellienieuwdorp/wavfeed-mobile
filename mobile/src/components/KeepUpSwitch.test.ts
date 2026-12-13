@@ -1,12 +1,10 @@
 /// <reference types="node" />
 /** The real switch, ask, dialog and iOS bridge over stood-in hooks and native modules: a no on Android, and an iPhone that refuses wakes. */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import vm from 'node:vm';
-import ts from 'typescript';
 
+import { compile } from '../../test/compile';
 import { copy } from '../copy';
 import { standingOf } from '../state/standing';
 
@@ -14,9 +12,8 @@ type Props = { text?: string; onPress?: () => void; onClick?: () => void; onDism
 type Element = { type: unknown; props: Props };
 
 function load(file: string, stubs: Record<string, unknown>) {
-  const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX };
   const exports = {} as { KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
-  vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions }).outputText, { exports, require: (name: string) => stubs[name] ?? {} });
+  compile(new URL(file, import.meta.url)).runInNewContext({ exports, require: (name: string) => stubs[name] ?? {} });
   return exports;
 }
 
