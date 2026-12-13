@@ -52,7 +52,7 @@ test('every line under a Settings group or on the first screen is two sentences 
     s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed, s.signOutUnreachable,
     s.keepUpFoot, s.refreshOff, copy.keepUpAsk.body,
     copy.demo.foot, copy.demo.statusSub,
-    ...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.connect.again,
+    ...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm,
     ...copy.usageAsk.body,
   ];
   for (const text of lines) {
@@ -75,9 +75,20 @@ test('the first screen and Settings keep the facts that matter for trust, in the
   assert.match(copy.welcome.sub, /^Explore releases/);
   assert.doesNotMatch(Object.values(copy.welcome).join(' '), /labels you follow|mobile data/i);
   assert.match(copy.demo.foot, /sample/);
-  for (const text of [...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.connect.again, copy.demo.foot]) {
+  for (const text of [...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.demo.foot]) {
     assert.doesNotMatch(text, /demo|user|sync|scrap|crawl|—/i, text);
   }
+});
+
+test('sign-in guidance keeps email conditional and distinguishes a check from signing in again', () => {
+  const { instructions, confirm, check, signInAgain } = copy.connect;
+  for (const hint of [instructions, confirm]) {
+    assert.match(hint, /^If Bandcamp asks.*email/);
+    assert.doesNotMatch(hint, /sent you|check sign-in|cookies/i);
+  }
+  assert.match(instructions, /open the link and return to wavfeed/);
+  assert.match(confirm, /may need to sign in again/);
+  assert.notEqual(check, signInAgain);
 });
 
 test('a feedback mail carries the build and the code only when there is one', () => {
