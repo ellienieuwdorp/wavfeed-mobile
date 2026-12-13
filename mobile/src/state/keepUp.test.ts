@@ -22,8 +22,8 @@ const { KEEP_UP_KEY, keepUp } = await import('./keepUp');
 const native = globalThis as { __openDatabaseAsync?: () => Promise<SQLiteDatabase>; __deleteDatabaseAsync?: () => Promise<void> };
 const caughtUp: GatherState = { ...EMPTY_GATHER_STATE, identity: FAN, initialWalkDone: true };
 
-beforeEach(async () => {
-  await resetRig();
+beforeEach(async (t) => {
+  await resetRig(t);
   Object.assign(bandcampSession, session);
   native.__openDatabaseAsync = async () => Object.assign(rig.db, { closeAsync: async () => undefined });
   native.__deleteDatabaseAsync = async () => undefined;

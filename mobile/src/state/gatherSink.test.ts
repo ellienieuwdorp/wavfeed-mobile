@@ -4,12 +4,10 @@
  * counts to `onFold`, on the real store. The launch's replay makes the wishlist due again (review finding ARCH-3).
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { join } from 'node:path';
 import { mock, test } from 'node:test';
 
 import { FAN_ID, feedPayload, fpEntry, purchaseAt } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { openTestStore, storeFile, testDb } from '../../test/nodeDb';
 import type { SkippedCounts } from '../domain/types';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { runGatherTurn, type GatherSession } from '../fetcher/turn';
@@ -57,8 +55,7 @@ test('a fold that skips nothing makes no Tally', async () => {
 test('a rebuilt wishlist is confirmed by the next automatic turn despite a recent attempt; a normal drain retains its gates', async (t) => {
   for (const heldVersion of [PROJECTION_VERSION - 1, PROJECTION_VERSION]) {
     await t.test(`held version ${heldVersion}`, async (t) => {
-      const { db, close } = await openTestStore();
-      t.after(close);
+      const db = await testDb(t);
       const now = AT * 1000 + 60_000;
       const fetchedAt = new Date(now).toISOString();
       const identity = { fanId: FAN_ID, username: 'diggerfan' };
@@ -110,14 +107,8 @@ test('a rebuilt wishlist is confirmed by the next automatic turn despite a recen
 });
 
 test('a current-version launch projects the committed backlog before queries, preserving held rows and wishlist freshness', async (t) => {
-  mkdirSync('build', { recursive: true });
-  const directory = mkdtempSync('build/startup-');
-  const file = join(directory, 'store.db');
-  let store = await openTestStore(file);
-  t.after(() => {
-    store.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
+  const { open } = storeFile(t);
+  let store = await open();
   const put = (itemId: number) => insertRawDocument(store.db, {
     endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [purchaseAt(itemId, AT)] }),
     fetchedAt: new Date(AT * 1000).toISOString(),
@@ -131,7 +122,7 @@ test('a current-version launch projects the committed backlog before queries, pr
   await put(1003);
   // The response commits, then the process disappears before afterDocuments.
   store.close();
-  store = await openTestStore(file);
+  store = await open();
   assert.deepEqual(await countForProjection(store.db), { held: 3, waiting: 2 });
   const progress: [number, number][] = [];
   let clock = AT * 1000;

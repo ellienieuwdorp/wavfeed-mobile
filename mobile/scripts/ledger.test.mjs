@@ -28,7 +28,17 @@ function repository(t) {
   git(repo, 'config', 'commit.gpgSign', 'false');
   git(repo, 'commit', '--quiet', '--allow-empty', '-m', 'Source');
   git(repo, 'remote', 'add', 'origin', remote);
-  return { repo, remote, env, git, cli: (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: repo, env, encoding: 'utf8' }) };
+  // Only the CLI child skips elapsed time. Git still runs every push, hook and remote check.
+  const clock = 'data:text/javascript,' + encodeURIComponent(`
+    const wait = Atomics.wait;
+    Atomics.wait = (array, index, value, ms) => { console.error('wait', ms); return wait(array, index, value, 0); };
+  `);
+  const cli = (...args) => spawnSync(process.execPath, ['--import', clock, SCRIPT, ...args], { cwd: repo, env, encoding: 'utf8' });
+  return { repo, remote, env, git, cli };
+}
+
+function waits(result) {
+  return [...result.stderr.matchAll(/^wait (\d+)$/gm)].map((match) => Number(match[1]));
 }
 
 test('a refused tag push fails the CLI, keeps the release record and resumes only its publication', (t) => {
@@ -41,16 +51,18 @@ test('a refused tag push fails the CLI, keeps the release record and resumes onl
   const hook = join(remote, 'hooks/pre-receive');
   writeFileSync(hook, '#!/bin/sh\necho "test: reject tag publication" >&2\nexit 1\n', { mode: 0o755 });
   const failed = cli('tag', name, 'iOS build 9, TestFlight', `Runtime=${RUNTIME}`);
-  assert.match(failed.stderr, /test: reject tag publication/);
   assert.notEqual(failed.status, 0, 'a refused tag push must fail the release caller');
+  assert.deepEqual(waits(failed), [1000, 3000]);
+  assert.equal(failed.stderr.match(/test: reject tag publication/g)?.length, 3);
   const object = git(repo, 'rev-parse', ref);
   assert.equal(git(repo, 'cat-file', '-t', object), 'tag');
   assert.equal(git(repo, 'rev-parse', `${ref}^{commit}`), commit);
-  assert.match(git(repo, 'cat-file', '-p', object), new RegExp(`Runtime: ${RUNTIME}`));
+  const record = git(repo, 'cat-file', '-p', object);
+  assert.match(record, new RegExp(`Runtime: ${RUNTIME}`));
   assert.equal(git(remote, 'for-each-ref', '--format=%(objectname)', ref), '');
   const recovery = /ledger: resume tag publication only: (.+)/.exec(failed.stderr)?.[1];
   assert.ok(recovery, 'failure must give an executable tag-only recovery command');
-  assert.ok(failed.stderr.includes(git(repo, 'cat-file', '-p', object)), 'the log keeps the record when the checkout goes');
+  assert.ok(failed.stderr.includes(record), 'the log keeps the record when the checkout goes');
   rmSync(hook);
   git(repo, 'commit', '--quiet', '--allow-empty', '-m', 'New source after release');
   const resumed = spawnSync('sh', ['-c', recovery], { cwd: repo, env, encoding: 'utf8' });
@@ -70,6 +82,7 @@ test('a tag push that fails once is tried again', (t) => {
   writeFileSync(join(remote, 'hooks/pre-receive'), '#!/bin/sh\n[ -e tried ] || { touch tried; exit 1; }\n', { mode: 0o755 });
   const tagged = cli('tag', 'ios/build-9', 'iOS build 9', `Runtime=${RUNTIME}`);
   assert.equal(tagged.status, 0, tagged.stderr);
+  assert.deepEqual(waits(tagged), [1000]);
   assert.equal(git(remote, 'for-each-ref', '--format=%(refname)', 'refs/tags'), 'refs/tags/ios/build-9');
 });
 
@@ -86,6 +99,7 @@ test('tag publication refuses a different remote annotation even when both tags 
   assert.notEqual(localObject, remoteObject);
   const failed = cli('publish-tag', name);
   assert.notEqual(failed.status, 0, 'a conflicting release record must not pass for published');
+  assert.deepEqual(waits(failed), []);
   assert.equal(git(remote, 'rev-parse', ref), remoteObject);
   assert.equal(git(repo, 'rev-parse', ref), localObject);
 });
@@ -97,6 +111,7 @@ test('a successful push is incomplete until the remote advertises the annotated 
   writeFileSync(join(remote, 'hooks/post-receive'), '#!/bin/sh\nwhile read -r old new ref; do git update-ref -d "$ref"; done\n', { mode: 0o755 });
   const failed = cli('tag', name, 'Website APK', `Runtime=${RUNTIME}`);
   assert.notEqual(failed.status, 0, 'push exit status alone does not confirm publication');
+  assert.deepEqual(waits(failed), [1000, 3000]);
   assert.equal(git(remote, 'for-each-ref', '--format=%(objectname)', ref), '');
   assert.equal(git(repo, 'cat-file', '-t', git(repo, 'rev-parse', ref)), 'tag');
 });

@@ -5,12 +5,10 @@
  * data run their production owners. This does not render native rows or exercise background timer delivery.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { test, type TestContext } from 'node:test';
-import vm from 'node:vm';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
+import { compile } from '../../test/compile';
 import * as copy from '@/copy';
 import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
@@ -23,7 +21,7 @@ import { CRUMBS_PAGE_ENDPOINT, type BandcampDocument } from '@/bandcamp/wire';
 import { EMPTY_GATHER_STATE } from '@/fetcher/sink';
 
 import { BAND_ID, bandDetailsPayload, discographyItem, feedPayload, followingBandsFirstPage, PREORDER_ITEM_ID, PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { countForProjection, insertRawDocument } from '../store/rawDocuments';
 import type { AppState } from './appState';
 import * as filterSettings from './filterSettings';
@@ -34,21 +32,16 @@ import * as land from './land';
 import * as mountedScreens from './mountedScreens';
 import * as storeHandle from './storeHandle';
 
-const require = createRequire(import.meta.url);
-const ts = require('typescript') as typeof import('typescript');
 type Element = { readonly type: unknown; readonly props: { readonly data: readonly Item[]; readonly children?: readonly (Element | null)[] } };
 type Item = { readonly kind: string; readonly key: string; readonly day?: string; readonly heardDay?: string; readonly tracksOut?: number | null; readonly numTracks?: number | null; readonly cards?: readonly { readonly day: string; readonly out: string }[] };
 type Slot = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 
 function load(file: string, imports: Record<string, unknown>) {
-  const source = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText;
   const module = { exports: {} as Record<string, unknown> };
-  vm.runInNewContext(source, {
+  compile(new URL(file, import.meta.url)).runInNewContext({
     module, exports: module.exports, Date, setInterval, clearInterval, setTimeout, clearTimeout,
     require: (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; },
-  }, { filename: file });
+  });
   return module.exports;
 }
 
@@ -56,12 +49,6 @@ function load(file: string, imports: Record<string, unknown>) {
 type FilterRig = { params: { people?: string } };
 
 const settle = () => new Promise<void>((done) => setImmediate(done));
-
-async function openStore(t: TestContext) {
-  const { db, close } = await openTestStore();
-  t.after(close);
-  return db;
-}
 
 function mount(file: string, db: SQLiteDatabase, provider = false, filter: FilterRig = { params: {} }) {
   const screenSlots: Slot[] = [];
@@ -232,7 +219,7 @@ async function seedUndetailedUpcoming(db: SQLiteDatabase) {
 
 async function mountedUpcoming(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.parse('2026-10-12T12:00:00.000Z') });
-  const db = await openStore(t);
+  const db = await testDb(t);
   await seedUndetailedUpcoming(db);
   const at = mount('../app/(tabs)/releases/upcoming.tsx', db, true);
   t.after(at.unmount);
@@ -319,7 +306,7 @@ for (const file of ['../app/(tabs)/releases/index.tsx', '../app/(tabs)/releases/
     t.after(() => { if (previousTZ === undefined) delete process.env.TZ; else process.env.TZ = previousTZ; });
     // Start just before local midnight; the release day is still ahead in GMT at local 00:00.
     t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T21:59:59.000Z') });
-    const db = await openStore(t);
+    const db = await testDb(t);
     await seedPreorder(db);
     const at = mount(file, db);
     t.after(at.unmount);
@@ -355,7 +342,7 @@ const SAVED_4: FilterSettings = { people: { on: true, min: 4 }, tags: ['dub'] };
 
 test("New releases shows ?people=1 at 1+ with the Fan's tags for the visit, writes nothing, and leaving the tab restores what is saved", async (t) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T10:00:00.000Z') });
-  const db = await openStore(t);
+  const db = await testDb(t);
   await seedPreorder(db);
   await filterSettings.writeFilterSettings(db, SAVED_4);
   const rig: FilterRig = { params: { people: '1' } };
@@ -379,7 +366,7 @@ test("New releases shows ?people=1 at 1+ with the Fan's tags for the visit, writ
 });
 
 async function savedFilters(t: TestContext) {
-  const db = await openStore(t);
+  const db = await testDb(t);
   await filterSettings.writeFilterSettings(db, SAVED_4);
   const at = mount('../app/(tabs)/releases/index.tsx', db);
   t.after(at.unmount);

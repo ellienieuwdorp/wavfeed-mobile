@@ -5,7 +5,6 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 type Element = { type: string | ((props: Record<string, unknown>) => Element); props: Record<string, unknown> };
@@ -56,6 +55,9 @@ const native = new Map([
 ]);
 
 // Node strips .ts; only the real banner's JSX needs transpiling. Native IO and React hooks stay at the test boundary.
+const banner = ts.transpileModule(readFileSync(new URL('./UpdateBanner.tsx', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
 registerHooks({
   resolve(specifier, context, next) {
     const source = native.get(specifier);
@@ -64,7 +66,7 @@ registerHooks({
   },
   load(url, context, next) {
     if (url.startsWith('file:') && new URL(url).pathname.endsWith('/UpdateBanner.tsx')) {
-      return { format: 'module', source: ts.transpileModule(readFileSync(fileURLToPath(url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX } }).outputText, shortCircuit: true };
+      return { format: 'module', source: banner, shortCircuit: true };
     }
     return next(url, context);
   },

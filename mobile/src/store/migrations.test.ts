@@ -10,9 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
@@ -30,7 +28,7 @@ import {
   preorderTralbumBlob,
   releasePagePayload,
 } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { openTestStore, storeFile, testDb } from '../../test/nodeDb';
 import { FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { ErrorReport } from '../tally/errorReport';
 import { errorReports } from '../tally/errors';
@@ -91,10 +89,8 @@ const CRUMB = '|collect_item_cb|1727531042|q8Zc+Lm/2vXe0sPd9RkYbQ==';
 const FETCHED_AT = '2026-09-28T14:00:00.000Z';
 
 test('migration 3 deletes the feed pokes stored as HTML and leaves no crumb in the file', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'wavfeed-migrate-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, 'store.db');
-  const { db, close } = await openTestStore(file);
+  const { file, open } = storeFile(t);
+  const { db, close } = await open();
   await heldAt(db, 2);
   const html = `<meta id="js-crumbs-data" data-crumbs="{&quot;collect_item_cb&quot;:&quot;${CRUMB}&quot;}">`;
   const url = 'https://bandcamp.com/ellie/feed';
@@ -295,8 +291,7 @@ test('migration 9 and the replay it comes with put the album of a Track bought a
 });
 
 test('migration 11 and the replay it comes with credit the artist a held feed page names, apart from its Page', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 7, 20, 12));
   await insertRawDocument(db, {
     endpoint: FEED_UPDATES_ENDPOINT,
@@ -331,8 +326,7 @@ test('a store a newer bundle migrated past the code opens as it is, reported as 
 });
 
 test('migration 10 preserves gapped raw provenance and cursors, and admits older-bundle inserts after rollback', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   // Build the old projected state, then remove the additive schema before exercising its migration.
   const first = { endpoint: FEED_UPDATES_ENDPOINT, payload: feedPayload({ entries: [preorderNrEntry()] }), fetchedAt: FETCHED_AT };
   const held = await insertRawDocument(db, first);

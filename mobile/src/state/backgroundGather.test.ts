@@ -34,12 +34,11 @@ const native = globalThis as { __openDatabaseAsync?: () => Promise<SQLiteDatabas
 const caughtUp: GatherState = { ...EMPTY_GATHER_STATE, identity: FAN, initialWalkDone: true };
 let db: SQLiteDatabase;
 
-beforeEach(async () => {
-  await resetRig();
+beforeEach(async (t) => {
+  await resetRig(t);
   rig.feed = stories(3, 1001);
   Object.assign(bandcampSession, session);
   mock.timers.enable({ apis: ['Date'], now: START });
-  mock.method(console, 'warn', () => undefined);
   foreground.currentState = 'background';
   native.__openDatabaseAsync = async () => Object.assign(rig.db, { closeAsync: async () => undefined });
   native.__deleteDatabaseAsync = async () => undefined;
@@ -142,10 +141,12 @@ test('a store emptied for a sign-in over the Demo is due no rebuild', async () =
   assert.equal(await gatherInBackground(), 'ran');
 });
 
-test('a store that will not open fails the run without throwing', async () => {
+test('a store that will not open fails the run without throwing', async (t) => {
+  const warning = t.mock.method(console, 'warn', () => undefined);
   await removeSharedStore();
   native.__openDatabaseAsync = () => Promise.reject(new Error('disk I/O error'));
   assert.equal(await gatherInBackground(), 'failed');
+  assert.deepEqual(warning.mock.calls.map((call) => call.arguments), [['background gather stopped on the store:', 'disk I/O error']]);
 });
 
 test('screens that mount mid-run load the running phase, then hear the rest of the run until they unmount', async () => {
