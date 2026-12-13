@@ -9,7 +9,7 @@ import { after, before, describe, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { DAY, enterHistory, makeHistory, oracleRows } from '../../test/history';
-import { openTestStore } from '../../test/nodeDb';
+import { openTestStore, testDb } from '../../test/nodeDb';
 import { buildCurated } from '../domain/curate';
 import { type NewReleasesView, newReleasesOf } from '../domain/newReleases';
 import { filterNewReleases, PEOPLE_MAX, PEOPLE_MIN, type ReleaseFilter } from '../domain/releaseFilter';
@@ -54,19 +54,19 @@ describe('over a long history', () => {
   let close: () => void;
   let rows: FeedStoryRow[];
   let onAlbums: FeedStoryRow[];
-  let later: Awaited<ReturnType<typeof enterHistory>>;
+  let today: NewReleasesView;
 
   before(async () => {
     ({ db, close } = await openTestStore());
-    later = await enterHistory(db, makeHistory(SIZE, NOW), NOW, 100);
+    await enterHistory(db, makeHistory(SIZE, NOW), NOW, 100);
     await fold(db);
     rows = await oracleRows(db);
     onAlbums = await oracleRows(db, { onAlbums: true });
+    today = await readNewReleases(db, { now: NOW });
   });
   after(() => close());
 
   test('New releases match the rules, today and 200 days back', async () => {
-    const today = await readNewReleases(db, { now: NOW });
     assert.ok(today.weeks.length > 0 && today.upcoming.length > 0, 'the history reaches both halves of the view');
     const entries = today.weeks.flatMap((week) => week.releases);
     assert.ok(entries.some((entry) => entry.key.startsWith('bought:')), 'a Release only Fans bought joins the weeks');
@@ -96,8 +96,8 @@ describe('over a long history', () => {
     assert.ok(early.some((row) => albums.has(`a:${row.itemId}`)), "an early Track purchase counts on its album's released row");
   });
 
-  test("the filter's counts match the list it leaves, for every minimum and every tag", async () => {
-    const view = await readNewReleases(db, { now: NOW });
+  test("the filter's counts match the list it leaves, for every minimum and every tag", () => {
+    const view = today;
     const releasesIn = (shown: NewReleasesView) =>
       new Set([...shown.upcoming, ...shown.weeks.flatMap((week) => week.releases.map((entry) => entry.release))].map((r) => `${r.itemType}:${r.itemId}`)).size;
     const filters: ReleaseFilter[] = [
@@ -105,21 +105,21 @@ describe('over a long history', () => {
       { people: { on: true, min: 2 }, tags: [] },
       { people: { on: true, min: 1 }, tags: ['dub', 'jazz'] },
     ];
+    const total = releasesIn(view);
+    const minima = Array.from({ length: PEOPLE_MAX - PEOPLE_MIN + 1 }, (_, i) => PEOPLE_MIN + i);
+    const counts = minima.map((min) => ({ min, count: filterNewReleases(view, { people: { on: true, min }, tags: [] }).matching }));
     for (const filter of filters) {
       const result = filterNewReleases(view, filter);
       assert.equal(result.matching, releasesIn(result.view));
-      assert.equal(result.total, releasesIn(view));
+      assert.equal(result.total, total);
       assert.ok(result.view.weeks.every((week) => week.releases.length > 0), 'no week head over nothing');
       assert.deepEqual(result.tags.map((tag) => tag.normName).sort(), ['ambient', 'drone', 'dub', 'electronic', 'jazz', 'techno'], 'places are no tag');
       for (const tag of result.tags) {
         assert.equal(tag.count, filterNewReleases(view, { people: filter.people, tags: [tag.normName] }).matching, tag.normName);
       }
-      assert.deepEqual(result.byMinimum.map(({ min }) => min), Array.from({ length: PEOPLE_MAX - PEOPLE_MIN + 1 }, (_, i) => PEOPLE_MIN + i));
-      for (const { min, count } of result.byMinimum) {
-        assert.equal(count, filterNewReleases(view, { people: { on: true, min }, tags: [] }).matching, `at least ${min}`);
-      }
+      assert.deepEqual(result.byMinimum, counts);
+      if (filter.people.on && filter.tags.length === 0) assert.ok(result.matching < total, 'the people minimum narrows the history');
     }
-    assert.ok(filterNewReleases(view, { people: { on: true, min: 2 }, tags: [] }).matching < releasesIn(view), 'the people minimum narrows the history');
   });
 
   test('Curated matches the rules', async () => {
@@ -127,14 +127,17 @@ describe('over a long history', () => {
     assert.ok(curated.boughtByFollowed.length > 0 && curated.inTheirOwnWords.length > 0, 'the history fills Curated');
     assert.deepEqual(curated, buildCurated(rows));
   });
+});
 
-  test('a rebuild answers what folding page by page answered', async () => {
-    for (const doc of later) await insertRawDocument(db, doc);
-    await fold(db);
-    const curated = await readCurated(db);
-    const newReleases = await readNewReleases(db, { now: NOW });
-    await rebuild(db);
-    assert.deepEqual(await readCurated(db), curated);
-    assert.deepEqual(await readNewReleases(db, { now: NOW }), newReleases);
-  });
+test('a rebuild answers what folding page by page answered', async (t) => {
+  const db = await testDb(t);
+  const later = await enterHistory(db, makeHistory(SIZE, NOW), NOW, 100);
+  await fold(db);
+  for (const doc of later) await insertRawDocument(db, doc);
+  await fold(db);
+  const curated = await readCurated(db);
+  const newReleases = await readNewReleases(db, { now: NOW });
+  await rebuild(db);
+  assert.deepEqual(await readCurated(db), curated);
+  assert.deepEqual(await readNewReleases(db, { now: NOW }), newReleases);
 });

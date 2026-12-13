@@ -38,7 +38,7 @@ function parseEntries(...entries: unknown[]) {
 }
 
 describe('purchases', () => {
-  test('records the buying Fan, the Page and the Story, dated at the purchase', () => {
+  test('records the buying Fan, the Page, the Release and the Story dated at the purchase', () => {
     const result = parseEntries(fpEntry());
 
     assert.deepEqual(only(result.fans), {
@@ -64,10 +64,7 @@ describe('purchases', () => {
       genreId: 10,
     });
     assert.deepEqual(result.skipped, NO_SKIPS);
-  });
-
-  test('carries the Release through with its tags, its artist credit apart from the Page, and no release date (ADR-0011)', () => {
-    assert.deepEqual(only(parseEntries(fpEntry()).releases), {
+    assert.deepEqual(only(result.releases), {
       itemType: 'a',
       itemId: ITEM_ID,
       bandId: BAND_ID,

@@ -126,14 +126,6 @@ afterEach(() => {
   mock.timers.reset();
 });
 
-test('a first walk longer than a dozen turns runs to its end in one sitting while the app is open', async () => {
-  await gather();
-  assert.ok(turns > 12, `took ${turns} turns`);
-  assert.equal(await walkDone(), true);
-  assert.equal(await walk(), null);
-  assert.equal(stopped(), 'stopped:false');
-});
-
 test('partial lists wait between automatic attempts and manual-chain continuations, but a new pull retries them', async (t) => {
   feed = feed.slice(0, 40 * PAGE_SIZE);
   const incomplete = async () => ok({ pages: 1, seen: 0, complete: false });
@@ -168,15 +160,6 @@ const untilBackground = (page = servedPage) => (olderThan: number) => {
   return page(olderThan);
 };
 
-test('the chain stops when the app leaves the foreground, with the walk held for the next wake', async () => {
-  feedPage = untilBackground();
-  await gather();
-  assert.equal(turns, 3);
-  assert.equal(await walkDone(), false);
-  assert.ok(((await walk())?.pagesDone ?? 0) > 0);
-  assert.equal(stopped(), 'stopped:false', 'the next open resumes it');
-});
-
 test('turns that leave the walk where it was end the chain, and a turn that moves it starts the count again', async () => {
   slowProbe = (turn) => {
     // Past twenty turns the Fan answers signed out, so a chain the guard failed to end stops here instead of spinning.
@@ -210,14 +193,6 @@ test('a caught-up chain whose feed stays unreachable ends after its retries, tho
   feedPage = (olderThan) => (turns > 20 ? servedPage(olderThan) : { kind: 'unreachable' });
   await gather('refresh');
   assert.equal(turns, 1 + FAILED_RETRIES);
-});
-
-test('a failed turn uses a retry only until a turn moves the walk again', async () => {
-  let asked = 0;
-  feedPage = (olderThan) => ((asked += 1) % 15 === 0 ? { kind: 'unreachable' } : servedPage(olderThan));
-  await gather();
-  assert.ok(asked > 15 * (1 + FAILED_RETRIES), `asked ${asked} pages`);
-  assert.equal(await walkDone(), true);
 });
 
 test('a sign-out from Settings mid-chain ends the chain before the next probe answers for it', async () => {
@@ -286,8 +261,12 @@ test('a store closed under the chain ends it without a rejection', async () => {
 const names = () => tallies.map((tally) => tally.name);
 const finished = () => tallies.find((tally) => tally.name === 'gather_finished')?.props;
 
-test('the chain that ends the first walk sends one sync_run_finished and one gather_finished, and the next chain no Sync Run', async () => {
+test('a long first walk finishes in one chain and reports its Sync Run only once', async () => {
   await gather();
+  assert.ok(turns > 12, `took ${turns} turns`);
+  assert.equal(await walkDone(), true);
+  assert.equal(await walk(), null);
+  assert.equal(stopped(), 'stopped:false');
   assert.deepEqual(names(), ['sync_run_finished', 'gather_finished']);
   assert.deepEqual(tallies[0]?.props, { pages: '21 to 100', stories: '100+', took: '10m+' });
   assert.deepEqual(finished(), {
@@ -315,16 +294,22 @@ test('the chain that ends the first walk sends one sync_run_finished and one gat
 test('a chain the background ends sends gather_finished alone, with the walk still pending', async () => {
   feedPage = untilBackground();
   await gather();
+  assert.equal(turns, 3);
+  assert.equal(await walkDone(), false);
+  assert.ok(((await walk())?.pagesDone ?? 0) > 0);
+  assert.equal(stopped(), 'stopped:false', 'the next open resumes it');
   assert.deepEqual(names(), ['gather_finished']);
   assert.equal(finished()?.outcome, 'out_of_budget');
   assert.equal(finished()?.walk_pending, true);
   assert.equal(finished()?.turns, '2 to 5');
 });
 
-test('the retries a chain spends on unanswered turns are counted across the whole chain', async () => {
+test('progress restores retries and the final Tally counts them across the chain', async () => {
   let asked = 0;
   feedPage = (olderThan) => ((asked += 1) % 15 === 0 ? { kind: 'unreachable' } : servedPage(olderThan));
   await gather();
+  assert.ok(asked > 15 * (1 + FAILED_RETRIES), `asked ${asked} pages`);
+  assert.equal(await walkDone(), true);
   assert.deepEqual(names(), ['sync_run_finished', 'gather_finished']);
   // Past FAILED_RETRIES, since each turn that moves the walk gives the retries back.
   assert.equal(finished()?.retries, '6 to 20');

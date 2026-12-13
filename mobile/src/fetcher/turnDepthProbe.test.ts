@@ -22,18 +22,7 @@ describe('the depth probe', () => {
     assert.equal(rig.gather.storiesSoFar, held.pagesDone * PAGE_SIZE, 'only the walk counts');
     assert.ok((await storyCount()) > rig.gather.storiesSoFar, "the probe's answers are folded");
 
-    rig.cursors = [];
-    assert.equal((await turn()).outcome, 'done');
-    assert.equal(rig.cursors[0], held.olderThan, 'a resumed walk goes on from its cursor without probing again');
-    assert.equal(rig.gather.storiesSoFar, rig.feed.length);
-    assert.equal(await storyCount(), rig.feed.length);
-  });
-
-  test('a first walk keeps each probe answer and its own last pages as samples for the fill', async () => {
-    rig.feed = [...stories(40, 1000), ...daily(12, 2000, 2014, 2, 10)];
-    assert.equal((await turn(10_000)).outcome, 'out_of_budget');
-    const held = await rig.sink.readWalk();
-    assert.ok(held !== null && held.samples !== undefined && held.recent !== undefined);
+    assert.ok(held.samples !== undefined && held.recent !== undefined);
     assert.equal(held.samples.length, held.probeOldest.length, 'one sample per probe answer with entries');
     for (const sample of held.samples) {
       assert.ok(held.probeOldest.includes(sample.oldest) && sample.newest >= sample.oldest && sample.count > 0);
@@ -41,6 +30,12 @@ describe('the depth probe', () => {
     assert.equal(held.recent.length, Math.min(held.pagesDone, RATE_PAGES));
     assert.equal(held.recent.at(-1)?.oldest, held.olderThan, "the last page's oldest Story is the cursor");
     assert.ok(held.recent.every((page) => page.count === PAGE_SIZE));
+
+    rig.cursors = [];
+    assert.equal((await turn()).outcome, 'done');
+    assert.equal(rig.cursors[0], held.olderThan, 'a resumed walk goes on from its cursor without probing again');
+    assert.equal(rig.gather.storiesSoFar, rig.feed.length);
+    assert.equal(await storyCount(), rig.feed.length);
   });
 
   test('a walk probed before the walk kept samples reads them once from the answers the probe landed', async () => {

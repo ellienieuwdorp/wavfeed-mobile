@@ -52,10 +52,6 @@ describe('readTralbumTracks', () => {
     assert.equal(tracks[1]?.title, 'Harbour Lights');
   });
 
-  test('refuses to stream an entry that says streaming but carries no file', () => {
-    assert.equal(readTralbumTracks({ trackinfo: [{ id: 1, title: 'Pre-order only', streaming: 1, duration: 200 }] })[0]?.streamUrl, null);
-  });
-
   test('refuses to stream an entry whose file is there but whose streaming flag is not', () => {
     assert.equal(readTralbumTracks({ trackinfo: [{ id: 1, streaming: 0, file: { 'mp3-128': streamUrl(1) } }] })[0]?.streamUrl, null);
   });

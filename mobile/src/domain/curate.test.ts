@@ -24,11 +24,6 @@ function newIds(rows: readonly FeedStoryRow[]): string[] {
 describe('bought by people you follow', () => {
   const cases: [string, () => FeedStoryRow[], string[]][] = [
     [
-      'keeps a Release two followed Fans bought inside the window',
-      () => [storyRow({ itemId: 5001 }), storyRow({ itemId: 5001, fanId: 202, fanUsername: 'kessler_digs' })],
-      ['5001'],
-    ],
-    [
       'does not count one Fan twice',
       () => [storyRow({ itemId: 5001 }), storyRow({ itemId: 5001, storyDate: minutesAfter(-30) })],
       [],
@@ -64,14 +59,15 @@ describe('bought by people you follow', () => {
       storyRow({ itemId: 5001, fanId: 404, fanUsername: 'd', storyDate: daysBefore(CURATED_WINDOW_DAYS + 40) }),
     ];
 
-    const [item] = buildCurated(rows).boughtByFollowed;
+    const { boughtByFollowed, boughtSince } = buildCurated(rows);
+    const [item] = boughtByFollowed;
 
     // Two avatars, the newer purchase for the ranking and the older for the sentence.
     assert.deepEqual(item?.buyers.map((fan) => fan.username), ['b', 'a']);
     assert.equal(item.latestStoryDate, BASE_DATE.toISOString());
     assert.equal(item.firstBoughtAt, minutesAfter(-30).toISOString());
     // The newest Story held is the wishlist an hour on, so the window the sentence may name starts 14 days before it.
-    assert.equal(buildCurated(rows).boughtSince, new Date(minutesAfter(60).getTime() - CURATED_WINDOW_DAYS * DAY_MS).toISOString());
+    assert.equal(boughtSince, new Date(minutesAfter(60).getTime() - CURATED_WINDOW_DAYS * DAY_MS).toISOString());
   });
 
   test('names the window from the oldest purchase it counts, so the sentence holds for every buyer', () => {

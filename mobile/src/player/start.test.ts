@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { startAt, startAudio, type StartingPlayer } from './start';
+import { startAt, type StartingPlayer } from './start';
 
 /** A player that records what it was handed and, when `refuses`, throws from `play()` as iOS's session activation does. */
 function player(refuses: boolean): StartingPlayer & { readonly calls: string[] } {
@@ -22,11 +22,6 @@ function player(refuses: boolean): StartingPlayer & { readonly calls: string[] }
 }
 
 const FROM = { status: 'loading', index: null, playing: false, expiresAt: 7 } as const;
-
-test('a throw from play() answers that audio did not start, and a play that returns answers that it did', () => {
-  assert.equal(startAudio(player(true)), false);
-  assert.equal(startAudio(player(false)), true);
-});
 
 test('a refused start keeps the Track loaded and paused at its index, and the load names it refused', () => {
   const refusing = player(true);
