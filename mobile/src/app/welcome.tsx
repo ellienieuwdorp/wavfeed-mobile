@@ -24,9 +24,9 @@ const MARK_HEIGHT = Math.round((MARK_WIDTH * 138) / 300);
 function Step({ icon, title, detail }: { icon: GlyphName; title: string; detail: string }) {
   const { c } = useTokens();
   return (
-    <View accessible style={{ flexDirection: 'row', gap: 14 }}>
-      <View aria-hidden style={{ width: 32, alignItems: 'center', paddingTop: 1 }}>
-        <Glyph name={icon} size={24} weight="medium" colour={c.accent} />
+    <View accessible style={{ flexDirection: 'row', gap: 10 }}>
+      <View aria-hidden style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tint }}>
+        <Glyph name={icon} size={20} weight="medium" colour={c.accentText} />
       </View>
       <View style={{ flex: 1, gap: 3 }}>
         <Type scale="head" style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
@@ -67,13 +67,13 @@ export default function Welcome() {
       contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 20 }}
     >
       <Image source={MARK} tintColor={c.accent} accessible accessibilityLabel={w.mark} style={{ width: MARK_WIDTH, height: MARK_HEIGHT }} />
-      <View style={{ paddingTop: 22, gap: 10 }}>
+      <View style={{ flexGrow: 1, paddingTop: 22, gap: 10 }}>
         <Type accessibilityRole="header" scale="head" style={{ fontSize: ios ? 34 : 32, lineHeight: 39, fontWeight: ios ? '700' : '500', letterSpacing: -0.7, color: c.ink }}>
           {w.title}
         </Type>
         <Type style={{ fontSize: 17, lineHeight: 24, color: c.sub }}>{w.sub}</Type>
       </View>
-      <View style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 36, gap: 22 }}>
+      <View style={{ flexGrow: 1.5, paddingTop: 40, paddingBottom: 36, gap: 28 }}>
         <Step icon="phone" title={w.account} detail={w.custody} />
         <Step icon="mail" title={w.email} detail={w.confirm} />
         <Step icon="history" title={w.history} detail={w.progress} />

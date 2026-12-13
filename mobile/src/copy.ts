@@ -530,7 +530,7 @@ export const copy = {
   welcome: {
     mark: 'wavfeed',
     title: 'Discover new music from pages you follow',
-    sub: 'Preview releases from your Bandcamp feed and see what people you follow bought.',
+    sub: 'Explore releases from your Bandcamp feed and see what people you follow bought.',
     account: 'Use your Bandcamp account',
     email: 'Confirm by email if asked',
     confirm: 'Bandcamp may ask on a new device or network. Open the link, then return to wavfeed.',
