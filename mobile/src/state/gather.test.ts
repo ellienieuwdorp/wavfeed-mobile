@@ -8,7 +8,8 @@ import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { FAN_ID, feedPayload, followingBandsFirstPage, nrEntry, purchaseAt } from '../../test/fixtures';
+import { followingBandsFirstPage, nrEntry, purchaseAt } from '../../test/fixtures';
+import { FAN, feedAnswer, ok, PAGE_SIZE, START, stories, type Story } from '../../test/gatherRig';
 import { openTestStore } from '../../test/nodeDb';
 import type { FeedUpdatesPage, OnDocument } from '../bandcamp/session';
 import type { BandcampAnswer, Identity } from '../bandcamp/wire';
@@ -32,16 +33,13 @@ registerHooks({
 const { chainStopped, FAILED_RETRIES, readDue, runner, STALL_TURNS } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string; heard?: (next: string) => void } };
 
-const START = Date.UTC(2026, 8, 25, 12, 0, 0);
-const PAGE_SIZE = 5;
 const REQUEST_MS = 10_000;
-const FAN: Identity = { fanId: FAN_ID, username: 'diggerfan' };
 
 let db: SQLiteDatabase;
 let close: () => void;
 let turns: number;
 let identity: BandcampAnswer<Identity>;
-let feed: { readonly itemId: number; readonly at: number }[];
+let feed: Story[];
 let feedPage: (olderThan: number) => BandcampAnswer<FeedUpdatesPage> | Promise<BandcampAnswer<FeedUpdatesPage>>;
 /** Turns whose identity probe answers after a minute, so the budget is spent before the walk. */
 let slowProbe: (turn: number) => boolean;
@@ -52,18 +50,11 @@ let events: string[];
 let invalidated: () => void;
 const stopped = () => events.filter((event) => event.startsWith('stopped:')).at(-1);
 
-const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
 const at = (): string => new Date(Date.now()).toISOString();
 
 function servedPage(olderThan: number, entryAt = purchaseAt): BandcampAnswer<FeedUpdatesPage> {
   const page = feed.filter((story) => story.at < olderThan).slice(0, PAGE_SIZE);
-  const dates = page.map((story) => story.at);
-  return ok({
-    document: { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: page.map((story) => entryAt(story.itemId, story.at)), oldestStoryDate: page.at(-1)?.at, newestStoryDate: page[0]?.at }), fetchedAt: at() },
-    entryCount: page.length,
-    oldestStoryDate: page.length === 0 ? null : Math.min(...dates),
-    newestStoryDate: page.length === 0 ? null : Math.max(...dates),
-  });
+  return feedAnswer(page, at(), entryAt);
 }
 
 const session: GatherSession = {
@@ -112,15 +103,16 @@ const walk = () => readKv<WalkState>(db, WALK_KEY);
 const walkDone = async () => (await readKv<GatherState>(db, GATHER_KEY))?.initialWalkDone === true;
 
 beforeEach(async () => {
-  ({ db, close } = await openTestStore());
+  const store = await openTestStore();
+  db = store.db;
+  close = () => { if (store.sync.isOpen) store.close(); };
   mock.timers.enable({ apis: ['Date', 'setTimeout'], now: START });
   mock.method(console, 'log', () => undefined);
   mock.method(console, 'warn', () => undefined);
   foreground.currentState = 'active';
   turns = 0;
   identity = ok(FAN);
-  const newest = Math.floor(START / 1000) - 3600;
-  feed = Array.from({ length: 80 * PAGE_SIZE }, (_, i) => ({ itemId: 1000 + i, at: newest - 60 * i }));
+  feed = stories(80 * PAGE_SIZE, 1000);
   feedPage = servedPage;
   slowProbe = () => false;
   tallies = [];
@@ -129,6 +121,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  close();
   mock.reset();
   mock.timers.reset();
 });
@@ -170,11 +163,13 @@ test('partial lists wait between automatic attempts and manual-chain continuatio
   assert.deepEqual(calls(), [3, 3], 'automatic reads retry partial lists when the attempt gate expires');
 });
 
+const untilBackground = (page = servedPage) => (olderThan: number) => {
+  if (turns === 3) foreground.currentState = 'background';
+  return page(olderThan);
+};
+
 test('the chain stops when the app leaves the foreground, with the walk held for the next wake', async () => {
-  feedPage = (olderThan) => {
-    if (turns === 3) foreground.currentState = 'background';
-    return servedPage(olderThan);
-  };
+  feedPage = untilBackground();
   await gather();
   assert.equal(turns, 3);
   assert.equal(await walkDone(), false);
@@ -318,10 +313,7 @@ test('the chain that ends the first walk sends one sync_run_finished and one gat
 });
 
 test('a chain the background ends sends gather_finished alone, with the walk still pending', async () => {
-  feedPage = (olderThan) => {
-    if (turns === 3) foreground.currentState = 'background';
-    return servedPage(olderThan);
-  };
+  feedPage = untilBackground();
   await gather();
   assert.deepEqual(names(), ['gather_finished']);
   assert.equal(finished()?.outcome, 'out_of_budget');
@@ -483,10 +475,7 @@ test('a first walk that replaces another hides nothing the store held', async ()
 
 test('a first walk the background cuts short hides on, since the next open resumes it', async () => {
   longHistory(60);
-  const reads = await watched('open', (olderThan) => {
-    if (turns === 3) foreground.currentState = 'background';
-    return announced(olderThan);
-  });
+  const reads = await watched('open', untilBackground(announced));
   const reached = reads.at(-1)?.releases ?? [];
   assert.ok(reached.length > 0);
   assert.deepEqual(reached, newest(reached.length));
