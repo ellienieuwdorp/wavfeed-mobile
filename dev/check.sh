@@ -25,15 +25,13 @@ present() {
   [ -d "$1" ]
 }
 
-# Prints the projects present that the paths on stdin touch; the single path ALL touches every one.
+# Route removed projects too. A missing directory must not turn a deletion into a green CI skip.
 touched() {
   local files code p
   files="$(cat)"
   code="$(grep -vE '\.md$' <<< "$files" || true)"
   for p in $PROJECTS; do
-    if ! present "$p"; then
-      continue
-    elif [ "$files" = ALL ] || grep -qE "$EVERY" <<< "$files"; then
+    if [ "$files" = ALL ] || grep -qE "$EVERY" <<< "$files"; then
       echo "$p"
     elif grep -qE "$(pattern "$p")" <<< "$code"; then
       echo "$p"
@@ -102,17 +100,42 @@ lint() {
   run . node dev/lint/budgets.mjs "$1"
 }
 
-# Migrations are numbered in order of reaching main, so a number origin/main gave another is refused.
+# CI has a full checkout without credentials. Compare against main on a pull request and its previous tip on push.
 migrations() {
-  step="migrations against origin/main"
+  local base=origin/main
+  step="migration base"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    base="${MIGRATION_BASE:?CI must provide the migration base}"
+  else
+    git fetch --quiet origin main
+  fi
+  step="migrations against $base"
   printf '\n== %s: %s\n' "$1" "$step"
-  git fetch --quiet origin main || echo "Cannot fetch origin/main: checking against the local copy." >&2
-  node dev/migrations.mjs "$1" origin/main
+  git rev-parse --verify --quiet "$base^{commit}" > /dev/null || { echo "Missing migration base: $base" >&2; return 1; }
+  node dev/migrations.mjs "$1" "$base"
 }
 
 check_mobile() {
   if [ "$ci" = 1 ]; then migrations mobile; fi
   if [ "$ci" = 1 ] || [ ! -d mobile/node_modules ]; then install mobile; fi
+  if [ "$ci" = 0 ]; then
+    verify_mobile
+    return
+  fi
+  # Both branches share the locked install. Wait for both, even if the first fails, so neither failure is lost.
+  local verify bundle result=0
+  step="mobile checks and export"
+  (trap 'failed $?' EXIT; verify_mobile) &
+  verify=$!
+  (trap 'failed $?' EXIT; export_mobile) &
+  bundle=$!
+  wait "$verify" || result=$?
+  wait "$bundle" || result=$?
+  step=""
+  return "$result"
+}
+
+verify_mobile() {
   run mobile npx tsc --noEmit
   lint mobile
   run mobile npm test
@@ -124,6 +147,9 @@ check_mobile() {
   # native fingerprint. The doctor is pinned and moves with the SDK.
   retry mobile env EXPO_OFFLINE=1 npx expo install --check
   retry mobile env EXPO_OFFLINE=1 npx --yes expo-doctor@1.21.9
+}
+
+export_mobile() {
   # Metro bundles what tsc and node --test never do: a native-only import, an asset path, a platform file.
   run mobile npx expo export --platform ios --platform android --output-dir dist
   # The sample rig stays out of a release bundle. The first grep fails when the sentinel leaves dev/sample.ts and the
@@ -132,9 +158,12 @@ check_mobile() {
   local sentinel='pick from an empty list'
   grep -q "$sentinel" mobile/src/dev/sample.ts
   ls mobile/dist/_expo/static/js/ios/*.hbc mobile/dist/_expo/static/js/android/*.hbc > /dev/null
-  if grep -r -a -q "$sentinel" mobile/dist/_expo; then
+  if grep -r -a -F "$sentinel" mobile/dist/_expo > /dev/null; then
     echo "dev/sample.ts is in a release bundle; import it behind a literal __DEV__" >&2
-    false
+    return 1
+  else
+    # grep exits 1 on no match. A read error must still fail the check.
+    [ "$?" = 1 ]
   fi
 }
 
@@ -183,6 +212,10 @@ fi
 passed=""
 for project in $selected; do
   if ! present "$project"; then
+    if [ "$ci" = 1 ]; then
+      step="required project missing from checkout"
+      exit 1
+    fi
     echo "dev/check.sh: this checkout has no $project; skipping it."
     continue
   fi

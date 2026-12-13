@@ -25,10 +25,10 @@ jobs:
     outputs:
       mobile: ${{ steps.diff.outputs.mobile }}
     steps:
-      # The full history holds the release tags the fingerprint check reads and the main the migration check reads.
+      # The merge and its first parent suffice for a pull request. A push can span any number of commits.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
       - id: diff
         env:
@@ -55,3 +55,5 @@ jobs:
           node-version: 26
       # --ci installs mobile/ and dev/lint/ from their lockfiles itself.
       - run: dev/check.sh --ci mobile
+        env:
+          MIGRATION_BASE: ${{ github.event_name == 'pull_request' && 'origin/main' || github.event.before }}

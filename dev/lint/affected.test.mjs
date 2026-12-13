@@ -22,6 +22,13 @@ test('a file moved out of the app touches it', (t) => {
   renameSync(join(dir, 'mobile/log.ts'), join(dir, 'log.ts'));
   git('add', '-A');
   git('commit', '--quiet', '-m', 'Move');
-  const out = execFileSync(join(dir, 'dev/check.sh'), ['--affected', 'HEAD^'], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const affected = () => execFileSync(join(dir, 'dev/check.sh'), ['--affected', 'HEAD^'], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+  const out = affected();
   assert.match(out, /^mobile=true$/m);
+
+  renameSync(join(dir, 'mobile'), join(dir, 'moved'));
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Move the rest');
+  assert.match(affected(), /^mobile=true$/m);
+  assert.throws(() => execFileSync(join(dir, 'dev/check.sh'), ['--ci', 'mobile'], { cwd: dir, env, stdio: 'pipe' }), /required project missing/);
 });
