@@ -15,7 +15,7 @@ export const LIMITS = { share: 0.15, headerLines: 8, docLines: 4 };
 const DIRECTIVE = /^[\s*]*(eslint-|oxlint-|@ts-|\/ <reference|[#@]__PURE__|prettier-ignore|c8 ignore|v8 ignore|istanbul ignore)/;
 const UNEXPLAINED_SUPPRESSION = /^[\s*]*(eslint|oxlint)-disable(?![^\n]*\s--\s+\S)/;
 const HISTORY =
-  /\b(ported|copied|lifted|carried over|migrated) from\b|\b(it|this|that|which|we|they) used to\b|\bused to (be|have|read|call|live|hold)\b|\b(previously|formerly|originally)\b|\banymore\b|\b(was|were|has been|have been) (changed|renamed|moved|replaced|removed|dropped|deleted|split|merged|rewritten)\b/i;
+  /\b(ported|copied|lifted|carried over|migrated) from\b|\b(it|this|that|which|we|they) used to\b|\bused to (be|have|read|call|live|hold)\b|^\s*(previously|formerly|originally)[, ]+\b(the|this|we|it|a|an)\b|\b(was|were|has been|have been) (changed|renamed|moved|replaced|removed|dropped|deleted|split|merged|rewritten)\b/i;
 const BANNER = /^[\s*/]*([-=*#~_\u2500\u2501\u2550]{3,}|#(end)?region\b)|[-=\u2500\u2501\u2550]{4,}\s*$/;
 // A line of code ends in one of these or opens with a keyword; prose rarely does both and parses too.
 const CODE_SHAPE = /[;{}]\s*$|^\s*(const|let|var|return|import|export|await|if|for|while|function|class|type|interface)\b.*[=({;]|^\s*[\w.$]+\(.*\);?\s*$/;
