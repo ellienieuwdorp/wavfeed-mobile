@@ -42,6 +42,19 @@ export const ok = <T>(value: T): BandcampAnswer<T> => ({ kind: 'ok', value });
 
 export const at = (): string => new Date(rig.clock).toISOString();
 
+export function feedAnswer(page: Story[], fetchedAt: string, entryAt = purchaseAt): BandcampAnswer<FeedUpdatesPage> {
+  const dates = page.map((story) => story.at);
+  const oldestStoryDate = page.length === 0 ? undefined : Math.min(...dates);
+  const newestStoryDate = page.length === 0 ? undefined : Math.max(...dates);
+  const payload = feedPayload({ entries: page.map((story) => entryAt(story.itemId, story.at)), oldestStoryDate, newestStoryDate });
+  return ok({
+    document: { endpoint: 'fan_dash_feed_updates', payload, fetchedAt },
+    entryCount: page.length,
+    oldestStoryDate: oldestStoryDate ?? null,
+    newestStoryDate: newestStoryDate ?? null,
+  });
+}
+
 export const session: GatherSession = {
   async probeIdentity() {
     rig.probes += 1;
@@ -90,16 +103,7 @@ export const session: GatherSession = {
     if (refusal !== null) return refusal;
     const cursor = rig.replayFloor === null ? olderThan : Math.max(olderThan, rig.replayFloor);
     const page = rig.feed.filter((story) => story.at < cursor).sort((a, b) => b.at - a.at).slice(0, PAGE_SIZE);
-    const dates = page.map((story) => story.at);
-    const oldestStoryDate = page.length === 0 ? undefined : Math.min(...dates);
-    const newestStoryDate = page.length === 0 ? undefined : Math.max(...dates);
-    const payload = feedPayload({ entries: page.map((story) => purchaseAt(story.itemId, story.at)), oldestStoryDate, newestStoryDate });
-    return ok({
-      document: { endpoint: 'fan_dash_feed_updates', payload, fetchedAt: at() },
-      entryCount: page.length,
-      oldestStoryDate: oldestStoryDate ?? null,
-      newestStoryDate: newestStoryDate ?? null,
-    });
+    return feedAnswer(page, at());
   },
   async fetchReleasePage(url, key) {
     rig.clock += REQUEST_MS;
