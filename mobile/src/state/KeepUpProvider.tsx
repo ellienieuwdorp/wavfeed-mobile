@@ -31,7 +31,15 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
   const [answer, setAnswer] = useState<boolean | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
-    readKeepUp(db).then((held) => alive && setAnswer(held), () => undefined);
+    // If the preference cannot be read, leave updates off and let the rest of onboarding proceed.
+    readKeepUp(db).then(
+      (held) => {
+        if (alive) setAnswer(held);
+      },
+      () => {
+        if (alive) setAnswer(false);
+      },
+    );
     return () => {
       alive = false;
     };

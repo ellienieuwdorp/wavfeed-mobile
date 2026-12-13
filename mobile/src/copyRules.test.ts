@@ -28,21 +28,9 @@ test('the ask and the Usage group never say telemetry, event or tracking, and th
   const yourCode = codeSentence(s.yourCode, CODE);
   const turnedOff = codeSentence(s.turnedOff, CODE);
   const strings = [
-    copy.usageAsk.title,
-    ...copy.usageAsk.body,
-    copy.usageAsk.link,
-    copy.usageAsk.yes,
-    copy.usageAsk.no,
-    s.usageHead,
-    s.share,
-    s.usageFoot,
-    yourCode,
-    turnedOff,
-    s.turnOffFailed,
-    s.copyCode,
-    s.copied,
-    s.privacy,
-    s.feedback,
+    copy.usageAsk.title, ...copy.usageAsk.body, copy.usageAsk.link, copy.usageAsk.yes, copy.usageAsk.no,
+    s.usageHead, s.share, s.usageFoot, yourCode, turnedOff, s.turnOffFailed, s.copyCode, s.copied,
+    s.privacy, s.feedback,
     s.feedbackBody({ version: '1.0.0', build: '37', os: 'iOS 26', code: CODE }),
   ];
   for (const text of strings) {
@@ -60,23 +48,11 @@ test('the ask and the Usage group never say telemetry, event or tracking, and th
 test('every line under a Settings group or on the first screen is two sentences at most', () => {
   const s = copy.settings;
   const lines = [
-    s.custody,
-    s.notGathering,
-    s.removeAllBody(true),
-    s.removeAllBody(false),
-    s.usageFoot,
-    codeSentence(s.turnedOff, CODE),
-    s.turnOffFailed,
-    s.signOutUnreachable,
-    s.keepUpFoot,
-    s.refreshOff,
-    copy.keepUpAsk.body,
-    copy.demo.foot,
-    copy.demo.statusSub,
-    copy.welcome.title,
-    copy.welcome.sub,
-    copy.welcome.custody,
-    copy.welcome.demoFailed,
+    s.custody, s.notGathering, s.removeAllBody(true), s.removeAllBody(false),
+    s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed, s.signOutUnreachable,
+    s.keepUpFoot, s.refreshOff, copy.keepUpAsk.body,
+    copy.demo.foot, copy.demo.statusSub,
+    copy.welcome.title, copy.welcome.sub, copy.welcome.custody, copy.welcome.demoFailed,
     ...copy.usageAsk.body,
   ];
   for (const text of lines) {

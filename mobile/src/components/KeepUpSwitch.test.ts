@@ -8,20 +8,21 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 import { copy } from '../copy';
+import { standingOf } from '../state/standing';
 
 type Props = { text?: string; onPress?: () => void; onClick?: () => void; onDismissRequest?: () => void; onChange?: (on: boolean) => void; children?: unknown };
 type Element = { type: unknown; props: Props };
 
-function load(file: string, stubs: Record<string, unknown>): { KeepUpSwitch: () => Element } {
+function load(file: string, stubs: Record<string, unknown>) {
   const compilerOptions = { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX };
-  const exports = {} as { KeepUpSwitch: () => Element };
+  const exports = {} as { KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), { compilerOptions }).outputText, { exports, require: (name: string) => stubs[name] ?? {} });
   return exports;
 }
 
-/** Settings' switch on a phone; `native` is iOS's wake module. */
-async function phone(OS: 'ios' | 'android', on: boolean, native: object | null = null) {
-  const seen = { on, settingsOpened: 0 };
+/** An undefined initial preference starts at onboarding. A saved preference opens Settings. */
+async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, native: object | null = null) {
+  const seen = { on, settingsOpened: 0, path: '/connect', usage: false };
   const states: unknown[] = [];
   let hook = 0;
   const useState = (first: unknown) => {
@@ -31,23 +32,26 @@ async function phone(OS: 'ios' | 'android', on: boolean, native: object | null =
   };
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const stubs: Record<string, unknown> = {
-    react: { useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
+    react: { useEffect: () => {}, useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Platform: { OS }, AppState: { addEventListener: () => ({}) } },
     '@expo/ui/jetpack-compose': { Host: 'Host', AlertDialog: { Title: 'Title', Text: 'Body', ConfirmButton: 'Confirm', DismissButton: 'Dismiss' }, Text: 'Text', TextButton: 'TextButton' },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
     expo: { requireOptionalNativeModule: () => native },
-    'expo-router': { useFocusEffect: (effect: () => void) => effect() },
+    'expo-router': { usePathname: () => seen.path, useFocusEffect: (effect: () => void) => effect() },
     'expo-linking': { openSettings: async () => void seen.settingsOpened++ },
     '@/copy': { copy },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ on: seen.on, setOn: (next: boolean) => (seen.on = next) }) },
+    '@/state/appState': { useAppState: () => ({ gather: { identity: { fanId: 12 }, initialWalkDone: false, pausedReason: null } }) },
+    '@/state/standing': { standingOf },
+    '@/tally/Sharing': { useSharing: () => ({}) }, '@/tally/tally': { usageAskDue: () => (seen.usage = true) },
+    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: seen.on, on: seen.on, setOn: (next: boolean) => (seen.on = next) }) },
     './SettingsList': { SwitchCell: 'SwitchCell', Cell: 'Cell', GroupFoot: 'GroupFoot' },
   };
   stubs['@/state/wakes'] = OS === 'ios' ? load('../state/wakes.ios.ts', stubs) : { wakesAllowed: async () => true };
   stubs['./ConfirmDialog'] = load('./ConfirmDialog.tsx', stubs);
   stubs['./KeepUpAsk'] = load('./KeepUpAsk.tsx', stubs);
-  const { KeepUpSwitch } = load('./KeepUpSwitch.tsx', stubs);
-  KeepUpSwitch();
+  const render = on === undefined ? load('./FirstRunAsk.tsx', stubs).FirstRunAsk : load('./KeepUpSwitch.tsx', stubs).KeepUpSwitch;
+  render();
   await setImmediate();
   const walk = (node: Element | null): Element[] => {
     if (!node?.props) return [];
@@ -56,13 +60,36 @@ async function phone(OS: 'ios' | 'android', on: boolean, native: object | null =
   };
   const drawn = () => {
     hook = 0;
-    return walk(KeepUpSwitch());
+    return walk(render());
   };
   const cell = (type: string) => drawn().find((element) => element.type === type)?.props;
   const press = (label: string) => drawn().find(({ type, props }) => type === 'TextButton' && (props.children as Element).props.children === label)?.props.onClick?.();
   const back = () => drawn().find(({ props }) => props.onDismissRequest)?.props.onDismissRequest?.();
   return { seen, cell, press, back, asking: () => drawn().some(({ type }) => type === 'TextButton') };
 }
+
+test('Android offers background updates after sign-in, before history finishes or usage sharing can open', async () => {
+  for (const choice of [false, true]) {
+    const { seen, asking, press } = await phone('android', undefined);
+    seen.path = '/';
+    assert.deepEqual([asking(), seen.usage], [false, false]);
+    seen.on = null;
+    seen.path = '/connect';
+    assert.equal(asking(), false);
+    seen.path = '/';
+    assert.deepEqual([asking(), seen.usage], [true, false]);
+    press(choice ? copy.keepUpAsk.yes : copy.keepUpAsk.no);
+    assert.deepEqual([asking(), seen.on, seen.usage], [false, choice, true]);
+  }
+});
+
+test('iOS and returning Android installs skip the background question', async () => {
+  for (const [os, saved] of [['ios', null], ['android', true], ['android', false]] as const) {
+    const { seen, asking } = await phone(os, undefined);
+    Object.assign(seen, { path: '/settings', on: saved });
+    assert.deepEqual([asking(), seen.usage], [false, true]);
+  }
+});
 
 test('on Android turning the switch on asks again, and only the yes turns it on', async () => {
   const { seen, cell, press, back, asking } = await phone('android', false);
