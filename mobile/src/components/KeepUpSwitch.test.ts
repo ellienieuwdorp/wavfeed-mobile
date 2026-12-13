@@ -5,6 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 
 import { compile } from '../../test/compile';
+import { signInCheck } from '../bandcamp/signInCheck';
 import { copy } from '../copy';
 import { standingOf } from '../state/standing';
 
@@ -19,7 +20,7 @@ function load(file: string, stubs: Record<string, unknown>) {
 
 /** An undefined initial preference starts at onboarding. A saved preference opens Settings. */
 async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, native: object | null = null) {
-  const seen = { on, settingsOpened: 0, path: '/connect', usage: false };
+  const seen = { on, settingsOpened: 0, path: '/connect', usage: false, fan: true };
   const states: unknown[] = [];
   let hook = 0;
   const useState = (first: unknown) => {
@@ -38,7 +39,7 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
     'expo-router': { usePathname: () => seen.path, useFocusEffect: (effect: () => void) => effect() },
     'expo-linking': { openSettings: async () => void seen.settingsOpened++ },
     '@/copy': { copy },
-    '@/state/appState': { useAppState: () => ({ gather: { identity: { fanId: 12 }, initialWalkDone: false, pausedReason: null } }) },
+    '@/state/appState': { useAppState: () => ({ gather: { identity: seen.fan ? { fanId: 12 } : null, initialWalkDone: false, pausedReason: null } }) },
     '@/state/standing': { standingOf },
     '@/tally/Sharing': { useSharing: () => ({}) }, '@/tally/tally': { usageAskDue: () => (seen.usage = true) },
     '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: seen.on, on: seen.on, setOn: (next: boolean) => (seen.on = next) }) },
@@ -66,17 +67,26 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
 }
 
 test('Android offers background updates after sign-in, before history finishes or usage sharing can open', async () => {
-  for (const choice of [false, true]) {
-    const { seen, asking, press } = await phone('android', undefined);
+  for (const choice of [false, true, 'dismiss']) {
+    const { seen, asking, press, back } = await phone('android', undefined);
     seen.path = '/';
     assert.deepEqual([asking(), seen.usage], [false, false]);
-    seen.on = null;
-    seen.path = '/connect';
+    Object.assign(seen, { on: null, fan: false });
     assert.equal(asking(), false);
+    seen.path = '/connect';
+    const checks = signInCheck(async () => ({ kind: 'ok', value: { fanId: 12, username: null } }),
+      async (answer) => { seen.fan = answer.kind === 'ok'; }, assert.fail);
+    checks.changed('background');
+    checks.changed('active');
+    await setImmediate();
+    assert.deepEqual([seen.fan, asking(), seen.usage], [true, false, false]);
     seen.path = '/';
     assert.deepEqual([asking(), seen.usage], [true, false]);
-    press(choice ? copy.keepUpAsk.yes : copy.keepUpAsk.no);
-    assert.deepEqual([asking(), seen.on, seen.usage], [false, choice, true]);
+    if (choice === 'dismiss') back();
+    else press(choice ? copy.keepUpAsk.yes : copy.keepUpAsk.no);
+    assert.deepEqual([asking(), seen.on, seen.usage], [false, choice === true, true]);
+    seen.path = '/settings';
+    assert.equal(asking(), false);
   }
 });
 

@@ -52,7 +52,7 @@ test('every line under a Settings group or on the first screen is two sentences 
     s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed, s.signOutUnreachable,
     s.keepUpFoot, s.refreshOff, copy.keepUpAsk.body,
     copy.demo.foot, copy.demo.statusSub,
-    copy.welcome.title, copy.welcome.sub, copy.welcome.custody, copy.welcome.demoFailed,
+    ...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.connect.again,
     ...copy.usageAsk.body,
   ];
   for (const text of lines) {
@@ -74,7 +74,7 @@ test('the first screen and Settings keep the facts that matter for trust, in the
   assert.match(copy.welcome.sub, /pages you follow/);
   assert.doesNotMatch(copy.welcome.sub, /labels you follow/);
   assert.match(copy.demo.foot, /sample/);
-  for (const text of [copy.welcome.title, copy.welcome.sub, copy.welcome.custody, copy.welcome.demoFailed, copy.demo.foot]) {
+  for (const text of [...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm, copy.connect.again, copy.demo.foot]) {
     assert.doesNotMatch(text, /demo|user|sync|scrap|crawl|—/i, text);
   }
 });

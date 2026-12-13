@@ -264,15 +264,17 @@ export function turnRunning(): Promise<TurnSummary> | null {
 }
 
 /** Mounted once under the app state; renders nothing. */
-export function GatherSchedule() {
+export function GatherSchedule({ connecting }: { connecting: boolean }) {
   const { db, runGather, gather, setGather, invalidate } = useAppState();
   const due = useCallback(
     async (now: number) => {
+      // Connect owns the foreground check while the Fan is away confirming a sign-in.
+      if (connecting) return 'no' as const;
       const answer = await readDue(db, now);
       if (answer === 'no') await leaveWalk({ db, setGather, invalidate });
       return answer;
     },
-    [db, setGather, invalidate],
+    [connecting, db, setGather, invalidate],
   );
   useGatherSchedule(runGather, due);
   // iOS suspends a locked phone, so the screen stays on while a turn runs and the first walk is still pending.

@@ -529,8 +529,13 @@ export const copy = {
   /** The first screen, the whole app until a sign-in or the Demo. */
   welcome: {
     mark: 'wavfeed',
-    title: 'Your Bandcamp feed, as a list of releases',
-    sub: 'New from pages you follow and bought by people you follow, with previews.',
+    title: 'Your Bandcamp feed, release by release',
+    sub: 'Preview new music from pages you follow and see what people you follow bought.',
+    account: 'Use your Bandcamp account',
+    email: 'Confirm by email if asked',
+    confirm: 'Bandcamp may ask on a new device or network, even on mobile data. Open the link, then return to wavfeed.',
+    history: 'Watch your feed fill in',
+    progress: 'Check the top of Feed for progress. You can listen while your history loads.',
     signIn: 'Sign in to Bandcamp',
     lookAround: 'Look around first',
     /** Under the buttons when the Demo did not load (finding FLOW-17); the same button tries again. */
@@ -542,13 +547,25 @@ export const copy = {
     host: 'bandcamp.com',
     refusal: (other: string | null, owner: string) =>
       `That is a different Bandcamp account${other === null ? '' : ` (${other})`}. ${ThisDevice}'s feed belongs to ${owner}.`,
-    /** Each carries "Try again" beside it: a probe asked again, or the sign-in page loaded afresh (findings FLOW-5, FLOW-18). */
-    unreachable: 'Bandcamp did not answer, so wavfeed could not check your sign-in.',
-    pageFailed: "Bandcamp's sign-in did not load.",
-    tryAgain: 'Try again',
-    /** When a page past the sign-in form leaves no Fan signed in, as Bandcamp's check by email does; its button loads the sign-in page afresh. */
-    emailCheck: 'If Bandcamp emailed you a link, open it first.',
+    help: 'Sign-in help',
+    hideHelp: 'Hide help',
+    check: 'Check sign-in',
+    checking: 'Checking sign-in…',
+    loading: 'Opening Bandcamp…',
+    slow: 'Bandcamp is taking a while to open. You can wait or reload the page.',
+    pending: 'Sign-in not confirmed yet',
+    instructions: 'Choose your cookie preferences if asked, then sign in here. If Bandcamp asks you to confirm by email, open the link and return to wavfeed.',
+    confirm: 'If Bandcamp asks for email confirmation, open the link and return to wavfeed.',
+    again: 'Tap Check sign-in. You may need to sign in again here even after confirming in your browser.',
+    unreachable: 'Couldn’t reach Bandcamp. Check your connection and try again.',
+    unavailable: 'Bandcamp couldn’t confirm your sign-in. Try again in a moment.',
+    saveFailed: 'wavfeed couldn’t save your sign-in. Try checking again.',
+    pageFailed: 'Bandcamp’s sign-in page didn’t load.',
+    reload: 'Reload page',
     signInAgain: 'Sign in again',
+    switchAccount: 'Sign out and try again',
+    signingOut: 'Signing out…',
+    signOutFailed: 'Couldn’t sign out. Check your connection and try again.',
   },
   /** The Demo's own lines: under each large title, and Settings' status and foot while the store holds it. */
   demo: {

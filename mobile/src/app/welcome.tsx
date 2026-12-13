@@ -1,16 +1,12 @@
-/**
- * The first screen: the whole screen while the store holds no Fan, since the root stack guards
- * every other route behind one (see `_layout.tsx`). The mark, one line on what wavfeed is, Sign in to Bandcamp, which
- * opens Bandcamp's own page as the Connect sheet, "Look around first", which loads the Demo, and
- * the one line that the sign-in stays on this phone, with a line over it when the Demo did not load. There is no way
- * past it but those two: either one writes a Fan, the guard lets the tabs in, and this screen goes.
- */
+/** The first screen for an empty store. Sign-in and the Demo each open the tabs by writing a Fan (ADR-0020). */
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Platform, ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { Glyph, type GlyphName } from '@/components/Glyph';
+import { Type } from '@/components/Type';
 import { WideButton } from '@/components/WideButton';
 import { copy } from '@/copy';
 import { loadDemo } from '@/demo/demo';
@@ -22,11 +18,26 @@ import { useTokens } from '@/theme/tokens';
 const ios = Platform.OS === 'ios';
 /** The bare W in white on nothing, tinted with the accent of the theme in force. */
 const MARK = require('../../assets/images/splash-icon.png');
-const MARK_WIDTH = 88;
+const MARK_WIDTH = 76;
 const MARK_HEIGHT = Math.round((MARK_WIDTH * 138) / 300);
 
+function Step({ icon, title, detail }: { icon: GlyphName; title: string; detail: string }) {
+  const { c } = useTokens();
+  return (
+    <View accessible style={{ flexDirection: 'row', gap: 14 }}>
+      <View aria-hidden style={{ width: 32, alignItems: 'center', paddingTop: 1 }}>
+        <Glyph name={icon} size={24} weight="medium" colour={c.accent} />
+      </View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Type scale="head" style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
+        <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{detail}</Type>
+      </View>
+    </View>
+  );
+}
+
 export default function Welcome() {
-  const { c, type } = useTokens();
+  const { c } = useTokens();
   const insets = useSafeAreaInsets();
   const app = useAppState();
   const [loading, setLoading] = useState(false);
@@ -53,26 +64,29 @@ export default function Welcome() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: type.gutter, paddingTop: insets.top + (ios ? 56 : 48), paddingBottom: insets.bottom + 20 }}
+      contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 20 }}
     >
       <Image source={MARK} tintColor={c.accent} accessible accessibilityLabel={w.mark} style={{ width: MARK_WIDTH, height: MARK_HEIGHT }} />
-      <View style={{ paddingTop: 28, gap: 10 }}>
-        <Text accessibilityRole="header" style={ios ? { fontSize: 28, fontWeight: '700', color: c.ink } : { fontSize: 28, lineHeight: 36, color: c.ink }}>
+      <View style={{ paddingTop: 22, gap: 10 }}>
+        <Type accessibilityRole="header" scale="head" style={{ fontSize: ios ? 34 : 32, lineHeight: 39, fontWeight: ios ? '700' : '500', letterSpacing: -0.7, color: c.ink }}>
           {w.title}
-        </Text>
-        <Text style={{ fontSize: 17, lineHeight: 24, color: c.sub }}>{w.sub}</Text>
+        </Type>
+        <Type style={{ fontSize: 17, lineHeight: 24, color: c.sub }}>{w.sub}</Type>
       </View>
-      <View style={{ flex: 1, minHeight: 40 }} />
+      <View style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 36, gap: 22 }}>
+        <Step icon="phone" title={w.account} detail={w.custody} />
+        <Step icon="mail" title={w.email} detail={w.confirm} />
+        <Step icon="history" title={w.history} detail={w.progress} />
+      </View>
       <View style={{ gap: 10 }}>
-        <WideButton label={w.signIn} kind="filled" onPress={() => router.push(connectHref('first_run'))} />
+        <WideButton label={w.signIn} kind="filled" disabled={loading} onPress={() => router.push(connectHref('first_run'))} />
         <WideButton label={w.lookAround} kind="tonal" busy={loading} onPress={lookAround} />
       </View>
       {failed ? (
-        <Text accessibilityRole="alert" style={{ fontSize: type.fact, lineHeight: 18, color: c.ink, textAlign: 'center', paddingTop: 16 }}>
+        <Type accessibilityRole="alert" style={{ fontSize: 15, lineHeight: 21, color: c.ink, textAlign: 'center', paddingTop: 16 }}>
           {w.demoFailed}
-        </Text>
+        </Type>
       ) : null}
-      <Text style={{ fontSize: type.fact, lineHeight: 18, color: c.sub, textAlign: 'center', paddingTop: 16 }}>{w.custody}</Text>
     </ScrollView>
   );
 }
