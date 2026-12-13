@@ -65,6 +65,7 @@ function ScreenTally() {
 }
 
 export default function RootLayout() {
+  const connecting = usePathname() === '/connect';
   const { dark, c } = useTokens();
   useEffect(() => {
     if (!ios) setBackgroundColorAsync(c.bg).catch(() => undefined);
@@ -88,7 +89,7 @@ export default function RootLayout() {
         <AppStateProvider runner={SAMPLE_MODE ? undefined : runner}>
           <SampleGate>
             <SharingProvider>
-              <GatherSchedule />
+              <GatherSchedule connecting={connecting} />
               <ScreenTally />
               <KeepUpProvider>
                 <FirstRunAsk />

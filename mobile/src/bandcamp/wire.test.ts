@@ -21,6 +21,8 @@ test('reads each answer the probe can get', () => {
   const cases: readonly [string, Wire | null, BandcampAnswer<Identity>][] = [
     ['a Fan', wire(200, JSON_TYPE, signedIn), { kind: 'ok', value: { fanId: 4417093, username: 'ellie' } }],
     ['a Fan with no handle', wire(200, JSON_TYPE, '{"fan_id":4417093}'), { kind: 'ok', value: { fanId: 4417093, username: null } }],
+    ['no Fan', wire(200, JSON_TYPE, '{"fan_id":0}'), { kind: 'logged_out' }],
+    ['invalid Fan', wire(200, JSON_TYPE, '{"fan_id":1.5}'), { kind: 'logged_out' }],
     ['no answer', null, { kind: 'unreachable' }],
     ['the login page', wire(200, HTML_TYPE, '<!DOCTYPE html><html>'), { kind: 'logged_out' }],
     ['JSON with no fan_id', wire(200, JSON_TYPE, '{"error":true}'), { kind: 'logged_out' }],

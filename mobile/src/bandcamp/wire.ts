@@ -89,7 +89,7 @@ export function readProbe(wire: Wire | null): BandcampAnswer<Identity> {
 
   const body = asRecord(parseJson(wire.text));
   const fanId = body?.fan_id;
-  if (body === undefined || typeof fanId !== 'number' || !Number.isFinite(fanId)) return { kind: 'logged_out' };
+  if (body === undefined || typeof fanId !== 'number' || !Number.isSafeInteger(fanId) || fanId <= 0) return { kind: 'logged_out' };
   const summary = asRecord(body.collection_summary);
   const username = [body.username, summary?.username].find(
     (value): value is string => typeof value === 'string' && value !== '',

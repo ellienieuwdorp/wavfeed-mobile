@@ -23,11 +23,12 @@ type SignInProps = {
   readonly onMaybeSignedIn: () => void;
   /** Called with a page the sheet does not load. */
   readonly onLeave: (url: string) => void;
-  /** Called when a load fails below HTTP (offline, no DNS, TLS); redirects the WebView cancels do not count. */
+  readonly onStart: () => void;
+  readonly onLoaded: () => void;
   readonly onError: (failure: SignInFailure) => void;
 };
 
-export function SignInWebView({ onMaybeSignedIn, onLeave, onError }: SignInProps) {
+export function SignInWebView({ onMaybeSignedIn, onLeave, onStart, onLoaded, onError }: SignInProps) {
   const { c } = useTokens();
   const latest = useRef(onMaybeSignedIn);
   useEffect(() => {
@@ -61,6 +62,9 @@ export function SignInWebView({ onMaybeSignedIn, onLeave, onError }: SignInProps
         return loads;
       }}
       onNavigationStateChange={(state) => gate.current?.navigated(state)}
+      onLoadStart={onStart}
+      onLoad={onLoaded}
+      onHttpError={() => onError('page_failed')}
       onError={() => onError('page_failed')}
       // The library's error view prints the platform's error domain, code and text; the caller's line speaks instead.
       renderError={() => <View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }]} />}

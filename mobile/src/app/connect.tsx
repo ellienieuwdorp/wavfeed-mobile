@@ -1,31 +1,24 @@
-/**
- * Connect Bandcamp: a sheet holding Bandcamp's own login page under a bar with Cancel, opened from each door that
- * names itself. After each page that settles off /login the probe asks who is signed in (`probeGate`, FLOW-5): another
- * phone's Fan gets the refusal line and the page stays, a sign-in from the Demo empties the store, and otherwise the
- * sheet closes, the identity is written and a turn starts. An unanswered probe or a failed page raises a line with
- * "Try again" (FLOW-18), and a page that leaves no Fan signed in, such as Bandcamp's check by email, one with
- * "Sign in again" that loads the form afresh. The sample bundle never opens the login page (ADR-0001). Each visit counts its door
- * (`connect_opened`) and ends in one `sign_in_finished` (`src/tally/actions.ts`).
- */
+/** Bandcamp's sign-in sheet. The shared session, never a redirect or email link, identifies the Fan (ADR-0020). */
 import { openURL } from 'expo-linking';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, View } from 'react-native';
 
-import { SignInWebView } from '@/bandcamp/SignInWebView';
-import { copy } from '@/copy';
-import { isDemoFan } from '@/demo/fan';
-import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { closeSheet } from '@/lib/sheet';
-import { useAppState } from '@/state/appState';
-import { patchGather, readStoredIdentity, writeIdentity } from '@/state/gatherSink';
-import { emptyStore } from '@/store/schema';
+import { signInCheck } from '@/bandcamp/signInCheck';
+import type { BandcampAnswer, Identity } from '@/bandcamp/wire';
+import { SignInWebView, SignOutWebView } from '@/bandcamp/SignInWebView';
 import { Glyph } from '@/components/Glyph';
 import { Type } from '@/components/Type';
+import { copy } from '@/copy';
+import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { announce } from '@/lib/a11y';
+import { closeSheet } from '@/lib/sheet';
+import { useAppState } from '@/state/appState';
+import { readStoredIdentity } from '@/state/gatherSink';
+import { saveSignIn } from '@/state/signIn';
 import { connectFrom, failSignIn, finishSignIn, openSignIn, type SignInFailure, type SignInVisit } from '@/tally/actions';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
-import { beginWishlist, retireWishlist } from '@/wishlist/membership';
 
 const ios = Platform.OS === 'ios';
 /** The header's Cancel reads the tokens itself: `Stack.Screen` hands `headerLeft` over in a layout effect, one render late. */
@@ -89,133 +82,215 @@ function useVisit(): Visit {
   };
 }
 
-/** A line over the page, with a button when pressing it can help: "Try again" unless `label` names another (findings FLOW-5, FLOW-18). */
-type Line = { readonly text: string; readonly retry?: () => void; readonly label?: string };
+const words = copy.connect;
 
-function SignIn({ onCancel, visit }: { onCancel: () => void; visit: Visit }) {
+function Action({ label, press, expanded }: { label: string; press: () => void; expanded?: boolean }) {
+  const { c } = useTokens();
+  return (
+    <Pressable
+      onPress={press}
+      accessibilityRole="button"
+      accessibilityState={{ expanded }}
+      android_ripple={ripple(c.track)}
+      style={({ pressed }) => ({ minHeight: ios ? 44 : 48, paddingHorizontal: 10, paddingVertical: 8, justifyContent: 'center', opacity: pressedOpacity(pressed) })}
+    >
+      <Type style={{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.accentText }}>{label}</Type>
+    </Pressable>
+  );
+}
+
+type Status =
+  | { kind: 'ready' | 'checking' | 'pending' | 'unreachable' | 'unavailable' | 'saveFailed' | 'signingOut' | 'signOutFailed' }
+  | { kind: 'refused'; message: string };
+
+type Page = 'loading' | 'slow' | 'loaded' | 'failed';
+
+function statusMessage(status: Status, load: Page): string | null {
+  if (status.kind === 'refused') return status.message;
+  if (status.kind === 'ready' || status.kind === 'pending') {
+    if (load === 'failed') return words.pageFailed;
+    if (load === 'slow') return words.slow;
+  }
+  return status.kind === 'ready' ? null : words[status.kind];
+}
+
+function SignIn({ visit }: { visit: Visit }) {
   const { c, type } = useTokens();
-  const app = useAppState();
-  const [line, setLine] = useState<Line | null>(null);
-  // A new key remounts the WebView, which loads the sign-in page afresh after one that failed (finding FLOW-5).
+  const { db, session, setGather, invalidate, runGather } = useAppState();
+  const { signedIn, fail } = visit;
+  const [status, setStatus] = useState<Status>({ kind: 'ready' });
   const [page, setPage] = useState(0);
-  const probing = useRef(false);
-  // A page that settles while a probe runs asks once more after it, so the landing behind a detour is never dropped.
-  const again = useRef(false);
-  // A page the sheet did not load opens in the browser once the probe finds nobody signed in.
+  const [load, setLoad] = useState<Page>('loading');
+  const [help, setHelp] = useState(false);
   const leaving = useRef<string | null>(null);
-  // A probe outlives a Cancel: once the sheet is gone it neither asks again nor closes, since a second router.back()
-  // would pop the screen under the sheet. A Fan it finds is still written, as the session is already in the jar.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  const retry = (work: () => void) => () => {
-    setLine(null);
-    work();
-  };
+  const checks = useRef<ReturnType<typeof signInCheck> | null>(null);
+  const signingOut = status.kind === 'signingOut';
+  const wrongAccount = status.kind === 'refused' || status.kind === 'signOutFailed';
 
-  const onMaybeSignedIn = async (): Promise<void> => {
-    if (probing.current) {
-      again.current = true;
+  useEffect(() => {
+    if (load !== 'loading') return;
+    // Keep an unresponsive page in place so a late load can still finish.
+    const timer = setTimeout(() => setLoad('slow'), 15_000);
+    return () => clearTimeout(timer);
+  }, [load, page]);
+
+  const receive = useCallback(async (answer: BandcampAnswer<Identity>, signal: AbortSignal) => {
+    const link = leaving.current;
+    leaving.current = null;
+    if (answer.kind === 'logged_out') {
+      if (link !== null) openURL(link).catch(() => undefined);
+      setHelp(false);
+      setStatus({ kind: 'pending' });
       return;
     }
-    probing.current = true;
-    again.current = false;
-    let signedIn = false;
-    try {
-      const probe = await app.session.probeIdentity();
-      if (probe.kind === 'logged_out') {
-        if (leaving.current !== null && mounted.current) openURL(leaving.current).catch(() => undefined);
-        leaving.current = null;
-        // A page past the form with no Fan behind it, such as Bandcamp's check by email: its link approves this phone
-        // from outside the sheet, and only a second pass through the form puts the session in the jar.
-        setLine({ text: copy.connect.emailCheck, label: copy.connect.signInAgain, retry: retry(() => setPage((n) => n + 1)) });
-        return;
-      }
-      if (probe.kind !== 'ok') {
-        visit.fail(probe.kind === 'unreachable' ? 'unreachable' : 'bandcamp_error');
-        setLine({ text: copy.connect.unreachable, retry: retry(() => void onMaybeSignedIn()) });
-        return;
-      }
-      let held = await readStoredIdentity(app.db);
-      if (held !== null && isDemoFan(held.fanId)) {
-        await retireWishlist(app.db);
-        await emptyStore(app.db);
-        beginWishlist(app.db);
-        held = null;
-      }
-      if (held !== null && held.fanId !== probe.value.fanId) {
-        visit.fail('other_fan_refused');
-        setLine({ text: copy.connect.refusal(probe.value.username, held.username || held.name || String(held.fanId)) });
-        return;
-      }
-      // The sheet goes before the Fan is written, so a first run's guard swaps the first screen for the tabs beneath it.
-      signedIn = true;
-      visit.signedIn();
-      if (mounted.current) closeSheet();
-      await writeIdentity(app.db, probe.value);
-      await patchGather(app, { identity: probe.value, pausedReason: null, lastError: null, lastStatus: null, unreachedAt: null });
-      app.invalidate();
-      void app.runGather('open');
-    } finally {
-      probing.current = false;
-      // oxlint-disable-next-line typescript/no-unnecessary-condition -- a second call sets again.current while this one awaits
-      if (again.current && !signedIn && mounted.current) void onMaybeSignedIn();
+    if (answer.kind !== 'ok') {
+      fail(answer.kind === 'unreachable' ? 'unreachable' : 'bandcamp_error');
+      setStatus({ kind: answer.kind === 'unreachable' ? 'unreachable' : 'unavailable' });
+      return;
     }
+    const result = await saveSignIn({
+      db,
+      invalidate,
+      // Close before publishing the Fan swaps the welcome route for the tabs.
+      setGather(next) {
+        if (!signal.aborted) {
+          checks.current?.cancel();
+          signedIn();
+          closeSheet();
+        }
+        setGather(next);
+      },
+    }, answer.value, signal);
+    if (result.kind === 'refused') {
+      fail('other_fan_refused');
+      setStatus({ kind: 'refused', message: words.refusal(answer.value.username, result.owner) });
+    } else if (result.kind === 'saved') {
+      void runGather('open');
+    }
+  }, [db, fail, invalidate, runGather, setGather, signedIn]);
+
+  const check = useCallback(() => {
+    void checks.current?.check();
+  }, []);
+  useFocusEffect(useCallback(() => {
+    if (signingOut || wrongAccount) return;
+    const active = signInCheck((signal) => {
+      setStatus({ kind: 'checking' });
+      return session.probeIdentity(signal);
+    }, receive, () => setStatus({ kind: 'saveFailed' }));
+    checks.current = active;
+    const subscription = AppState.addEventListener('change', active.changed);
+    return () => {
+      subscription.remove();
+      active.cancel();
+      checks.current = null;
+    };
+  }, [receive, session, signingOut, wrongAccount]));
+
+  const reload = () => {
+    leaving.current = null;
+    setHelp(false);
+    setStatus({ kind: 'ready' });
+    setLoad('loading');
+    setPage((n) => n + 1);
   };
+  const finishSignOut = () => {
+    const failed = () => setStatus({ kind: 'signOutFailed' });
+    void session.signOut().then((result) => result === 'ok' ? reload() : failed(), failed);
+  };
+  const cancel = () => {
+    checks.current?.cancel();
+    closeSheet();
+  };
+  const busy = status.kind === 'checking' || signingOut;
+  const needsReload = load === 'failed' || load === 'slow';
+  const pending = status.kind === 'pending';
+  const message = statusMessage(status, load);
+  useEffect(() => {
+    if (ios && message) announce(message);
+  }, [message]);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Stack.Screen
-        options={{
-          title: copy.connect.host,
-          headerLargeTitle: false,
-          headerLeft: () => <Cancel onCancel={onCancel} />,
-        }}
-      />
-      {line !== null ? (
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: c.raised, paddingLeft: type.gutter, paddingRight: line.retry ? 4 : type.gutter }}>
-          <Type accessibilityRole="alert" style={{ flex: 1, fontSize: type.fact, color: c.ink, paddingVertical: 10 }}>
-            {line.text}
-          </Type>
-          {line.retry ? (
-            <Pressable
-              onPress={line.retry}
-              accessibilityRole="button"
-              android_ripple={ripple(c.track)}
-              style={({ pressed }) => ({ minHeight: ios ? 44 : 48, justifyContent: 'center', paddingHorizontal: 12, opacity: pressedOpacity(pressed) })}
+      <Stack.Screen options={{ headerLeft: () => <Cancel onCancel={cancel} /> }} />
+      <ScrollView
+        style={{ flexGrow: 0, maxHeight: '48%', backgroundColor: c.raised, borderBottomWidth: 1, borderColor: c.border }}
+        contentContainerStyle={{ paddingHorizontal: type.gutter - 10 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {message ? (
+          <View
+            style={{
+              flexDirection: 'row', alignItems: 'center', gap: 10,
+              paddingHorizontal: 10, paddingTop: 12, paddingBottom: busy ? 12 : 0,
+            }}
+          >
+            {busy ? <ActivityIndicator color={c.accentText} /> : null}
+            <Type accessibilityLiveRegion="polite" style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c.ink }}>{message}</Type>
+          </View>
+        ) : null}
+        {busy ? null : wrongAccount ? (
+          <Action label={words.switchAccount} press={() => setStatus({ kind: 'signingOut' })} />
+        ) : (
+          <>
+            {!needsReload && (help || pending) ? (
+              <View style={{ paddingHorizontal: 10, paddingTop: 10, gap: 6 }}>
+                <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{help ? words.instructions : words.confirm}</Type>
+                <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{words.again}</Type>
+              </View>
+            ) : null}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
+              {needsReload || pending ? (
+                <Action label={needsReload ? words.reload : words.signInAgain} press={reload} />
+              ) : (
+                <Action label={help ? words.hideHelp : words.help} expanded={help} press={() => setHelp(!help)} />
+              )}
+              <Action label={words.check} press={check} />
+            </View>
+            {help && !needsReload && !pending ? <Action label={words.signInAgain} press={reload} /> : null}
+          </>
+        )}
+      </ScrollView>
+      {signingOut ? (
+        <SignOutWebView onDone={finishSignOut} />
+      ) : wrongAccount ? null : (
+        <View style={{ flex: 1 }}>
+          <SignInWebView
+            key={page}
+            onMaybeSignedIn={check}
+            onLeave={(url) => {
+              leaving.current = url;
+            }}
+            onStart={() => setLoad((old) => old === 'failed' ? 'loading' : old)}
+            onLoaded={() => setLoad((old) => old === 'failed' ? old : 'loaded')}
+            onError={(failure) => {
+              fail(failure);
+              setLoad('failed');
+            }}
+          />
+          {load === 'loading' && !busy ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute', top: 24, alignSelf: 'center',
+                flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: c.bg, padding: 10,
+              }}
             >
-              <Type style={{ fontSize: type.fact, fontWeight: '600', color: c.accentText }}>{line.label ?? copy.connect.tryAgain}</Type>
-            </Pressable>
+              <ActivityIndicator color={c.accentText} />
+              <Type style={{ color: c.sub }}>{words.loading}</Type>
+            </View>
           ) : null}
         </View>
-      ) : null}
-      <View style={{ flex: 1 }}>
-        <SignInWebView
-          key={page}
-          onMaybeSignedIn={() => void onMaybeSignedIn()}
-          onLeave={(url) => {
-            leaving.current = url;
-          }}
-          onError={(failure) => {
-            visit.fail(failure);
-            setLine({ text: copy.connect.pageFailed, retry: retry(() => setPage((n) => n + 1)) });
-          }}
-        />
-      </View>
+      )}
     </View>
   );
 }
 
 export default function Connect() {
   const visit = useVisit();
-  // The rig's sample Fan has no Bandcamp session to start, so the sheet closes at once (ADR-0001).
   useEffect(() => {
     if (SAMPLE_MODE) closeSheet();
   }, []);
   if (SAMPLE_MODE) return null;
-  return <SignIn onCancel={closeSheet} visit={visit} />;
+  return <SignIn visit={visit} />;
 }
