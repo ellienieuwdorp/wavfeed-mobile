@@ -1,4 +1,4 @@
-/** Notification intent is separate from system permission. A Friday exception never changes the roundup (ADR-0031). */
+/** Notification intent is separate from system permission. Event times leave the regular digest preference intact (ADR-0031). */
 import { fridayOptions, roundupTimes } from '../calendar';
 import { selected, type Preferences } from '../types';
 import { words } from './copy';

@@ -32,6 +32,7 @@ function dueAt(row: Candidate, now: number): number {
 /** Repeat the same selection for one queued key immediately before its request, after any changes while waiting. */
 export async function readReminderChecks(db: SQLiteDatabase, now: number, only?: ReleaseKey): Promise<DueRelease[]> {
   const prefs = await readPreferences(db);
+  if (prefs.paused) return [];
   const pages = Object.keys(prefs.pages);
   const albums = prefs.wishlist === 'always' || (prefs.wishlist === 'ask' && Object.values(prefs.watches).some(Boolean));
   if (!albums && !pages.length) return [];

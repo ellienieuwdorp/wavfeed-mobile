@@ -4,6 +4,7 @@ export class ScheduleError extends Error {}
 export type PageMode = 'all' | 'full' | 'off';
 
 export type Preferences = {
+  readonly paused?: boolean;
   readonly frequency: 'off' | 'daily' | 'weekly';
   readonly weekday: number;
   readonly minute: number;
@@ -60,7 +61,15 @@ export type Notice = {
     | { readonly kind: 'player'; readonly key: string };
 };
 
+export function pageChoices(p: Preferences, id: string, mode: PageMode) {
+  const pages = { ...p.pages };
+  if (mode === 'off') delete pages[id];
+  else pages[id] = mode;
+  return pages;
+}
+
 export function selected(p: Preferences) {
+  if (p.paused) return false;
   return p.wishlist !== 'off' || p.frequency !== 'off' || p.friday ||
     Object.keys(p.pages).length > 0 || Object.values(p.watches).some(Boolean);
 }

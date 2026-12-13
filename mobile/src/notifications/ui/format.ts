@@ -1,4 +1,5 @@
 /** Use the iPhone's region override for the same clock as its native time picker. */
+import { useCalendars } from 'expo-localization';
 import { Platform, Settings } from 'react-native';
 
 import { clock } from './copy';
@@ -13,4 +14,9 @@ function regionLocale() {
 }
 
 const locale = regionLocale();
-export const timeLabel = (minute: number) => clock(minute, locale);
+export function useCalendar() {
+  const calendar = useCalendars().at(0);
+  const hours24 = calendar?.uses24hourClock ?? !new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions().hour12;
+  const first = (calendar?.firstWeekday ?? 2) - 1;
+  return { hours24, first, timeLabel: (minute: number) => clock(minute, locale, hours24) };
+}

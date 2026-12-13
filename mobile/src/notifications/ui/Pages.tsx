@@ -1,5 +1,5 @@
 /** Search and choose individual alerts without changing who the Fan follows (ADR-0031). */
-import { useState, type ReactElement } from 'react';
+import { useState } from 'react';
 import { ActivityIndicator, FlatList, TextInput, View } from 'react-native';
 
 import { discoveryCopy } from '@/components/discovery/copy';
@@ -13,7 +13,7 @@ import { gatherRunning, useSyncRunning } from '@/state/gather';
 import { SCALE_CAP } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
-import { useNotifications } from '../context';
+import type { NotificationState } from '../context';
 import type { PageMode } from '../types';
 import { Options, Row } from './Rows';
 import { words } from './copy';
@@ -25,12 +25,13 @@ const modes = [
   { key: 'off', label: words.off },
 ] as const;
 
-export function Pages({ bottom, permission }: { bottom: number; permission: ReactElement }) {
+export function Pages({ bottom, pages, setPage }: {
+  bottom: number; pages: NotificationState['preferences']['pages']; setPage: NotificationState['setPage'];
+}) {
   const { c } = useTokens();
   const app = useAppState();
   const busy = useSyncRunning();
   const [attempt, setAttempt] = useState(0);
-  const { preferences: { pages }, setPage } = useNotifications();
   const rows = useLiveQuery((db) => followedPages(db).catch(() => false as const), attempt);
   const retry = () => {
     if (rows === false) setAttempt((n) => n + 1);
@@ -59,9 +60,7 @@ export function Pages({ bottom, permission }: { bottom: number; permission: Reac
           value={query} onChangeText={setQuery}
         />
       </View>
-      <GroupFoot text={words.count(Object.keys(pages).length)} />
       <FlatList
-        ListHeaderComponent={permission}
         keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
         contentContainerStyle={{ paddingTop: 12, paddingBottom: bottom, gap: 4 }}
         data={matches} keyExtractor={(item) => item.id}

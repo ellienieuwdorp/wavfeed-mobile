@@ -8,12 +8,14 @@ import { compile } from '../../../test/compile';
 import { testDb } from '../../../test/nodeDb';
 import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
-import { ScheduleError, selected, NO_REMINDERS, type Preferences } from '../types';
+import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '../types';
 import { words } from './copy';
 import { offerSetup, takeSetup } from './firstRun';
 
 type Props = {
   onPress?: () => void; disabled?: boolean; children?: unknown; label?: string; kind?: string;
+  choosePages?: () => void;
+  setPage?: (id: string, mode: string) => Promise<void>;
   change: (patch: Partial<Preferences>) => void;
 };
 type Node = { type: string | ((props: Props) => Node | null); props: Props };
@@ -51,53 +53,70 @@ function mount(file: string, stubs: Record<string, unknown>) {
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
-  for (const action of ['empty', 'skip', 'clear', 'confirm', 'denied', 'retry']) {
+  for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'retry', 'pages']) {
+    let requests = 0;
+    let permission = 'undetermined';
     const saved: Preferences[] = [];
     const exits: string[] = [];
     const render = mount('../../app/notifications.tsx', {
-      'react-native': { Platform: { OS: 'ios' }, Pressable: 'press' },
+      'react-native': { Platform: { OS: 'ios' }, Pressable: 'press', useWindowDimensions: () => ({ height: 800 }) },
       'expo-router': { useLocalSearchParams: () => ({ setup: '1' }), router: { dismissTo: (path: string) => exits.push(path) } },
       '@/state/appState': { useAppState: () => ({ gather }) },
       '@/state/KeepUpProvider': { useKeepUp: () => ({ on: true }) },
       '@/lib/useNow': { useNow: () => new Date() },
       '@/components/WideButton': { WideButton: 'button' },
       '@/notifications/context': { useNotifications: () => ({
-        loaded: true, permission: action === 'denied' ? 'denied' : 'undetermined', update: async (p: Preferences) => {
+        loaded: true, permission, request: async () => {
+          requests++;
+          permission = action === 'denied' ? 'denied' : 'granted';
+        }, update: async (p: Preferences) => {
           saved.push(p);
           if (action === 'retry') throw new ScheduleError();
         },
       }) },
-      '@/notifications/types': { NO_REMINDERS, selected, ScheduleError },
+      '@/notifications/types': { NO_REMINDERS, selected, pageChoices, ScheduleError },
       '@/notifications/ui/copy': { words },
       '@/notifications/ui/Controls': { Controls: 'controls' },
+      '@/notifications/ui/Pages': { Pages: 'pages' },
       'expo-status-bar': {},
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
-    const primary = action === 'denied' ? words.save : words.confirm;
-    assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [primary, words.skip]);
-    assert.equal(part('button')?.disabled, true);
+    const buttons = () => render().filter((n) => n.type === 'button').map((n) => n.props.label);
+    assert.deepEqual(buttons(), [words.continue]);
+    part('controls')?.change({ frequency: 'daily' });
+    assert.equal(requests, 0);
     if (action !== 'empty') {
-      part('controls')?.change({ frequency: 'weekly', weekday: 2, minute: 480 });
-      part('controls')?.change({ friday: true, fridayMinute: 840 });
-      assert.equal(part('button')?.disabled, false);
-      if (action === 'clear') {
-        part('controls')?.change({ frequency: 'off', friday: false });
-        assert.equal(part('button')?.disabled, true);
-        part('button')?.onPress?.();
+      part('press')?.onPress?.();
+      await setImmediate();
+      assert.equal(requests, 1);
+      assert.deepEqual(buttons(), [words.continue]);
+      if (action === 'pages') {
+        part('controls')?.choosePages?.();
+        await part('pages')?.setPage?.('42', 'full');
+      } else {
+        part('controls')?.change({ frequency: 'weekly', weekday: 2, minute: 480 });
+        part('controls')?.change({ friday: true, fridayMinute: 840 });
+        if (action === 'clear') part('controls')?.change({ frequency: 'off', friday: false });
+        if (action === 'pause') part('press')?.onPress?.();
       }
     }
+    const confirm = ['confirm', 'retry', 'pages'].includes(action);
+    assert.deepEqual(buttons(), [confirm ? words.confirm : words.continue]);
     assert.equal(saved.length, 0);
-    const confirm = action === 'confirm' || action === 'retry' || action === 'denied';
-    render().find((n) => n.props.label === (confirm ? primary : words.skip))?.props.onPress?.();
+    part('button')?.onPress?.();
     await setImmediate();
     if (action === 'retry') {
       assert.deepEqual(exits, []);
-      assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [words.retry, words.continue]);
-      render().find((n) => n.props.label === words.continue)?.props.onPress?.();
+      assert.deepEqual(buttons(), [words.continue]);
+      part('button')?.onPress?.();
     }
+    assert.equal(requests, action === 'empty' ? 0 : 1);
     assert.deepEqual(exits, ['/']);
     assert.equal(saved.length, confirm ? 1 : 0);
-    if (confirm) {
+    if (action === 'pages') {
+      assert.equal(saved[0]?.pages['42'], 'full');
+      assert.equal(saved[0].frequency, 'off');
+    } else if (confirm) {
       const first = saved[0];
       assert.deepEqual([first?.frequency, first?.weekday, first?.minute, first?.friday, first?.fridayMinute], ['weekly', 2, 480, true, 840]);
     }

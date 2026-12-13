@@ -3,6 +3,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { Easing, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
+import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { Segmented } from '@/components/Segmented';
 import { Type } from '@/components/Type';
@@ -60,7 +61,7 @@ function Topic({ title, detail, on, toggle, children, show }: {
         accessibilityElementsHidden={!on} importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}>
         <View onLayout={(e) => measure(e.nativeEvent.layout.height)} style={{
           position: 'absolute', top: 0, left: 16, right: 16, borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth,
-          paddingVertical: ios ? 8 : 10, gap: 6,
+          paddingVertical: ios ? 10 : 9, gap: ios ? 6 : 4,
         }}>
           {children}
         </View>
@@ -69,18 +70,18 @@ function Topic({ title, detail, on, toggle, children, show }: {
   );
 }
 
-export function Controls({ p, change, now, show }: { show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
+export function Controls({ p, change, now, show, choosePages, spacing }: { spacing: number; choosePages: () => void; show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
   const { c } = useTokens();
   const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('ask');
   const [lastFrequency, setLastFrequency] = useState<'weekly' | 'daily'>('weekly');
   const wishlist = p.wishlist === 'off' ? lastWishlist : p.wishlist;
   const frequency = p.frequency === 'off' ? lastFrequency : p.frequency;
   return (
-    <View style={{ marginHorizontal: 16, marginTop: 12, gap: ios ? 10 : 6 }}>
+    <View style={{ marginHorizontal: 16, marginTop: 12, gap: Math.max(ios ? 10 : 6, spacing) }}>
       <Topic show={show} title={words.friday} detail={words.details.friday} on={p.friday} toggle={(friday) => change({ friday })}>
         <Friday p={p} now={now} change={change} />
       </Topic>
-      <Topic show={show} title={frequency === 'weekly' ? words.roundup : words.dailyRoundup} detail={words.details.roundup}
+      <Topic show={show} title={frequency === 'weekly' ? words.roundup : words.dailyRoundup} detail={p.friday && p.frequency === 'weekly' && p.weekday === 5 ? words.details.combined : words.details.roundup}
         on={p.frequency !== 'off'} toggle={(on) => {
           setLastFrequency(frequency);
           change({ frequency: on ? frequency : 'off' });
@@ -91,10 +92,23 @@ export function Controls({ p, change, now, show }: { show: Reveal; p: Preference
         setLastWishlist(wishlist);
         change({ wishlist: on ? wishlist : 'off' });
       }}>
-        <Segmented value={wishlist} onChange={(value) => change({ wishlist: value })}
+        <Segmented compact value={wishlist} onChange={(value) => change({ wishlist: value })}
           segments={[{ key: 'ask', label: words.ask }, { key: 'always', label: words.always }]} />
-        <Type style={{ fontSize: 14, lineHeight: 19, color: c.sub }}>{words.alwaysDetail}</Type>
       </Topic>
+      <Pressable onPress={choosePages} accessibilityRole="button" accessibilityLabel={words.pages}
+        accessibilityHint={words.pageHelp} accessibilityValue={{ text: words.count(Object.keys(p.pages).length) }}
+        android_ripple={ripple(c.track)}
+        style={({ pressed }) => ({
+          backgroundColor: c.surface, borderRadius: ios ? 22 : 18, overflow: 'hidden', opacity: pressedOpacity(pressed),
+          paddingHorizontal: 16, paddingVertical: ios ? 13 : 15, flexDirection: 'row', gap: 8, alignItems: 'center',
+        })}>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Type style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{words.pages}</Type>
+          <Type style={{ fontSize: ios ? 15 : 14, lineHeight: 20, color: c.sub }}>{words.pageHelp}</Type>
+        </View>
+        <Type style={{ color: c.sub, fontSize: 17 }}>{Object.keys(p.pages).length}</Type>
+        <Glyph name="chevron" size={ios ? 14 : 22} colour={c.sub} />
+      </Pressable>
     </View>
   );
 }

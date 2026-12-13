@@ -52,13 +52,15 @@ function starts<T>(before: Readonly<Record<string, T>>, after: Readonly<Record<s
 export function changed(old: Selection, patch: Partial<Preferences>, now: number): Selection {
   const before = old.prefs;
   const next = { ...before, ...patch };
-  const reset = next.frequency !== before.frequency || next.minute !== before.minute || next.weekday !== before.weekday;
-  const fridaySince = next.friday && (!before.friday || next.fridayMinute !== before.fridayMinute)
+  const resumed = before.paused && !next.paused;
+  const reset = resumed || next.frequency !== before.frequency || next.minute !== before.minute || next.weekday !== before.weekday;
+  const fridaySince = next.friday && (resumed || !before.friday || next.fridayMinute !== before.fridayMinute)
     ? now : before.fridaySince ?? 0;
   const since = reset || !before.since ? now : before.since;
   const watches = patch.wishlist === 'off' ? {} : next.watches;
   return {
     ...old,
+    ...(resumed && old.baseline !== undefined ? { baseline: now } : {}),
     prefs: { ...next, since, fridaySince, watches },
     pagesSince: starts(before.pages, next.pages, old.pagesSince, now),
     watchesSince: starts(before.watches, watches, old.watchesSince, now),

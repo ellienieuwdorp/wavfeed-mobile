@@ -29,7 +29,7 @@ function first(prefs: Preferences, facts: readonly ReleaseFact[], freshAt: numbe
 
 test('only a complete refresh within three hours at delivery can count or suppress', () => {
   const single = first(daily, [release]);
-  assert.equal(single.title, 'Daily roundup');
+  assert.equal(single.title, 'Daily digest');
   assert.equal(single.at, fire);
   assert.deepEqual(single.keys, ['a:1']);
   const time = new Date(checked).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -55,7 +55,7 @@ test('one key per release, no pre-orders, Drops, unfollowed pages or future evid
     { ...release, key: 'a:25', day: '2027-05-01' },
     { ...release, key: 'a:26', preorder: null },
   ]);
-  assert.equal(notice.title, 'Weekly roundup');
+  assert.equal(notice.title, 'Weekly digest');
   assert.match(notice.body, /^20 new releases from pages you follow\./);
   assert.doesNotMatch(notice.body, /upcoming/);
   assert.deepEqual(notice.keys, facts.map((f) => f.key).sort());
@@ -91,7 +91,7 @@ test('opt-in and consecutive cutoffs bound delayed unlocks, old backfill and mis
   assert.equal(first(weekly, facts, later.getTime(), later).at, Date.parse('2027-03-26T10:00Z'));
 });
 
-test('only equal instants merge, with one union and including only for a subset', () => {
+test('overlapping digests merge at the event time, with one union and including only for a subset', () => {
   const prior = { ...release, key: 'a:2', day: '2027-02-04', releasedAt: checked - 12 * HOUR_MS };
   const facts = [release, prior, { ...announcement, key: 'a:3' }];
   const prefs = { ...daily, friday: true };
@@ -104,8 +104,8 @@ test('only equal instants merge, with one union and including only for a subset'
   ]);
   assert.doesNotMatch(distinct.body, /including/);
   assert.deepEqual(distinct.keys, ['a:1', 'a:2', 'a:3']);
-  const separate = planRoundups({ ...prefs, fridayMinute: 601 }, facts, now, checked);
-  assert.deepEqual(separate.slice(0, 2).map((s) => s.at), [fire, fire + 60_000]);
+  const later = planRoundups({ ...prefs, fridayMinute: 601 }, facts, now, checked);
+  assert.deepEqual(later.filter((s) => s.at <= fire + 60_000).map((s) => s.at), [fire + 60_000]);
 });
 
 test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releases out', () => {
@@ -118,7 +118,7 @@ test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releas
   const date = (day: number) => new Date(2027, 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   assert.equal(event.label, `Bandcamp Friday · ${date(5)}`);
   assert.equal(event.title, "It's Bandcamp Friday");
-  assert.equal(first(daily, [release], saturday.getTime(), saturday).label, `Daily roundup · ${date(6)}`);
+  assert.equal(first(daily, [release], saturday.getTime(), saturday).label, `Daily digest · ${date(6)}`);
   assert.match(event.body, /1 new release from pages you follow on Friday so far/);
   assert.deepEqual(event.keys, ['a:1']);
 });
