@@ -1,54 +1,34 @@
-/**
- * A cover in the page colour over iOS 26's first frames, lifted once the tab accessory has drawn. react-native-screens
- * sizes the accessory's content a round trip after the bar draws and UIKit fades it in, so without the cover an empty
- * capsule shows for about 380 ms; the native splash is gone by then in Expo Go and dev builds. Its opacity runs on the
- * native driver and drops to 0 in its last frame, timed from the content's first layout at full width or a ceiling
- * from mount, so a busy JS thread cannot hold it. Once lifted it stays lifted for the app run.
- */
+/** Continue the native splash over the first screen or the tabs until iOS has drawn its player accessory (ADR-0020). */
+import { Image } from 'expo-image';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-native';
 
+import { endLaunch, holdLaunch, launchFinished } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
+import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
-import { useTokens } from '@/theme/tokens';
+import { light } from '@/theme/palette';
 
 import { playerInAccessory } from './MiniPlayer';
 
-/** Measured on the iOS 26.5 simulator: the content fades in 260 ms in a debug build, and the whole cover has a cap. */
-export const ACCESSORY_FADE_MS = 280;
-export const LAUNCH_COVER_MAX_MS = 900;
+holdLaunch();
 
-const opacity = new Animated.Value(1);
-let phase: 'covering' | 'lifting' | 'lifted' = 'covering';
+const MARK = require('../../../assets/images/splash-icon.png');
+const WIDTH = 100;
+const ACCESSORY_FADE_MS = 280;
+const ZOOM = 12;
+const ease = Easing.bezier(0.48, 0, 0.26, 1);
+
+// Ease the distance travelled in zoom stops so the mark grows smoothly even at the largest scales.
+function zoom(t: number): number {
+  return (ZOOM ** ease(t) - 1) / (ZOOM - 1);
+}
+
 const { subscribe, notify } = listeners();
+let accessorySized = false;
 
-function lifted(): void {
-  phase = 'lifted';
-  notify();
-}
-
-/** Holds the cover for `ms`, then drops it in one frame; a later call replaces an earlier one. */
-function dropAfter(ms: number): void {
-  const frame = 1000 / 60;
-  const hold = ms / (ms + frame);
-  Animated.timing(opacity, { toValue: 0, duration: ms + frame, easing: (t) => (t < hold ? 0 : 1), useNativeDriver: true }).start(
-    ({ finished }) => {
-      if (finished) lifted();
-    },
-  );
-}
-
-/** At the accessory content's layout at its drawn width the cover goes, once UIKit's fade-in is over. */
-function liftAfterFade(): void {
-  if (phase !== 'covering') return;
-  phase = 'lifting';
-  dropAfter(ACCESSORY_FADE_MS);
-}
-
-/**
- * Wraps the accessory's content to watch its layout. Before UIKit sizes the capsule the content is laid out at the
- * screen's width; the capsule is always inset, so a narrower layout is the one drawn.
- */
+// UIKit first lays the content out at screen width, then at the accessory's inset width.
 export function AccessoryLayout({ children }: { children: ReactNode }) {
   const screen = useWindowDimensions().width;
   return (
@@ -56,7 +36,10 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
       style={{ flex: 1 }}
       onLayout={(e) => {
         const { width } = e.nativeEvent.layout;
-        if (width > 0 && width < screen) liftAfterFade();
+        if (!accessorySized && width > 0 && width < screen) {
+          accessorySized = true;
+          notify();
+        }
       }}
     >
       {children}
@@ -64,18 +47,64 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
   );
 }
 
-/** Drawn over the stack; the tabs draw at launch when the store holds a Fan. */
-export function LaunchCover() {
-  const { c } = useTokens();
+// A native dialog sits above every React view. Mount first-run questions only after the cover is gone.
+export function LaunchCover({ children }: { children: ReactNode }) {
   const hasFan = useAppState().gather.identity !== null;
-  const [atLaunch] = useState(() => hasFan && playerInAccessory() && phase === 'covering');
-  const gone = useSyncExternalStore(subscribe, () => phase === 'lifted');
+  const [waitForPlayer] = useState(() => hasFan && playerInAccessory());
+  const [gone, setGone] = useState(launchFinished);
+  const [loaded, setLoaded] = useState(false);
+  const [laidOut, setLaidOut] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
+  const [progress] = useState(() => new Animated.Value(0));
+  const sized = useSyncExternalStore(subscribe, () => accessorySized);
+  const reduce = useReduceMotion();
+
+  const ready = loaded && laidOut;
+  const waiting = !ready || (waitForPlayer && !sized);
   useEffect(() => {
-    if (phase !== 'covering') return;
-    // A launch onto the first screen has no cover, and a sign-in later draws the tabs without one.
-    if (atLaunch) dropAfter(LAUNCH_COVER_MAX_MS);
-    else lifted();
-  }, [atLaunch]);
-  if (!atLaunch || gone) return null;
-  return <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity, pointerEvents: 'none' }]} />;
+    if (gone || !waiting) return;
+    // A missing image or accessory layout must never trap the app behind the splash.
+    const timer = setTimeout(() => setTimedOut(true), 900);
+    return () => clearTimeout(timer);
+  }, [gone, waiting]);
+
+  useEffect(() => {
+    if (gone || (waiting && !timedOut)) return;
+    endLaunch();
+    const delay = waitForPlayer && !timedOut ? ACCESSORY_FADE_MS : 0;
+    if (reduce || !ready) {
+      const timer = setTimeout(() => setGone(true), delay);
+      return () => clearTimeout(timer);
+    }
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      delay,
+      duration: 560,
+      easing: zoom,
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished) setGone(true);
+    });
+    return () => animation.stop();
+  }, [gone, progress, ready, reduce, timedOut, waitForPlayer, waiting]);
+
+  if (gone) return children;
+  // The crest is at y=448 in the mark's 1120-wide crop centred at y=510. Keep it still as the shoulders exit.
+  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, ZOOM] });
+  const translateY = Animated.multiply(progress, (ZOOM - 1) * WIDTH * 62 / 1120);
+  const opacity = progress.interpolate({ inputRange: [0, 0.16, 0.65, 1], outputRange: [1, 1, 0.22, 0] });
+  return (
+    <Animated.View
+      aria-hidden
+      needsOffscreenAlphaCompositing
+      onLayout={() => setLaidOut(true)}
+      style={[StyleSheet.absoluteFill, { backgroundColor: light.accent, justifyContent: 'center', alignItems: 'center', opacity }]}
+    >
+      <StatusBar style="light" />
+      <Animated.View style={{ transform: [{ translateY }, { scale }] }}>
+        <Image source={MARK} style={{ width: WIDTH, height: 46 }} onLoad={() => setLoaded(true)} />
+      </Animated.View>
+    </Animated.View>
+  );
 }

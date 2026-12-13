@@ -28,11 +28,13 @@ const layout = ts.transpileModule(`${readFileSync(join(APP, '_layout.tsx'), 'utf
 
 type Props = { readonly children?: ReactNode; readonly name?: string; readonly guard?: boolean; readonly redirectTo?: string };
 
-/** What the router does with `route` for a phone that holds a Fan or none: the href it redirects to, or 'stays'. */
-function redirect(route: string, hasFan: boolean): string {
+function screens(hasFan: boolean) {
   const stubs: Record<string, unknown> = {
     'react/jsx-runtime': require('react/jsx-runtime'),
-    'expo-router': { Stack: { Protected: 'protected', Screen: 'screen' } },
+    react: { useEffect: () => undefined },
+    '@/components/player/launchCover': { LaunchCover: 'launch' },
+    '@/components/FirstRunAsk': { FirstRunAsk: 'questions' },
+    'expo-router': { usePathname: () => '/', Stack: { Protected: 'protected', Screen: 'screen' } },
     'react-native': { Platform: { OS: 'ios' }, PlatformColor: () => '' },
     '@/copy': { copy: { connect: {} } },
     '@/dev/rig': { sampleRig: null },
@@ -40,9 +42,14 @@ function redirect(route: string, hasFan: boolean): string {
     '@/tally/errors': { installErrorCapture: () => undefined },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
   };
-  const exports: { GuardedStack?: () => ReactElement<Props> } = {};
+  const exports = {} as { default: () => ReactElement<Props>; GuardedStack: () => ReactElement<Props> };
   vm.runInNewContext(layout, { exports, require: (name: string) => stubs[name] ?? {} });
-  assert.ok(exports.GuardedStack);
+  return exports;
+}
+
+/** What the router does with `route` for a phone that holds a Fan or none: the href it redirects to, or 'stays'. */
+function redirect(route: string, hasFan: boolean): string {
+  const exports = screens(hasFan);
   const guardedRedirects = new Map<string, string | undefined>();
   React.Children.forEach(exports.GuardedStack().props.children, (group) => {
     const { guard, redirectTo, children } = (group as ReactElement<Props>).props;
@@ -61,4 +68,17 @@ test('with no Fan a launch lands on the first screen, not on Connect', () => {
 test('with a Fan a launch stays on the tabs, and the first screen gives way to them', () => {
   assert.equal(redirect('(tabs)', true), 'stays');
   assert.equal(redirect('welcome', true), '/(tabs)');
+});
+
+test('the only first-run questions mount through the launch cover', () => {
+  const parents: unknown[] = [];
+  function walk(node: ReactElement<Props>) {
+    React.Children.forEach(node.props.children, (child) => {
+      if (!React.isValidElement<Props>(child)) return;
+      if (child.type === 'questions') parents.push(node.type);
+      walk(child);
+    });
+  }
+  walk(screens(true).default());
+  assert.deepEqual(parents, ['launch']);
 });

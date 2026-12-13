@@ -4,8 +4,8 @@
  * player, notice and sharing state, and a stack of the tabs, the player and Bought by sheets and Connect Bandcamp.
  * While the store holds no Fan the stack guards everything but the first screen and Connect. Sharing counts each
  * screen from here because native tab screens mount eagerly. Android's window takes the page tone so no sheet shows
- * a white edge in dark; gesture-handler's root view wraps everything for the row swipe; on iOS 26 a cover hides launch
- * until the tab accessory draws (`launchCover.tsx`). Error capture installs on load, and `ErrorBoundary` is its last net.
+ * a white edge in dark; gesture-handler's root view wraps everything for the row swipe; the splash covers startup
+ * through the first layout (`launchCover.tsx`). Error capture installs on load, and `ErrorBoundary` is its last net.
  */
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, type Theme } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -92,12 +92,13 @@ export default function RootLayout() {
               <GatherSchedule connecting={connecting} />
               <ScreenTally />
               <KeepUpProvider>
-                <FirstRunAsk />
                 <PlayerProvider>
                   <NoticeProvider>
                     <StatusBar style={dark ? 'light' : 'dark'} />
                     <GuardedStack />
-                    <LaunchCover />
+                    <LaunchCover>
+                      <FirstRunAsk />
+                    </LaunchCover>
                   </NoticeProvider>
                 </PlayerProvider>
               </KeepUpProvider>
