@@ -2,7 +2,7 @@
 import { openURL } from 'expo-linking';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, View } from 'react-native';
+import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { signInCheck } from '@/bandcamp/signInCheck';
 import type { BandcampAnswer, Identity } from '@/bandcamp/wire';
@@ -84,23 +84,37 @@ function useVisit(): Visit {
 
 const words = copy.connect;
 
-function Action({ label, press, expanded }: { label: string; press: () => void; expanded?: boolean }) {
+function Action({ label, press, expanded, disabled, checking }: {
+  label: string; press: () => void; expanded?: boolean; disabled?: boolean; checking?: boolean;
+}) {
   const { c } = useTokens();
+  const colour = expanded === undefined ? c.accentText : c.sub;
   return (
     <Pressable
       onPress={press}
+      disabled={disabled}
       accessibilityRole="button"
-      accessibilityState={{ expanded }}
+      accessibilityLabel={label}
+      accessibilityState={{ expanded, disabled, busy: checking }}
       android_ripple={ripple(c.track)}
-      style={({ pressed }) => ({ minHeight: ios ? 44 : 48, paddingHorizontal: 10, paddingVertical: 8, justifyContent: 'center', opacity: pressedOpacity(pressed) })}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: ios ? 44 : 48,
+        paddingHorizontal: 10, paddingVertical: 8, opacity: pressedOpacity(pressed),
+      })}
     >
-      <Type style={{ fontSize: 15, fontWeight: ios ? '600' : '500', color: c.accentText }}>{label}</Type>
+      {checking ? <ActivityIndicator size="small" color={colour} /> : null}
+      <Type style={{ flexShrink: 1, fontSize: 15, fontWeight: expanded !== undefined ? '400' : ios ? '600' : '500', color: colour }}>{label}</Type>
+      {expanded !== undefined ? (
+        <View aria-hidden style={{ transform: [{ rotate: expanded ? '180deg' : '0deg' }] }}>
+          <Glyph name="expand" size={ios ? 13 : 18} colour={colour} />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
 
 type Status =
-  | { kind: 'ready' | 'checking' | 'pending' | 'unreachable' | 'unavailable' | 'saveFailed' | 'signingOut' | 'signOutFailed' }
+  | { kind: 'ready' | 'pending' | 'unreachable' | 'unavailable' | 'saveFailed' | 'signingOut' | 'signOutFailed' }
   | { kind: 'refused'; message: string };
 
 type Page = 'loading' | 'slow' | 'loaded' | 'failed';
@@ -118,7 +132,10 @@ function SignIn({ visit }: { visit: Visit }) {
   const { c, type } = useTokens();
   const { db, session, setGather, invalidate, runGather } = useAppState();
   const { signedIn, fail } = visit;
-  const [status, setStatus] = useState<Status>({ kind: 'ready' });
+  // Keep the guidance in place during a check so the form below it doesn't jump.
+  const [phase, setPhase] = useState<Status | { kind: 'checking'; previous: Status }>({ kind: 'ready' });
+  const checking = phase.kind === 'checking';
+  const status = checking ? phase.previous : phase;
   const [page, setPage] = useState(0);
   const [load, setLoad] = useState<Page>('loading');
   const [help, setHelp] = useState(false);
@@ -137,15 +154,15 @@ function SignIn({ visit }: { visit: Visit }) {
   const receive = useCallback(async (answer: BandcampAnswer<Identity>, signal: AbortSignal) => {
     const link = leaving.current;
     leaving.current = null;
+    if (answer.kind !== 'ok') setHelp(false);
     if (answer.kind === 'logged_out') {
       if (link !== null) openURL(link).catch(() => undefined);
-      setHelp(false);
-      setStatus({ kind: 'pending' });
+      setPhase({ kind: 'pending' });
       return;
     }
     if (answer.kind !== 'ok') {
       fail(answer.kind === 'unreachable' ? 'unreachable' : 'bandcamp_error');
-      setStatus({ kind: answer.kind === 'unreachable' ? 'unreachable' : 'unavailable' });
+      setPhase({ kind: answer.kind === 'unreachable' ? 'unreachable' : 'unavailable' });
       return;
     }
     const result = await saveSignIn({
@@ -163,7 +180,7 @@ function SignIn({ visit }: { visit: Visit }) {
     }, answer.value, signal);
     if (result.kind === 'refused') {
       fail('other_fan_refused');
-      setStatus({ kind: 'refused', message: words.refusal(answer.value.username, result.owner) });
+      setPhase({ kind: 'refused', message: words.refusal(answer.value.username, result.owner) });
     } else if (result.kind === 'saved') {
       void runGather('open');
     }
@@ -174,10 +191,12 @@ function SignIn({ visit }: { visit: Visit }) {
   }, []);
   useFocusEffect(useCallback(() => {
     if (signingOut || wrongAccount) return;
+    // A check cancelled when the sheet lost focus has no result to clear its spinner.
+    setPhase((old) => old.kind === 'checking' ? old.previous : old);
     const active = signInCheck((signal) => {
-      setStatus({ kind: 'checking' });
+      setPhase((old) => old.kind === 'checking' ? old : { kind: 'checking', previous: old });
       return session.probeIdentity(signal);
-    }, receive, () => setStatus({ kind: 'saveFailed' }));
+    }, receive, () => setPhase({ kind: 'saveFailed' }));
     checks.current = active;
     const subscription = AppState.addEventListener('change', active.changed);
     return () => {
@@ -190,31 +209,30 @@ function SignIn({ visit }: { visit: Visit }) {
   const reload = () => {
     leaving.current = null;
     setHelp(false);
-    setStatus({ kind: 'ready' });
+    setPhase({ kind: 'ready' });
     setLoad('loading');
     setPage((n) => n + 1);
   };
   const finishSignOut = () => {
-    const failed = () => setStatus({ kind: 'signOutFailed' });
+    const failed = () => setPhase({ kind: 'signOutFailed' });
     void session.signOut().then((result) => result === 'ok' ? reload() : failed(), failed);
   };
   const cancel = () => {
     checks.current?.cancel();
     closeSheet();
   };
-  const busy = status.kind === 'checking' || signingOut;
   const needsReload = load === 'failed' || load === 'slow';
   const pending = status.kind === 'pending';
   const message = statusMessage(status, load);
   useEffect(() => {
-    if (ios && message) announce(message);
-  }, [message]);
+    if (ios && message && !checking) announce(message);
+  }, [checking, message]);
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <Stack.Screen options={{ headerLeft: () => <Cancel onCancel={cancel} /> }} />
       <ScrollView
-        style={{ flexGrow: 0, maxHeight: '48%', backgroundColor: c.raised, borderBottomWidth: 1, borderColor: c.border }}
+        style={{ flexGrow: 0, maxHeight: '42%', backgroundColor: c.raised, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.border }}
         contentContainerStyle={{ paddingHorizontal: type.gutter - 10 }}
         keyboardShouldPersistTaps="handled"
       >
@@ -222,32 +240,31 @@ function SignIn({ visit }: { visit: Visit }) {
           <View
             style={{
               flexDirection: 'row', alignItems: 'center', gap: 10,
-              paddingHorizontal: 10, paddingTop: 12, paddingBottom: busy ? 12 : 0,
+              paddingHorizontal: 10, paddingTop: 12, paddingBottom: signingOut ? 12 : 0,
             }}
           >
-            {busy ? <ActivityIndicator color={c.accentText} /> : null}
+            {signingOut ? <ActivityIndicator color={c.accentText} /> : null}
             <Type accessibilityLiveRegion="polite" style={{ flex: 1, fontSize: 15, fontWeight: '600', color: c.ink }}>{message}</Type>
           </View>
         ) : null}
-        {busy ? null : wrongAccount ? (
-          <Action label={words.switchAccount} press={() => setStatus({ kind: 'signingOut' })} />
+        {signingOut ? null : wrongAccount ? (
+          <Action label={words.switchAccount} press={() => setPhase({ kind: 'signingOut' })} />
         ) : (
           <>
-            {!needsReload && (help || pending) ? (
-              <View style={{ paddingHorizontal: 10, paddingTop: 10, gap: 6 }}>
-                <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{help ? words.instructions : words.confirm}</Type>
-                <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{words.again}</Type>
-              </View>
+            {pending && !needsReload ? (
+              <Type style={{ paddingHorizontal: 10, paddingTop: 4, fontSize: 15, lineHeight: 20, color: c.sub }}>{words.confirm}</Type>
             ) : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between' }}>
               {needsReload || pending ? (
-                <Action label={needsReload ? words.reload : words.signInAgain} press={reload} />
+                <Action label={needsReload ? words.reload : words.signInAgain} press={reload} disabled={checking} />
               ) : (
-                <Action label={help ? words.hideHelp : words.help} expanded={help} press={() => setHelp(!help)} />
+                <Action label={words.help} expanded={help} press={() => setHelp(!help)} />
               )}
-              <Action label={words.check} press={check} />
+              <Action label={checking ? words.checking : words.check} press={check} disabled={checking} checking={checking} />
             </View>
-            {help && !needsReload && !pending ? <Action label={words.signInAgain} press={reload} /> : null}
+            {help && !needsReload && !pending ? (
+              <Type style={{ paddingHorizontal: 10, paddingBottom: 12, fontSize: 15, lineHeight: 20, color: c.ink }}>{words.instructions}</Type>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -268,7 +285,7 @@ function SignIn({ visit }: { visit: Visit }) {
               setLoad('failed');
             }}
           />
-          {load === 'loading' && !busy ? (
+          {load === 'loading' && !checking ? (
             <View
               pointerEvents="none"
               style={{
