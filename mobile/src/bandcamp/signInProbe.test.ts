@@ -33,13 +33,6 @@ const load = (url: string): PageState[] => [
   { url, loading: false },
 ];
 
-test('a page that settles past /login probes once it holds still', () => {
-  visit([...load(LOGIN), ...load(LANDING)]);
-  assert.equal(probes, 0);
-  mock.timers.tick(PROBE_SETTLE_MS);
-  assert.equal(probes, 1);
-});
-
 test('a detour page and the signed-in landing after it each probe, so the landing is not missed', () => {
   const gate = visit([...load(LOGIN), ...load(RESET)]);
   mock.timers.tick(PROBE_SETTLE_MS);
@@ -56,7 +49,9 @@ test('a redirect chain probes once, at its end', () => {
 
 test('the same page settling again with no load between does not probe again, and a reload does', () => {
   const gate = visit([...load(LOGIN), ...load(LANDING)]);
+  assert.equal(probes, 0);
   mock.timers.tick(PROBE_SETTLE_MS);
+  assert.equal(probes, 1);
   gate.navigated({ url: LANDING, loading: false });
   mock.timers.tick(PROBE_SETTLE_MS);
   assert.equal(probes, 1);

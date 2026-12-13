@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import type { Tally } from './catalogue';
 import { createErrorReports } from './errors';
 import { enqueueTally, readDropped, turnSharingOff, turnSharingOn } from './outbox';
@@ -51,8 +51,9 @@ async function rows(): Promise<number> {
 
 const live = () => new AbortController().signal;
 
-beforeEach(async () => {
-  ({ db } = await openTestStore());
+beforeEach(async (t) => {
+  if (!('after' in t)) throw new Error('expected a test context');
+  db = await testDb(t);
   ids = 0;
 });
 
@@ -82,12 +83,13 @@ describe('flush', () => {
     assert.equal(w.bodies.length, 0);
   });
 
-  test('250 queued go out as 100, 100 and 50 with the envelope, and the outbox ends empty', async () => {
+  test('250 queued go out oldest first as 100, 100 and 50 with the envelope, and the outbox ends empty', async () => {
     await turnSharingOn(db, INSTALL, NOW);
     await queue(250);
     const w = worker();
     assert.deepEqual(await flush(deps(w.post), live()), { kind: 'done', batches: 3 });
     assert.deepEqual(w.bodies.map((b) => b.tallies.length), [100, 100, 50]);
+    assert.deepEqual(w.bodies.flatMap((body) => body.tallies.map(([time]) => time)), Array.from({ length: 250 }, (_, i) => NOW + i));
     assert.equal(new Set(w.bodies.map((b) => b.batch)).size, 3);
     for (const body of w.bodies) {
       assert.deepEqual(Object.keys(body).sort(), ['batch', 'ctx', 'errors', 'install', 'key', 'sent_at', 'tallies', 'v']);

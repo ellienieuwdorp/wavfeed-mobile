@@ -231,13 +231,23 @@ test('selected Releases retain older buyers and reviews beyond 50,000 newer Stor
       type: 'a', id: 10000 + index, band: 1000 + index,
       at: Date.parse('2026-10-13T00:00:00.000Z'), shown: 'story',
     }));
-    const stories: History['stories'] = releases.flatMap((release) => [
+    // Fold one set of buyers, then copy their purchases across the other 99 Releases in SQLite.
+    // The query needs 50,000 newer purchases. Only the older buyers and review below are under test.
+    const stories: History['stories'] = releases.flatMap((release, index) => [
       { kind: 'nr' as const, fan: null, release, at: recent, why: null },
-      ...Array.from({ length: 500 }, (_, fan) => ({
+      ...Array.from({ length: index === 0 ? 500 : 0 }, (_, fan) => ({
         kind: 'fp' as const, fan: 100000 + fan, release, at: recent, why: null,
       })),
     ]);
     await enterHistory(db, { releases, stories }, now);
+    await fold(db);
+    await db.execAsync(`
+      insert into stories (story_type, fan_id, fan_key, item_type, item_id, story_date, raw_document_id)
+      select b.story_type, b.fan_id, b.fan_key, n.item_type, n.item_id, b.story_date, b.raw_document_id
+      from stories b cross join stories n
+      where b.story_type = 'purchase' and n.story_type = 'new_release' and b.item_id <> n.item_id
+    `);
+
     const thirdFanId = FAN_ID + 1;
     const albumPurchase = (fanId: number, date: string) => fpEntry({
       fan_id: fanId, story_date: date, purchased: date,

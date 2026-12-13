@@ -38,16 +38,19 @@ async function answer(exchange: Exchange | undefined, ok: boolean, onTell: Tell 
   await settle();
 }
 
-test('a press shows at once, and a tap while it travels is sent after it lands', async () => {
+test('a press shows at once, and a queued tap leaves from its own surface after it lands', async () => {
   const { db, travel, sent } = await offHeart();
-  pressItem(KEY, true, travel);
+  const surfaces: string[] = [];
+  const on = (surface: string): Travel => ({ ...travel, send: (wanted) => (surfaces.push(surface), travel.send(wanted)) });
+  pressItem(KEY, true, on('row_menu'));
   assert.equal(shownOf(db, KEY), 'on');
-  pressItem(KEY, false, travel);
+  pressItem(KEY, false, on('swipe'));
   assert.equal(shownOf(db, KEY), 'off');
   assert.deepEqual(sent.map((e) => e.on), [true]);
 
   await answer(sent[0], true);
   assert.deepEqual(sent.map((e) => e.on), [true, false]);
+  assert.deepEqual(surfaces, ['row_menu', 'swipe']);
   assert.equal(membershipOf(db, KEY), 'on');
   assert.equal(shownOf(db, KEY), 'off');
 
@@ -90,18 +93,6 @@ test('a failure the Fan still wants otherwise puts the truth back and tells once
   pressItem(KEY, true, travel);
   assert.equal(sent.length, 2, 'the next press starts its own exchange');
   await answer(sent[1], true);
-});
-
-test('a follow-up exchange leaves on the Travel of the last press, so its Tally names the surface pressed last', async () => {
-  const { db, travel, sent } = await offHeart();
-  const surfaces: string[] = [];
-  const on = (surface: string): Travel => ({ ...travel, send: (wanted) => (surfaces.push(surface), travel.send(wanted)) });
-  pressItem(KEY, true, on('row_menu'));
-  pressItem(KEY, false, on('swipe'));
-  await answer(sent[0], true);
-  assert.deepEqual(surfaces, ['row_menu', 'swipe']);
-  await answer(sent[1], true);
-  assert.deepEqual([membershipOf(db, KEY), shownOf(db, KEY), intentOf(db, KEY)], ['off', 'off', null]);
 });
 
 test('a press belongs to its store while another store loads and presses the same item', async () => {

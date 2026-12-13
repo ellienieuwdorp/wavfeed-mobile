@@ -14,7 +14,7 @@ import { DEMO_FAN_ID } from '../demo/fan';
 import { withFoldLock } from '../store/foldLock';
 import { IDENTITY_KEY, writeKv } from '../store/kv';
 import { retryAfterMs } from '../lib/retryAfter';
-import { emptyStore } from '../store/schema';
+import { deleteStoreFile, emptyStore } from '../store/schema';
 import { WIRE, type Tally } from './catalogue';
 import { buildErrorReport, type ErrorReport } from './errorReport';
 import {
@@ -169,7 +169,13 @@ describe('"Remove everything gathered"', () => {
     await turnSharingOn(first.db, INSTALL, NOW);
     await enqueueTally(first.db, OPENED, at(NOW));
     first.close();
-    for (const suffix of ['', '-wal', '-shm']) rmSync(`${file}${suffix}`, { force: true });
+    const native = globalThis as { __deleteDatabaseAsync?: (name: string) => Promise<void> };
+    native.__deleteDatabaseAsync = async (name) => {
+      assert.ok([file, `${file}-wal`, `${file}-shm`].includes(name));
+      rmSync(name, { force: true });
+    };
+    t.after(() => { delete native.__deleteDatabaseAsync; });
+    await deleteStoreFile(file);
 
     const fresh = await open();
     assert.equal(await readSharing(fresh.db), null);
@@ -189,12 +195,23 @@ describe('"Remove everything gathered"', () => {
 describe('caps', () => {
   beforeEach(() => turnSharingOn(db, INSTALL, NOW));
 
-  test('2,010 Tallies leave the newest 2,000 and count 10 dropped as full', async () => {
+  test('the outbox keeps the newest 2,000 Tallies and reports drops once per reason', async () => {
     await queue(2_010);
     assert.equal(await rows('tally'), 2_000);
     const oldest = await db.getFirstAsync<{ t: number }>('select min(created_at) as t from tally_outbox');
     assert.equal(oldest?.t, NOW + 10);
     assert.deepEqual(await readDropped(db), { full: 10, old: 0, refused: 0 });
+
+    await queue(1, NOW - MAX_AGE_MS - 10);
+    await takeBatch(db, newId, NOW);
+    await db.runAsync('delete from tally_outbox');
+    assert.equal(await enqueueDropped(db, at(NOW)), 2);
+    const bodies = await db.getAllAsync<{ body: string }>('select body from tally_outbox order by seq');
+    assert.deepEqual(bodies.map((row) => JSON.parse(row.body)), [
+      [NOW, 'tallies_dropped', 1, { reason: 'full', dropped: '6 to 20' }],
+      [NOW, 'tallies_dropped', 1, { reason: 'old', dropped: '1' }],
+    ]);
+    assert.deepEqual(await readDropped(db), { full: 0, old: 0, refused: 0 });
   });
 
   test('Error Reports: ten a launch, the first fifty kept, every refusal counted', async () => {
@@ -226,20 +243,6 @@ describe('caps', () => {
     assert.equal(batch?.rows.length, 2);
     assert.equal((await readDropped(db)).old, 3);
   });
-
-  test('after a flush the drops go out as one tallies_dropped per reason and the counter starts again', async () => {
-    await queue(2_003);
-    await queue(1, NOW - MAX_AGE_MS - 10);
-    await takeBatch(db, newId, NOW);
-    await db.runAsync('delete from tally_outbox');
-    assert.equal(await enqueueDropped(db, at(NOW)), 2);
-    const bodies = await db.getAllAsync<{ body: string }>('select body from tally_outbox order by seq');
-    assert.deepEqual(bodies.map((row) => JSON.parse(row.body)), [
-      [NOW, 'tallies_dropped', 1, { reason: 'full', dropped: '2 to 5' }],
-      [NOW, 'tallies_dropped', 1, { reason: 'old', dropped: '1' }],
-    ]);
-    assert.deepEqual(await readDropped(db), { full: 0, old: 0, refused: 0 });
-  });
 });
 
 /** The ingest Worker's batch guard and verdicts, reduced to a map of stored batch ids and their items. */
@@ -269,20 +272,6 @@ async function send(worker: ReturnType<typeof fakeWorker>, loseAnswer = false): 
 
 describe('sending', () => {
   beforeEach(() => turnSharingOn(db, INSTALL, NOW));
-
-  test('250 Tallies go out as 100, 100 and 50, oldest first', async () => {
-    await queue(250);
-    const worker = fakeWorker();
-    const sizes: number[] = [];
-    const seqs: number[] = [];
-    for (let sent = await send(worker); sent !== null; sent = await send(worker)) {
-      sizes.push(sent.length);
-      seqs.push(...sent.map((row) => row.seq));
-    }
-    assert.deepEqual(sizes, [100, 100, 50]);
-    assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
-    assert.equal(await rows(), 0);
-  });
 
   test('a batch whose answer was lost goes again under the same id, and each item is stored once', async () => {
     await queue(30);

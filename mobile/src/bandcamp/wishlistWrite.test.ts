@@ -373,10 +373,18 @@ describe('what a press returns', () => {
     assert.deepEqual(stored.payload, { url: RELEASE_URL, status: 200, paths: ['follow_band_cb', 'uncollect_item_cb'] });
   });
 
+  function assertRedacted(outcome: unknown) {
+    const kept = JSON.stringify(outcome);
+    for (const crumb of [COLLECT_CRUMB, UNCOLLECT_CRUMB, FOLLOW_CRUMB, GLOBAL_CRUMB, FRESH_CRUMB]) {
+      assert.equal(kept.includes(crumb), false, `the outcome carries ${crumb.split('|')[1]}'s crumb`);
+    }
+  }
+
   test('an invalid_crumb answer is stored naming its crumb field, without the value', async (t) => {
     bandcamp(t, [SIGNED_IN_PAGE, invalidCrumb(FRESH_CRUMB), WRITTEN]);
     const outcome = await new BandcampSession().collectItem(ITEM);
 
+    assertRedacted(outcome);
     assert.deepEqual(
       outcome.documents.slice(1).map((document) => document.payload),
       [{ ok: false, error: 'invalid_crumb', crumb: '[redacted]' }, { ok: true }],
@@ -384,11 +392,9 @@ describe('what a press returns', () => {
   });
 
   describe('no crumb value, off the page or out of an answer', () => {
-    const crumbs = [COLLECT_CRUMB, UNCOLLECT_CRUMB, FOLLOW_CRUMB, GLOBAL_CRUMB, FRESH_CRUMB];
     const cases: readonly (readonly [string, readonly Answer[]])[] = [
       ['a written press', [SIGNED_IN_PAGE, WRITTEN]],
       ['a press refused for want of its crumb', [page({ follow_band_cb: FOLLOW_CRUMB }), SIGNED_IN_PROBE]],
-      ['a replay with the crumb invalid_crumb handed back', [SIGNED_IN_PAGE, invalidCrumb(FRESH_CRUMB), WRITTEN]],
       [
         'replays spent on handed-back crumbs',
         [SIGNED_IN_PAGE, invalidCrumb(FRESH_CRUMB), invalidCrumb(FRESH_CRUMB), invalidCrumb(FRESH_CRUMB)],
@@ -402,10 +408,7 @@ describe('what a press returns', () => {
     for (const [name, script] of cases) {
       test(name, async (t) => {
         bandcamp(t, script);
-        const kept = JSON.stringify(await new BandcampSession().collectItem(ITEM));
-        for (const crumb of crumbs) {
-          assert.equal(kept.includes(crumb), false, `the outcome carries ${crumb.split('|')[1]}'s crumb`);
-        }
+        assertRedacted(await new BandcampSession().collectItem(ITEM));
       });
     }
   });

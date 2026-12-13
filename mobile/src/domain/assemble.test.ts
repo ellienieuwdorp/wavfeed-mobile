@@ -143,12 +143,6 @@ describe('anchor dates (ADR-0011)', () => {
 
 describe('Bursts', () => {
   const thresholds = [
-    {
-      name: `a run of exactly ${BURST_MIN_STORIES} Stories collapses`,
-      count: BURST_MIN_STORIES,
-      gap: 10,
-      collapsed: true,
-    },
     { name: 'one Story short stays ordinary Feed Items', count: BURST_MIN_STORIES - 1, gap: 10, collapsed: false },
     {
       name: `a gap of exactly ${BURST_MAX_GAP_MINUTES} minutes still joins`,
@@ -173,13 +167,18 @@ describe('Bursts', () => {
     });
   }
 
-  test('names the Fan, the Story type and every Story it holds', () => {
-    const [burst] = bursts(assemble(chain({ count: BURST_MIN_STORIES, gapMinutes: 10 })).elements);
-
+  test('a minimum run collapses into one Burst, dated at its end, and each purchase still counts', () => {
+    const { elements, typeCounts } = assemble(chain({ count: BURST_MIN_STORIES, gapMinutes: 10 }));
+    assert.equal(elements.length, 1);
+    const [burst] = bursts(elements);
     assert.equal(burst?.storyCount, BURST_MIN_STORIES);
     assert.equal(burst.fan.username, 'dj_okonkwo');
     assert.equal(burst.storyType, 'purchase');
     assert.equal(burst.items.length, BURST_MIN_STORIES);
+    assert.equal(typeCounts.purchase, BURST_MIN_STORIES);
+    const last = minutesAfter(10 * (BURST_MIN_STORIES - 1)).toISOString();
+    assert.equal(burst.latestStoryDate, last);
+    assert.equal(burst.anchorDate, last);
   });
 
   test('keeps the long half of a run that pauses in the middle', () => {
@@ -255,15 +254,6 @@ describe('Bursts', () => {
     // Only the Fan who was not in the spree: the other Story is spoken for.
     assert.deepEqual(found[0]?.buyers.map((fan) => fan.username), ['kessler_digs']);
   });
-
-  test('anchors a Burst where it ended, on either sort', () => {
-    const last = minutesAfter(10 * (BURST_MIN_STORIES - 1)).toISOString();
-
-    const [burst] = bursts(assemble(chain({ count: BURST_MIN_STORIES, gapMinutes: 10 })).elements);
-
-    assert.equal(burst?.latestStoryDate, last);
-    assert.equal(burst.anchorDate, last);
-  });
 });
 
 describe('the type filter', () => {
@@ -306,12 +296,6 @@ describe('chip counts', () => {
     ];
 
     assert.deepEqual(assemble(rows, { types: ['purchase'] }).typeCounts, { purchase: 1, wishlist: 1, new_release: 1 });
-  });
-
-  test('counts Burst members too: the chips describe the collection, not the collapse', () => {
-    const rows = chain({ count: BURST_MIN_STORIES, gapMinutes: 5 });
-
-    assert.equal(assemble(rows).typeCounts.purchase, BURST_MIN_STORIES);
   });
 });
 

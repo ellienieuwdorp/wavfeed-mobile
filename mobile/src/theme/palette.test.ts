@@ -41,9 +41,10 @@ const PAIRS: readonly (readonly [string, Key, readonly Key[], number, (readonly 
   ['words on a tonal button', 'ink', ['tint'], TEXT],
   ['the "Filtered by" pill\'s words', 'accentText', ['tint'], TEXT, ['dark']],
   ['initials on an avatar', 'avatarInk', ['avatarBg'], TEXT],
-  ['the snackbar line on the inverse surface', 'bg', ['ink'], TEXT],
+  // The snackbar reverses ink on bg, which has the same contrast.
   ['the snackbar action on the inverse surface', 'inverseAccent', ['ink'], TEXT],
-  ['the heart off', 'faint', [...PAGES, 'tint'], GLYPH],
+  // On PAGES, faint text already has to meet the higher threshold.
+  ['the heart off', 'faint', ['tint'], GLYPH],
   ['the heart on, its rim', 'wishlistEdge', [...PAGES, 'tint'], GLYPH],
   ['a glyph on an accent disc', 'onAccent', ['accent'], GLYPH],
   ['an accent mark on the page', 'accent', PAGES, GLYPH],

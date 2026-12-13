@@ -31,7 +31,7 @@ describe('parseFollowingBands', () => {
     assert.deepEqual(parsed.bandIds, [771204, 990211]);
   });
 
-  test('takes the id off the key when the entry does not repeat it', () => {
+  test('reads a legacy page with only a keyed id and no snapshot start', () => {
     const parsed = parseFollowingBands({
       fanId: FAN_ID,
       page: 1,
@@ -39,6 +39,7 @@ describe('parseFollowingBands', () => {
     });
 
     assert.deepEqual(parsed.bandIds, [771204]);
+    assert.equal(parsed.snapshotStartedAt, null);
   });
 
   test('holds one follow for a band the page listed twice', () => {
@@ -81,17 +82,6 @@ describe('parseFollowingBands', () => {
 
     assert.equal(parseFollowingBands(longList).terminal, false, 'a first page shorter than the list');
     assert.equal(parseFollowingBands(silent).terminal, false, 'a continuation with no more_available');
-  });
-
-  test('reads a page stored before the envelope carried a snapshot start', () => {
-    const parsed = parseFollowingBands({
-      fanId: FAN_ID,
-      page: 1,
-      followingBands: { item_cache: { following_bands: { '771204': { name: 'Halfmoon' } } } },
-    });
-
-    // Null, so the fold stamps the document's own fetch time and sweeps nothing.
-    assert.equal(parsed.snapshotStartedAt, null);
   });
 
   test('refuses a payload that is neither shape', () => {

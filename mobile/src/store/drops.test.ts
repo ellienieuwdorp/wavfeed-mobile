@@ -160,16 +160,11 @@ test("a Track page moment outside the reads' window leaves the Drop on its read'
 
 test('a first rise after reads that showed none playing sits in their window, not on the publish date', async () => {
   const quiet = [feedRead('2026-09-29T10:00:00.000Z', 0, 3), albumRead('2026-09-29T10:05:00.000Z', [])];
-  let store = await gathered([...quiet, albumRead('2026-10-06T08:00:00.000Z', [2])]);
+  const store = await gathered([...quiet, albumRead('2026-10-06T08:00:00.000Z', [2])]);
   assert.deepEqual(await drops(store.db), [['2026-10-06', 1, 4, preorderTrackId(2)]]);
-  store.close();
 
-  // Its Track page dates it inside the window, as any later Drop's does.
-  store = await gathered([
-    ...quiet,
-    albumRead('2026-10-06T08:00:00.000Z', [2]),
-    trackRead('2026-10-06T08:01:00.000Z', 2, '03 Oct 2026 17:02:11 GMT'),
-  ]);
+  await insertRawDocument(store.db, trackRead('2026-10-06T08:01:00.000Z', 2, '03 Oct 2026 17:02:11 GMT'));
+  await fold(store.db);
   assert.deepEqual(await drops(store.db), [['2026-10-03', 1, 4, preorderTrackId(2)]]);
   store.close();
 });
