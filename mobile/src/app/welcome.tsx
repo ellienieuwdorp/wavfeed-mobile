@@ -10,6 +10,7 @@ import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
 import { copy } from '@/copy';
 import { loadDemo } from '@/demo/demo';
+import { welcomeLaidOut, welcomeMarkDisplayed } from '@/lib/launch';
 import { useAppState } from '@/state/appState';
 import { loadGatherState } from '@/state/gatherSink';
 import { connectHref } from '@/tally/actions';
@@ -59,11 +60,12 @@ export default function Welcome() {
 
   return (
     <ScrollView
+      onLayout={welcomeLaidOut}
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 32, paddingBottom: insets.bottom + 20 }}
     >
       <View style={{ flexGrow: 1 }}>
-        <WelcomeHeading title={w.title} sub={w.sub} />
+        <WelcomeHeading title={w.title} sub={w.sub} onMarkDisplayed={welcomeMarkDisplayed} />
       </View>
       <View style={{ flexGrow: 1.5, paddingTop: 40, paddingBottom: 36, gap: 28 }}>
         <Step icon="phone" title={w.account} detail={w.custody} />

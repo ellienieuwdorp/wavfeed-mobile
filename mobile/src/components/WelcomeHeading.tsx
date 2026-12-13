@@ -10,11 +10,11 @@ import { Type } from './Type';
 const ios = Platform.OS === 'ios';
 const MARK = require('../../assets/images/splash-icon.png');
 
-export function WelcomeHeading({ title, sub }: { title: string; sub: string }) {
+export function WelcomeHeading({ title, sub, onMarkDisplayed }: { title: string; sub: string; onMarkDisplayed?: () => void }) {
   const { c } = useTokens();
   return (
     <View>
-      <Image source={MARK} tintColor={c.accent} accessible accessibilityLabel={copy.welcome.mark} style={{ width: 76, height: 35 }} />
+      <Image onDisplay={onMarkDisplayed} source={MARK} tintColor={c.accent} accessible accessibilityLabel={copy.welcome.mark} style={{ width: 76, height: 35 }} />
       <Type accessibilityRole="header" scale="head" style={{
         marginTop: 22, fontSize: ios ? 34 : 32, lineHeight: 39, fontWeight: ios ? '700' : '500', letterSpacing: -0.7, color: c.ink,
       }}>{title}</Type>
