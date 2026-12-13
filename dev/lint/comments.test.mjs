@@ -15,6 +15,8 @@ test('history goes; the present tense, and "no longer" about runtime state, stay
   assert.deepEqual(rules(`${header}// The cursor was renamed when the walk split.\n${code(3)}`), ['history']);
   assert.deepEqual(rules(`${header}// Previously the turn folded once.\n${code(3)}`), ['history']);
   assert.deepEqual(rules(`${header}// A Release the store no longer holds reads as gone.\n${code(3)}`), []);
+  assert.deepEqual(rules(`${header}// Reject tokens that were originally issued for another account.\n${code(3)}`), []);
+  assert.deepEqual(rules(`${header}// Restore the previously saved cursor.\n${code(3)}`), []);
   assert.deepEqual(rules(`${header}// The key used to sort the rows.\n${code(3)}`), []);
 });
 

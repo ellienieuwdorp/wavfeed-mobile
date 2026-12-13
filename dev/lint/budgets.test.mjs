@@ -32,3 +32,10 @@ test('the same function body in two modules is one helper with two homes', () =>
   assert.deepEqual(problems(['mobile/src/a.ts', fn('wait') + fn('again')]), []);
   assert.deepEqual(problems(['mobile/src/a.ts', 'export function f() {\n  return 1;\n}\n'], ['mobile/src/b.ts', 'export function g() {\n  return 1;\n}\n']), []);
 });
+
+test('duplicate detection preserves strings and ignores actual comments', () => {
+  const fn = (s) => `export function address(user: string) { const account = encodeURIComponent(user.trim().toLowerCase()); return "${s}" + account; }`;
+  for (const [a, b] of [['https://a.example/', 'https://b.example/'], ['a b', 'a  b'], ['/*x*/', '/*y*/']])
+    assert.deepEqual(problems(['a.ts', fn(a)], ['b.ts', fn(b)]), []);
+  assert.match(problems(['a.ts', fn('a')], ['b.ts', fn('a').replace('return', '/* explanation */ return')])[0], /same function body/);
+});

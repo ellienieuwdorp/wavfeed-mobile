@@ -3,7 +3,7 @@
 {
   "$schema": "./dev/lint/node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "unicorn", "oxc", "import", "react"],
-  "jsPlugins": ["./dev/lint/wavfeed-plugin.js"],
+  "jsPlugins": ["./dev/lint/wavfeed-plugin.js", "./dev/lint/expo-plugin.js"],
   // correctness brings the React Compiler rules (react/purity, refs, set-state-in-effect, static-components and the
   // rest) and react-hooks/exhaustive-deps, which mobile's eslint-config-expo ran.
   "categories": { "correctness": "error" },
@@ -11,7 +11,6 @@
   "ignorePatterns": ["**/dist/**", "**/.dry/**", "**/.wrangler/**", "**/coverage/**"],
   // Rules left off, with their hits on 2026-11-03.
   // - typescript/consistent-type-assertions never (the broad `as` ban): 234, 139 in source; no-unsafe-type-assertion: 197.
-  // - wavfeed/no-swallowed-catch: 53, nearly all parse and network boundaries returning null.
   // - size caps: complexity 20: 26, max-depth 4: 5, max-lines 400 code lines: 12, max-lines-per-function 100: 18
   //   (8 in source), max-params 5: 20 (18 of them in the Tally backend).
   "rules": {
@@ -50,11 +49,10 @@
   },
   "overrides": [
     {
-      // Metro inlines only process.env.EXPO_PUBLIC_NAME, eslint-plugin-expo's two rules.
+      // Use the documented dot notation for values that ship in a bundle.
       "files": ["mobile/**"],
       "rules": {
-        "wavfeed/no-env-var-destructuring": "error",
-        "wavfeed/no-dynamic-env-var": "error"
+        "bundle/static-env": "error"
       }
     },
     {

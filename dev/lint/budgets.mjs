@@ -7,9 +7,7 @@ import { parseSync } from 'oxc-parser';
 
 import { projectArg, readSources, TEST } from './tree.mjs';
 
-// Each ceiling sits just above the largest value on 2026-11-03, after mobile's turn and queries tests were
-// split: the Tally backend's ingest test at 466 lines, the highest project at 0.598 test lines per source line, no grab-bag
-// name, no shared body. Lower a ceiling when the code allows; raise one only in a commit that says why.
+// Keep the default limits unless a reviewed regression needs a specific, bounded exception.
 export const BUDGETS = { testFileLines: 480, testToSource: 0.6, minBodyChars: 60 };
 const GRAB_BAG = /^(utils?|helpers?|common|misc|shared)(\.|$)/;
 
@@ -18,13 +16,23 @@ const nonBlank = (src) => src.split('\n').filter((l) => l.trim()).length;
 /** Top-level function bodies, comments and whitespace folded, long enough to be worth one home. */
 function bodies(file, src) {
   const out = [];
-  for (let node of parseSync(file, src).program.body) {
+  const { program, comments } = parseSync(file, src);
+  for (let node of program.body) {
     if ((node.type === 'ExportNamedDeclaration' || node.type === 'ExportDefaultDeclaration') && node.declaration) node = node.declaration;
     const fns = node.type === 'FunctionDeclaration' ? [node] : node.type === 'VariableDeclaration' ? node.declarations.map((d) => d.init).filter((i) => /Function/.test(i?.type ?? '')) : [];
     for (const fn of fns) {
       if (!fn.body) continue;
-      const text = src.slice(fn.body.start, fn.body.end).replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
-      if (text.length >= BUDGETS.minBodyChars) out.push(text);
+      const { start, end } = fn.body;
+      let body = src.slice(start, end);
+      for (const c of comments.toReversed()) {
+        if (c.start >= start && c.end <= end) body = body.slice(0, c.start - start) + ' ' + body.slice(c.end - start);
+      }
+      if (body.replace(/\s+/g, ' ').length < BUDGETS.minBodyChars) continue;
+      // The tree keeps literal contents, including URL slashes, significant spaces and template text.
+      out.push(JSON.stringify(fn.body, (key, value) => {
+        if (key === 'start' || key === 'end') return undefined;
+        return typeof value === 'bigint' ? String(value) : value;
+      }));
     }
   }
   return out;
@@ -51,7 +59,7 @@ export function checkSources(project, sources) {
   }
   const ratio = tests / source;
   if (ratio > BUDGETS.testToSource)
-    problems.push(`${project}: ${tests} test lines for ${source} source lines (${ratio.toFixed(2)}), over ${BUDGETS.testToSource}. Fold cases into tables and delete tests no bug could fail.`);
+    problems.push(`${project}: ${tests} test lines for ${source} source lines (${ratio.toFixed(2)}), over ${BUDGETS.testToSource}. Share repeated setup. Keep distinct regressions and justify a budget change with the fault each catches.`);
   for (const at of homes.values())
     if (new Set(at).size > 1) problems.push(`${[...new Set(at)].join(', ')}: the same function body twice. Keep one, export it, and import it in the other (one helper, one home).`);
   return { problems, ratio, tests, source };
@@ -61,7 +69,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const project = projectArg('budgets.mjs');
   const { problems, ratio } = checkSources(project, readSources(project));
   for (const p of problems) console.error(p);
-  console.log(`${project}: ${ratio.toFixed(2)} test lines per source line`);
+  console.log(`${project}: ${(100 * ratio).toFixed(2)}% test lines per source line (limit ${100 * BUDGETS.testToSource}%)`);
   if (problems.length) {
     console.error(`\n${problems.length} budget problem(s) in ${project}.`);
     process.exitCode = 1;
