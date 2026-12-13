@@ -13,7 +13,7 @@ import { consume, deliver, stillWanted, type Ledger } from './ledger';
 import * as os from './native';
 import { activeFan, changed, changes, prune, save, selection, serial, SETTINGS, type Selection } from './preferences';
 import { planRoundups } from './roundup';
-import { selected, type Notice, type Preferences } from './types';
+import { ScheduleError, selected, type Notice, type Preferences } from './types';
 
 const QUEUE = 'reminderQueue';
 
@@ -124,6 +124,11 @@ export function editChoices(
     if (state?.initialWalkDone) next.baseline ??= Date.now();
     await save(db, next);
     if (ask && selected(next.prefs) && await os.permission() === 'undetermined') await os.permission(true);
-    await sync(db);
+    try {
+      await sync(db);
+    } catch (cause) {
+      // The preferences are committed. A later reconciliation can retry the native queue.
+      throw new ScheduleError('Could not reconcile saved reminders', { cause });
+    }
   });
 }

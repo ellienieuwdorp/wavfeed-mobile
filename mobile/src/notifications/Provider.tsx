@@ -1,5 +1,5 @@
 /** Prompts follow a press. A tap waits for the store and navigator, even after a cold launch (ADR-0031). */
-import { usePathname, useRootNavigationState } from 'expo-router';
+import { useRootNavigationState } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
@@ -44,8 +44,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const day = dayKey(now);
   const offset = now.getTimezoneOffset();
   const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
-  const preview = usePathname() === '/notifications';
-  const wantsFacts = preview || (snapshot.owner === owner && snapshot.preferences.wishlist !== 'off');
+  const wantsFacts = snapshot.owner === owner && snapshot.preferences.wishlist !== 'off';
   const [music, setMusic] = useState({ owner: null as number | null, facts: empty });
   const read = useCallback(async () => {
     if (owner === null) return;

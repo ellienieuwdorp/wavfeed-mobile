@@ -1,4 +1,6 @@
 /** On-device reminder settings, dated evidence and delivery intents (ADR-0031). Times are Unix milliseconds. */
+export class ScheduleError extends Error {}
+
 export type PageMode = 'all' | 'full' | 'off';
 
 export type Preferences = {

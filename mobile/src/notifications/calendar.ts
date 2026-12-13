@@ -38,15 +38,12 @@ function slots(start: number, after: number, minutes: readonly number[]) {
   ).filter(({ at }) => at.getTime() >= start && at.getTime() < start + DAY_MS && at.getTime() > after);
 }
 
-export function fridayOptions(now: Date): readonly { minute: number; at: Date; label: string }[] {
-  for (const { start } of fridays) {
+export function fridayOptions(now: Date, event?: string | null): readonly { minute: number; at: Date }[] {
+  for (const { start, day } of fridays) {
+    if (event && day !== event) continue;
     if (start + DAY_MS <= now.getTime()) continue;
     const options = slots(start, now.getTime(), presets);
-    if (options.length) return options.map(({ minute, at }) => ({
-      minute, at, label: at.toLocaleString(undefined, {
-        weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
-      }),
-    }));
+    if (options.length) return options;
   }
   return [];
 }
@@ -84,7 +81,7 @@ export function roundupTimes(prefs: Preferences, now: Date): readonly Cutoff[] {
       cutoffs.push({ id: `roundup:${localDay}`, at, from: Math.max(previous, prefs.since), friday: null });
     }
   }
-  const event = prefs.friday && fridayOccurrence(now, prefs.minute, prefs.fridayMinute, prefs.fridaySince ?? prefs.since);
+  const event = prefs.friday && fridayOccurrence(now, 600, prefs.fridayMinute, prefs.fridaySince ?? prefs.since);
   if (event) {
     const at = event.at.getTime();
     const id = `friday:${event.day}`;

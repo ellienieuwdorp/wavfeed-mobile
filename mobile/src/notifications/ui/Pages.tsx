@@ -15,7 +15,7 @@ import { useTokens } from '@/theme/tokens';
 
 import { useNotifications } from '../context';
 import type { PageMode } from '../types';
-import { Options, Row } from './Controls';
+import { Options, Row } from './Rows';
 import { words } from './copy';
 import { followedPages } from './followed';
 
@@ -82,7 +82,7 @@ export function Pages({ bottom, permission }: { bottom: number; permission: Reac
             <Group>
               <Row title={name} detail={detail} onPress={() => setOpen(open === id ? null : id)}
                 trailing={<Glyph name={open === id ? 'expand' : value === 'off' ? 'plus' : 'copied'} size={20} colour={c.accentText} />} />
-              {open === id ? <Options stacked title={name} items={modes} value={value} choose={(mode) => change(id, mode)} /> : null}
+              {open === id ? <Options title={name} items={modes} value={value} choose={(mode) => change(id, mode)} /> : null}
               {failed === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{words.failed}</Type> : null}
             </Group>
           );

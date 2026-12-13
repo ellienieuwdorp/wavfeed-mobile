@@ -8,7 +8,7 @@ import { compile } from '../../../test/compile';
 import { testDb } from '../../../test/nodeDb';
 import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
-import { selected, NO_REMINDERS, type Preferences } from '../types';
+import { ScheduleError, selected, NO_REMINDERS, type Preferences } from '../types';
 import { words } from './copy';
 import { offerSetup, takeSetup } from './firstRun';
 
@@ -51,35 +51,44 @@ function mount(file: string, stubs: Record<string, unknown>) {
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
-  for (const action of ['empty', 'skip', 'confirm']) {
+  for (const action of ['empty', 'skip', 'confirm', 'retry']) {
     const saved: Preferences[] = [];
     const exits: string[] = [];
     const render = mount('../../app/notifications.tsx', {
       'react-native': { Platform: { OS: 'ios' }, Pressable: 'press' },
       'expo-router': { useLocalSearchParams: () => ({ setup: '1' }), router: { dismissTo: (path: string) => exits.push(path) } },
       '@/state/appState': { useAppState: () => ({ gather }) },
+      '@/state/KeepUpProvider': { useKeepUp: () => ({ on: true }) },
       '@/lib/useNow': { useNow: () => new Date() },
       '@/components/WideButton': { WideButton: 'button' },
       '@/notifications/context': { useNotifications: () => ({
-        loaded: true, permission: 'undetermined', update: async (p: Preferences) => { saved.push(p); },
+        loaded: true, permission: 'undetermined', update: async (p: Preferences) => {
+          saved.push(p);
+          if (action === 'retry') throw new ScheduleError();
+        },
       }) },
-      '@/notifications/types': { NO_REMINDERS, selected },
+      '@/notifications/types': { NO_REMINDERS, selected, ScheduleError },
       '@/notifications/ui/copy': { words },
       '@/notifications/ui/Controls': { Controls: 'controls' },
-      '@/notifications/ui/Preview': { Preview: 'preview' },
+      'expo-status-bar': {},
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
-    assert.equal(part('button')?.label, words.continue);
+    assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [words.confirm, words.skip]);
     if (action !== 'empty') {
       part('controls')?.change({ frequency: 'weekly' });
-      assert.equal(part('preview')?.kind, 'roundup');
       assert.equal(part('button')?.label, words.confirm);
     }
     assert.equal(saved.length, 0);
-    part(action === 'skip' ? 'press' : 'button')?.onPress?.();
+    const confirm = action === 'confirm' || action === 'retry';
+    render().find((n) => n.props.label === (confirm ? words.confirm : words.skip))?.props.onPress?.();
     await setImmediate();
+    if (action === 'retry') {
+      assert.deepEqual(exits, []);
+      assert.deepEqual(render().filter((n) => n.type === 'button').map((n) => n.props.label), [words.retry, words.continue]);
+      render().find((n) => n.props.label === words.continue)?.props.onPress?.();
+    }
     assert.deepEqual(exits, ['/']);
-    assert.equal(saved.length, action === 'confirm' ? 1 : 0);
+    assert.equal(saved.length, confirm ? 1 : 0);
     if (action === 'confirm') assert.deepEqual([saved[0]?.frequency, saved[0]?.weekday, saved[0]?.minute], ['weekly', 5, 600]);
   }
 });

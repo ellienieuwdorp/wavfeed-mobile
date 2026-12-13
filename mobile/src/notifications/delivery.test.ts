@@ -153,3 +153,14 @@ test('membership can disappear during submission and each source independently r
   assert.equal(r.pending.size, 0);
   assert.equal(consume(r.ledger, '1', now), null);
 });
+
+test('editing one schedule preserves the other schedule and its coverage boundary', () => {
+  const both = changed(start, { frequency: 'weekly', friday: true }, now);
+  const event = changed(both, { fridayMinute: 840 }, now + HOUR_MS);
+  const weekly = changed(event, { minute: 645, weekday: 2 }, now + 2 * HOUR_MS);
+  assert.equal(event.prefs.since, now);
+  assert.equal(event.prefs.minute, 600);
+  assert.equal(weekly.prefs.since, now + 2 * HOUR_MS);
+  assert.equal(weekly.prefs.fridaySince, now + HOUR_MS);
+  assert.equal(weekly.prefs.fridayMinute, 840);
+});

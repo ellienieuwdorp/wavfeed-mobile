@@ -1,15 +1,9 @@
-/** Setup, examples and the matching Settings controls (ADR-0031). */
+/** Setup and the matching Settings controls (ADR-0031). */
 export const words = {
   title: 'Notifications',
-  setup: 'What would you like to hear about?',
   skip: 'Not now',
   confirm: 'Turn on notifications',
   save: 'Save choices',
-  continue: 'Continue to Feed',
-  preview: 'Preview',
-  example: 'Sample preview',
-  app: 'wavfeed',
-  lock: 'Titles and artists may appear on your lock screen. You can change these choices in Settings.',
   off: 'Off',
   on: 'On',
   denied: 'Blocked in system settings',
@@ -18,25 +12,27 @@ export const words = {
   request: 'Allow notifications',
   blocked: 'Your choices are saved. Allow notifications for wavfeed in system settings to receive them.',
   failed: 'Couldn’t change notifications. Try again.',
-  background: 'Scheduled reminders work without Background updates. New music may take longer to appear when updates are off.',
+  delayed: 'Choices saved. Your phone couldn’t update reminders. We’ll retry when you open wavfeed.',
+  retry: 'Try again',
+  continue: 'Continue',
+  background: 'With Background updates off, reminders still arrive. New releases may appear later.',
   wishlist: 'Wishlist reminders',
-  wishlistDetail: 'When an album you wishlist comes out.',
   ask: 'Ask each time',
   always: 'Always',
-  out: 'Out now',
   roundup: 'New releases',
-  roundupDetail: 'A roundup from pages you follow.',
-  weekly: 'Weekly',
-  daily: 'Daily',
-  week: 'Weekly roundup',
-  day: 'Daily roundup',
-  weekday: 'Day of the week',
-  time: 'Delivery time',
+  weekday: 'Repeat',
+  time: 'Time',
+  done: 'Done',
+  enable: 'Turn on',
+  cancel: 'Cancel',
+  every: (day: string) => `Every ${day}`,
+  everyDay: 'Every day',
+  askDetail: 'Choose which albums to hear about when you add them to your wishlist.',
+  alwaysDetail: 'Get a reminder for every wishlisted album when it comes out.',
+  edit: (title: string) => `Edit ${title}`,
+  next: (at: string) => `Next reminder · ${at}`,
   custom: 'Custom time',
   friday: 'Bandcamp Friday',
-  fridayDetail: 'When Bandcamp waives its share of sales.',
-  alternative: 'During Bandcamp Friday',
-  next: (at: string) => `Next reminder · ${at}`,
   waiting: 'No upcoming Bandcamp Friday dates are listed yet.',
   pages: 'Pages you follow',
   select: 'Choose pages',
@@ -64,8 +60,8 @@ export function weekday(day: number) {
   return new Date(2024, 0, 7 + day).toLocaleDateString(undefined, { weekday: 'long' });
 }
 
-export function occurrence(date: Date) {
-  return date.toLocaleString(undefined, {
+export function occurrence(date: Date, locale?: string) {
+  return date.toLocaleString(locale, {
     weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
   });
 }
