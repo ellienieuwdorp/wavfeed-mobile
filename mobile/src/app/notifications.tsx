@@ -143,8 +143,8 @@ function Screen({ setup }: { setup: boolean }) {
       return;
     }
     setBusy(true);
-    const { wishlist, frequency, weekday, minute, friday, fridayMinute, pages: choices } = draft;
-    void update({ wishlist, frequency, weekday, minute, friday, fridayMinute, pages: choices, paused: false }).then(feed, (error: unknown) => {
+    const { wishlist, frequency, weekday, minute, friday, fridayDay, fridayMinute, pages: choices } = draft;
+    void update({ wishlist, frequency, weekday, minute, friday, fridayDay, fridayMinute, pages: choices, paused: false }).then(feed, (error: unknown) => {
       setBusy(false);
       fail(error);
     });

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 
-import { afterQuietHours, fridayOptions, nextFriday, roundupTimes } from './calendar';
+import { afterQuietHours, fridayChoices, roundupTimes } from './calendar';
 import { NO_REMINDERS } from './types';
 
 const zone = process.env.TZ;
@@ -10,19 +10,20 @@ after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ
 const before = new Date('2027-02-04T20:00Z');
 const weekly = { ...NO_REMINDERS, frequency: 'weekly', friday: true } as const;
 
-test('presets in event order include the local date and time on either side of midnight', () => {
-  for (const [tz, hours] of [
-    ['Europe/Amsterdam', [10, 14, 18]],
-    ['America/Los_Angeles', [10, 14, 18]],
-    ['Pacific/Honolulu', [10, 14, 18]],
-    ['Asia/Kathmandu', [14, 18, 34]],
-    ['Asia/Tokyo', [18, 34, 38]],
-    ['Pacific/Kiritimati', [34, 38, 42]],
+test('the event splits into bounded local days and defaults to Friday even when it starts late', () => {
+  for (const [tz, hours, defaultHour] of [
+    ['Europe/Amsterdam', [[5, 540, 1439], [6, 0, 539]], 10],
+    ['America/Los_Angeles', [[5, 0, 1439]], 10],
+    ['Pacific/Honolulu', [[4, 1320, 1439], [5, 0, 1319]], 10],
+    ['Asia/Kathmandu', [[5, 825, 1439], [6, 0, 824]], 14],
+    ['Asia/Tokyo', [[5, 1020, 1439], [6, 0, 1019]], 18],
+    ['Pacific/Kiritimati', [[5, 1320, 1439], [6, 0, 1319]], 22],
   ] as const) {
     process.env.TZ = tz;
-    const options = fridayOptions(before);
-    assert.deepEqual(options.map((s) => s.at), hours.map((h) => new Date(2027, 1, 5, h)), tz);
-    for (const { at, minute } of options) assert.equal(minute, at.getHours() * 60);
+    const event = fridayChoices(before, weekly);
+    assert.ok(event);
+    assert.deepEqual(event.ranges.map(({ day, first, last }) => [day, first, last]), hours, tz);
+    assert.deepEqual(event.at, new Date(2027, 1, 5, defaultHour), tz);
   }
 });
 
@@ -31,14 +32,14 @@ test('Tokyo combines the weekly digest with Friday evening or Saturday morning',
   const first = roundupTimes(weekly, before);
   assert.deepEqual(first.map((s) => new Date(s.at)), [new Date(2027, 1, 5, 18), new Date(2027, 1, 12, 10)]);
   assert.equal(first[0]?.friday, '2027-02-05');
-  const late = { ...weekly, fridayMinute: 600 };
+  const late = { ...weekly, fridayDay: 6, fridayMinute: 600 };
   const morning = roundupTimes(late, new Date(2027, 1, 6, 9));
   assert.equal(morning[0]?.at, new Date(2027, 1, 6, 10).getTime());
   assert.equal(morning[1]?.from, morning[0].at);
   assert.equal(roundupTimes(late, new Date(2027, 1, 6, 11))[0]?.from, morning[0].at);
-  assert.deepEqual(nextFriday(before, 600, 600), new Date(2027, 1, 6, 10));
-  assert.deepEqual(nextFriday(before, 17 * 60, null), new Date(2027, 1, 5, 17));
-  assert.deepEqual(nextFriday(before, 17 * 60 + 15, null), new Date(2027, 1, 5, 17, 15));
+  assert.deepEqual(fridayChoices(before, late)?.at, new Date(2027, 1, 6, 10));
+  assert.deepEqual(fridayChoices(before, { ...weekly, fridayMinute: 600 })?.at, new Date(2027, 1, 5, 17));
+  assert.deepEqual(fridayChoices(before, { ...weekly, fridayMinute: 1035 })?.at, new Date(2027, 1, 5, 17, 15));
   process.env.TZ = 'Pacific/Honolulu';
   assert.equal(roundupTimes(weekly, before)[0]?.id, first[0].id);
   assert.equal(roundupTimes(weekly, before).length, 2);
@@ -49,12 +50,11 @@ test('every announced window opens at Los Angeles midnight, skips unannounced mo
   let now = new Date(2026, 11, 13);
   for (const [month, day] of [[2, 5], [3, 5], [5, 7], [8, 6], [9, 3], [10, 1], [11, 5], [12, 3]] as const) {
     const start = new Date(2027, month - 1, day);
-    assert.deepEqual(nextFriday(now, 0, null), start);
-    assert.deepEqual(nextFriday(start, 1439, null), new Date(2027, month - 1, day, 23, 59));
+    assert.deepEqual(fridayChoices(now, { ...weekly, fridayMinute: 0 })?.at, start);
+    assert.deepEqual(fridayChoices(start, { ...weekly, fridayMinute: 1439 })?.at, new Date(2027, month - 1, day, 23, 59));
     now = new Date(2027, month - 1, day + 1);
   }
-  assert.equal(nextFriday(now, 600, null), null);
-  assert.deepEqual(fridayOptions(now), []);
+  assert.equal(fridayChoices(now, weekly), undefined);
   assert.equal(roundupTimes(weekly, now).length, 2);
 });
 
@@ -62,7 +62,7 @@ test('opt-in during an event may pick a remaining slot, a normal wake never rese
   process.env.TZ = 'America/Los_Angeles';
   const midday = new Date(2027, 1, 5, 12);
   const prefs = { ...NO_REMINDERS, friday: true };
-  assert.deepEqual(fridayOptions(midday).map((s) => s.minute), [840, 1080]);
+  assert.deepEqual(fridayChoices(midday, prefs)?.at, new Date(2027, 1, 5, 14));
   assert.equal(roundupTimes({ ...prefs, since: midday.getTime() }, midday)[0]?.at, new Date(2027, 1, 5, 14).getTime());
   const both = roundupTimes({ ...weekly, fridaySince: midday.getTime() }, midday);
   assert.equal(both[0]?.at, new Date(2027, 1, 5, 14).getTime());
@@ -97,15 +97,39 @@ test('only individual alerts wait from 23:00 through 07:59, including the spring
   }
 });
 
-test('every custom minute stays inside the Pacific event and shows the chosen wall time', () => {
+test('every selectable minute stays inside the Pacific event and on the chosen weekday', () => {
   for (const tz of ['Europe/Amsterdam', 'Pacific/Honolulu', 'Pacific/Kiritimati', 'Asia/Tokyo', 'Asia/Kathmandu']) {
     process.env.TZ = tz;
-    for (let minute = 0; minute < 1440; minute++) {
-      const at = nextFriday(before, 600, minute);
-      assert.ok(at && at >= new Date('2027-02-05T08:00Z') && at < new Date('2027-02-06T08:00Z'), tz);
-      assert.equal(at.getHours() * 60 + at.getMinutes(), minute);
+    const event = fridayChoices(before, weekly);
+    assert.ok(event);
+    let minutes = 0;
+    for (const { day, first, last } of event.ranges) {
+      for (let minute = first; minute <= last; minute++) {
+        const chosen = { ...weekly, fridayDay: day, fridayMinute: minute };
+        const at = fridayChoices(before, chosen)?.at;
+        assert.ok(at && at >= new Date('2027-02-05T08:00Z') && at < new Date('2027-02-06T08:00Z'), tz);
+        assert.equal(at.getDay(), day);
+        assert.equal(at.getHours() * 60 + at.getMinutes(), minute);
+        assert.equal(roundupTimes(chosen, before)[0]?.at, at.getTime());
+        minutes++;
+      }
     }
+    assert.equal(minutes, 1440);
   }
+});
+
+test('a changing offset keeps the chosen weekday, then restores the preferred minute', () => {
+  process.env.TZ = 'Asia/Tokyo';
+  const summer = new Date(2027, 4, 1);
+  const winter = new Date(2027, 11, 1);
+  const early = { ...weekly, fridayDay: 5, fridayMinute: 975 };
+  const late = { ...weekly, fridayDay: 6, fridayMinute: 975 };
+  assert.deepEqual(fridayChoices(summer, early)?.at, new Date(2027, 4, 7, 16, 15));
+  assert.deepEqual(fridayChoices(winter, early)?.at, new Date(2027, 11, 3, 17));
+  assert.deepEqual(fridayChoices(summer, late)?.at, new Date(2027, 4, 8, 15, 59));
+  assert.deepEqual(fridayChoices(winter, late)?.at, new Date(2027, 11, 4, 16, 15));
+  process.env.TZ = 'America/Los_Angeles';
+  assert.deepEqual(fridayChoices(summer, late)?.at, new Date(2027, 4, 7, 16, 15));
 });
 
 test('one event replaces the ordinary time before and after a wake without moving other weeks', () => {

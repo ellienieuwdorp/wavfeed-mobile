@@ -11,7 +11,8 @@ import { useReduceMotion } from '@/player/motion';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import type { Preferences } from '../types';
-import { Friday, Roundup } from './Schedule';
+import { Friday } from './Friday';
+import { Roundup } from './Schedule';
 import { words } from './copy';
 
 const ios = Platform.OS === 'ios';
