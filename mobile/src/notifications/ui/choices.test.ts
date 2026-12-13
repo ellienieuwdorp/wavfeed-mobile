@@ -48,6 +48,8 @@ test('even a single Page is an opt-in, a cancelled watch is not, and permission 
   assert.equal(summary(pages, 'granted'), words.on);
   assert.equal(summary(pages, 'denied'), words.denied);
   assert.equal(summary(pages, 'unavailable'), words.unavailable);
+  assert.equal(clock(5, 'en-US', true), '00:05');
+  assert.match(clock(1085, 'en-GB', false), /6:05\s*pm/i);
   assert.match(clock(1085, 'en-US'), /6:05\s*PM/);
   assert.equal(clock(1085, 'en-GB'), '18:05');
 });
@@ -64,7 +66,7 @@ test('Tokyo offers real local choices, preserves Saturday on restore and advance
   assert.deepEqual(options.options.map(({ at }) => [at.getDay(), at.getHours()]), [[5, 18], [6, 10], [6, 14]]);
   const saturday = { ...friday, fridayMinute: 600, frequency: 'weekly' } as const;
   assert.deepEqual(fridayChoices(now, saturday).at, new Date(2027, 1, 6, 10));
-  assert.equal(roundupTimes(saturday, now)[0]?.at, new Date(2027, 1, 5, 10).getTime());
+  assert.equal(roundupTimes(saturday, now)[0]?.at, new Date(2027, 1, 6, 10).getTime());
   const after = fridayChoices(new Date(2027, 1, 6, 11), saturday);
   assert.equal(after.at?.getMonth(), 2);
   assert.equal(after.options[0]?.at.getMonth(), 2);

@@ -4,21 +4,19 @@ import { openSettings } from 'expo-linking';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Glyph } from '@/components/Glyph';
-import { Group, GroupFoot, GroupHead } from '@/components/SettingsList';
+import { NativeSwitch } from '@/components/NativeSwitch';
 import { Type } from '@/components/Type';
 import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
-import { copy } from '@/copy';
 import { closeSheet } from '@/lib/sheet';
 import { useNow } from '@/lib/useNow';
 import { useNotifications } from '@/notifications/context';
-import { ScheduleError, selected, NO_REMINDERS, type Preferences } from '@/notifications/types';
+import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '@/notifications/types';
 import { Controls } from '@/notifications/ui/Controls';
-import { Row } from '@/notifications/ui/Rows';
 import { words } from '@/notifications/ui/copy';
 import { Pages } from '@/notifications/ui/Pages';
 import { useAppState } from '@/state/appState';
@@ -29,18 +27,18 @@ import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 const ios = Platform.OS === 'ios';
 const feed = () => router.dismissTo('/');
 
-function Header({ pages }: { pages: boolean }) {
+function Header({ back }: { back?: () => void }) {
   const { c } = useTokens();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, minHeight: ios ? 48 : 56 }}>
-      <Pressable onPress={closeSheet} accessibilityLabel={words.back} accessibilityRole="button"
+      <Pressable onPress={back ?? closeSheet} accessibilityLabel={words.back} accessibilityRole="button"
         android_ripple={ripple(c.track, 22)}
         style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
         <View style={{ transform: [{ rotate: '180deg' }] }}><Glyph name="chevron" size={ios ? 20 : 26} colour={ios ? c.accentText : c.ink} /></View>
       </Pressable>
       <Type accessibilityRole="header" scale="head"
         style={{ flex: 1, textAlign: ios ? 'center' : 'left', marginRight: ios ? 54 : 0, fontSize: ios ? 17 : 22, fontWeight: ios ? '600' : '400', color: c.ink }}>
-        {pages ? words.pages : words.title}
+        {back ? words.pages : words.title}
       </Type>
     </View>
   );
@@ -61,30 +59,31 @@ async function notificationSettings() {
   await openSettings();
 }
 
-function Permission() {
-  const { permission, request, preferences } = useNotifications();
-  const [failed, setFailed] = useState(false);
-  if (permission === 'granted') return null;
-  if (permission === 'unavailable') return <GroupFoot text={words.unavailable} />;
-  const denied = permission === 'denied';
-  if (!denied && !selected(preferences)) return null;
-  const blocked = ios && parseInt(String(Platform.Version), 10) >= 18 ? words.blockedIos : words.blocked;
-  const recover = () => {
-    setFailed(false);
-    void (denied ? notificationSettings() : request()).catch(() => setFailed(true));
-  };
+function Master({ on, toggle, detail, busy }: {
+  on: boolean; toggle: (next: boolean) => void; detail?: string; busy: boolean;
+}) {
+  const { c } = useTokens();
   return (
-    <>
-      {denied ? <GroupFoot text={selected(preferences) ? blocked : words.denied} /> : null}
-      <View style={{ marginHorizontal: 16, marginTop: 10 }}>
-        <WideButton kind="tonal" label={denied ? copy.settings.openSettings : words.request} onPress={recover} />
+    <Pressable onPress={() => toggle(!on)} disabled={busy}
+      accessibilityRole="switch" accessibilityState={{ checked: on, disabled: busy }}
+      accessibilityLabel={words.enable} accessibilityHint={detail} android_ripple={ripple(c.track)}
+      style={({ pressed }) => ({
+        flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, paddingHorizontal: 16,
+        minHeight: ios ? 62 : 64, paddingVertical: ios ? 12 : 8, backgroundColor: c.surface,
+        borderRadius: ios ? 22 : 18, overflow: 'hidden', opacity: pressedOpacity(pressed),
+      })}>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Type style={{ fontSize: 17, fontWeight: '600', color: c.ink }}>{words.enable}</Type>
+        {detail ? <Type style={{ fontSize: 15, lineHeight: 20, color: c.sub }}>{detail}</Type> : null}
       </View>
-      {failed ? <GroupFoot text={words.failed} /> : null}
-    </>
+      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <NativeSwitch label={words.enable} value={on} onChange={toggle} />
+      </View>
+    </Pressable>
   );
 }
 
-function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
+function Screen({ setup }: { setup: boolean }) {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const now = useNow();
@@ -97,15 +96,38 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
     });
   };
   const background = useKeepUp().on;
-  const { loaded, permission, preferences, update } = useNotifications();
+  const { loaded, permission, preferences, update, request, setPage } = useNotifications();
+  const { height } = useWindowDimensions();
+  const spacing = Math.max(12, Math.min(32, (height - 660) / 8));
+  const [pages, openPages] = useState(false);
+  const [optedIn, optIn] = useState(false);
   const [draft, setDraft] = useState(NO_REMINDERS);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
   const saved = setup && failure === 'delayed';
   const p = setup ? draft : preferences;
+  const active = setup ? optedIn : !p.paused && (optedIn || selected(p) || p.paused === false);
+  const enabled = loaded && permission === 'granted' && active;
+  const blocked = permission === 'denied';
+  const unavailable = loaded && permission === 'unavailable';
+  const toggle = async (on: boolean) => {
+    if (busy || saved || !loaded || unavailable) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      optIn(on);
+      if (on && blocked) await notificationSettings();
+      else if (on && permission !== 'granted') await request();
+      if (!setup) await update({ paused: !on });
+    } catch (error) {
+      fail(error);
+    } finally {
+      setBusy(false);
+    }
+  };
   const change = (patch: Partial<Preferences>) => {
-    if (busy || saved) return;
+    if (busy || saved || !enabled) return;
     setFailure(null);
     if (!setup) {
       void update(patch).catch(fail);
@@ -113,59 +135,62 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
     }
     setDraft((old) => ({ ...old, ...patch }));
   };
-  const enabled = selected(draft);
+  const activate = enabled && selected(draft);
   const confirm = () => {
-    if (!enabled || busy || !loaded) return;
+    if (busy || !loaded) return;
+    if (!activate || saved) {
+      feed();
+      return;
+    }
     setBusy(true);
-    const { wishlist, frequency, weekday, minute, friday, fridayMinute } = draft;
-    void update({ wishlist, frequency, weekday, minute, friday, fridayMinute }).then(feed, (error: unknown) => {
+    const { wishlist, frequency, weekday, minute, friday, fridayMinute, pages: choices } = draft;
+    void update({ wishlist, frequency, weekday, minute, friday, fridayMinute, pages: choices, paused: false }).then(feed, (error: unknown) => {
       setBusy(false);
       fail(error);
     });
   };
   const bottom = insets.bottom + (setup ? 20 : 28);
-  const blocked = permission === 'unavailable' || permission === 'denied';
+  const recovery = ios && parseInt(String(Platform.Version), 10) >= 18 ? words.allowIos : words.allow;
+  const detail = unavailable ? words.unavailable : blocked ? recovery : !setup && !background && selected(p) ? words.background : undefined;
+  const bg = dark ? c.bg : c.raised;
   return (
-    <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: insets.top }}>
+    <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
       <StatusBar style={dark ? 'light' : 'dark'} />
-      {!setup ? <Header pages={pages} /> : null}
-      {!setup && !loaded ? <ActivityIndicator /> : pages ? (
-        <Pages bottom={bottom} permission={<Permission />} />
-      ) : (
+      {!setup ? <Header /> : null}
+      {!setup && !loaded ? <ActivityIndicator /> : (
         <>
           <ScrollView ref={scroll} style={{ flex: 1 }} onScroll={(e) => { offset.current = e.nativeEvent.contentOffset.y; }}
             scrollEventThrottle={16} contentContainerStyle={{ width: '100%', maxWidth: setup ? 520 : 560, alignSelf: 'center', paddingBottom: setup ? 16 : bottom }}>
             {setup ? (
-              <View style={{ paddingHorizontal: 24, paddingTop: 32, paddingBottom: ios ? 14 : 20 }}>
+              <View style={{ paddingHorizontal: 24, paddingTop: spacing, paddingBottom: spacing }}>
                 <WelcomeHeading title={words.title} sub={words.intro} />
               </View>
-            ) : <Permission />}
-            <View pointerEvents={busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={saved}
-              importantForAccessibility={saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: saved ? 0.6 : 1 }}>
-              <Controls show={show} p={p} now={now} change={change} />
-            </View>
-            {!setup ? (
-              <>
-                <GroupHead label={words.pages} />
-                <Group>
-                  <Row title={words.select} detail={words.count(Object.keys(p.pages).length)} onPress={() => router.push('/notifications?pages=1')} />
-                </Group>
-                <GroupFoot text={words.pageHelp} />
-                {!background && selected(p) ? <GroupFoot text={words.background} /> : null}
-              </>
             ) : null}
+            <View style={{ marginTop: setup ? 0 : 12, marginBottom: setup ? spacing / 2 : 12 }}>
+              <Master on={enabled} toggle={(on) => void toggle(on)} busy={busy || saved || !loaded || unavailable} detail={detail} />
+            </View>
+            <View pointerEvents={!enabled || busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={!enabled || saved}
+              importantForAccessibility={!enabled || saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: enabled && !saved ? 1 : 0.78 }}>
+              <Controls spacing={setup ? Math.round(spacing / 3) : 0} show={show} p={p} now={now} change={change} choosePages={() => openPages(true)} />
+            </View>
             {!setup && failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
           </ScrollView>
           {setup ? (
             <View style={{ alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: 12, paddingBottom: bottom }}>
-              {enabled && loaded && blocked ? (
-                <Type style={{ fontSize: 15, color: c.sub, marginBottom: 10 }}>{permission === 'denied' ? words.denied : words.unavailable}</Type>
-              ) : null}
               {failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingBottom: 8 }}>{words[failure]}</Type> : null}
-              <WideButton kind="filled" label={saved ? words.retry : blocked ? words.save : words.confirm}
-                busy={busy} disabled={!enabled || !loaded} onPress={confirm} />
-              <WideButton kind="plain" label={saved ? words.continue : words.skip} disabled={busy} onPress={feed} />
+              <WideButton kind="filled" label={activate && !saved ? words.confirm : words.continue}
+                busy={busy} disabled={!loaded} onPress={confirm} />
             </View>
+          ) : null}
+          {pages && enabled ? (
+            <Modal statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => openPages(false)}>
+              <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
+                <Header back={() => openPages(false)} />
+                <Pages bottom={bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
+                  setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
+                } : setPage} />
+              </View>
+            </Modal>
           ) : null}
         </>
       )}
@@ -174,8 +199,8 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
 }
 
 export default function Notifications() {
-  const { setup, pages } = useLocalSearchParams<{ setup?: string; pages?: string }>();
+  const { setup } = useLocalSearchParams<{ setup?: string }>();
   const { gather } = useAppState();
   if (standingOf(gather.identity, gather.pausedReason) !== 'connected') return <Redirect href="/" />;
-  return <Screen key={gather.identity?.fanId} setup={setup === '1'} pages={pages === '1' && setup !== '1'} />;
+  return <Screen key={gather.identity?.fanId} setup={setup === '1'} />;
 }

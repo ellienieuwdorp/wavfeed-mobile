@@ -164,3 +164,12 @@ test('editing one schedule preserves the other schedule and its coverage boundar
   assert.equal(weekly.prefs.fridaySince, now + HOUR_MS);
   assert.equal(weekly.prefs.fridayMinute, 840);
 });
+
+test('pausing retains choices and resuming ignores all music from the pause', () => {
+  const paused = changed({ ...enabled, baseline: now - DAY_MS }, { paused: true }, now);
+  const resumed = changed(paused, { paused: false }, now + HOUR_MS);
+  assert.deepEqual(resumed.prefs.pages, enabled.prefs.pages);
+  assert.deepEqual(resumed.prefs.watches, enabled.prefs.watches);
+  assert.equal(resumed.prefs.since, now + HOUR_MS);
+  assert.deepEqual(individuals(resumed, [{ ...album, releasedAt: now + 1 }], new Map(), new Date(now + HOUR_MS)), []);
+});

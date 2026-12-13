@@ -27,7 +27,7 @@ function useAction(key: string) {
   const listen = useCallback((listener: () => void) => subscribe(db, listener), [db]);
   const confirmed = () => membershipOf(db, key) === 'on' && intentOf(db, key) === null;
   const on = useSyncExternalStore(listen, confirmed);
-  if (!on || preferences.wishlist === 'off' || !key.startsWith('a:') || standingOf(gather.identity, gather.pausedReason) !== 'connected') return null;
+  if (!on || preferences.paused || preferences.wishlist === 'off' || !key.startsWith('a:') || standingOf(gather.identity, gather.pausedReason) !== 'connected') return null;
   const fact = facts.find((item) => item.key === key);
   const enabled = watching(preferences, key);
   if (!fact || !eligibleAlbum(fact, Math.max(openedAt, gather.lastTurnAt ?? 0), preferences.watches[key])) return null;

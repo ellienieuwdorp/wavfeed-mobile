@@ -26,7 +26,7 @@ type Summary = {
 };
 
 export function roundupCopy({ weekly, friday, at, checked, out, upcoming, onFriday, subset }: Summary) {
-  const name = friday ? 'Bandcamp Friday' : weekly ? 'Weekly roundup' : 'Daily roundup';
+  const name = friday ? 'Bandcamp Friday' : weekly ? 'Weekly digest' : 'Daily digest';
   const title = friday ? "It's Bandcamp Friday" : name;
   const date = friday ? releaseDay(friday) : new Date(at);
   const label = `${name} · ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
@@ -35,7 +35,7 @@ export function roundupCopy({ weekly, friday, at, checked, out, upcoming, onFrid
     lines.push(`${releases(onFriday)} from pages you follow on Friday so far.`);
   } else if (out) {
     if (onFriday && !subset) {
-      lines.push(`${releases(out)} in your roundup. Pages you follow have ${onFriday} out on Friday so far.`);
+      lines.push(`${releases(out)} in your digest. Pages you follow have ${onFriday} out on Friday so far.`);
     } else {
       const including = onFriday ? `, including ${onFriday} on Friday so far` : '';
       lines.push(`${releases(out)} from pages you follow${including}.`);

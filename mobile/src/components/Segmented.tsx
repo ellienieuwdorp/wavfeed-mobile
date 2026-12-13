@@ -15,7 +15,7 @@ import { useTokens } from '@/theme/tokens';
 
 export type Segment<K extends string> = { key: K; label: string; a11y?: string };
 
-type Props<K extends string> = { segments: Segment<K>[]; value: K; onChange: (key: K) => void };
+type Props<K extends string> = { compact?: boolean; segments: Segment<K>[]; value: K; onChange: (key: K) => void };
 
 const GROUP_HEIGHT = 48;
 export const INNER_RADIUS = 6;
@@ -35,13 +35,13 @@ function SystemSegmented<K extends string>({ segments, value, onChange }: Props<
   );
 }
 
-function ConnectedGroup<K extends string>({ segments, value, onChange }: Props<K>) {
+function ConnectedGroup<K extends string>({ segments, value, onChange, compact }: Props<K>) {
   const { c } = useTokens();
   const last = segments.length - 1;
   const [height, setHeight] = useState(GROUP_HEIGHT);
   const round = height / 2;
   return (
-    <View accessibilityRole="radiogroup" onLayout={(e) => setHeight(e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: 2 }}>
+    <View accessibilityRole="radiogroup" onLayout={(e) => setHeight(e.nativeEvent.layout.height)} style={{ flexDirection: 'row', gap: 2, paddingVertical: compact ? 6 : 0 }}>
       {segments.map((s, n) => {
         const on = s.key === value;
         const start = on || n === 0 ? round : INNER_RADIUS;
@@ -50,14 +50,15 @@ function ConnectedGroup<K extends string>({ segments, value, onChange }: Props<K
           <Pressable
             key={s.key}
             onPress={() => onChange(s.key)}
+            hitSlop={compact ? { top: 6, bottom: 6 } : undefined}
             accessibilityRole="radio"
             accessibilityLabel={s.a11y}
             accessibilityState={{ checked: on }}
             android_ripple={{ color: c.track }}
             style={{
               flex: 1,
-              minHeight: GROUP_HEIGHT,
-              paddingVertical: 8,
+              minHeight: compact ? 36 : GROUP_HEIGHT,
+              paddingVertical: compact ? 5 : 8,
               paddingHorizontal: 6,
               alignItems: 'center',
               justifyContent: 'center',

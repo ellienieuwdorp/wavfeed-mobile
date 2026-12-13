@@ -15,7 +15,7 @@ import type { Visit } from './visit/selection';
 import * as preview from './visit/preview';
 
 const key = `a:${UPCOMING_ITEM_ID}`;
-const notice = { kind: 'releases', keys: [key], label: 'Weekly roundup · 2 Oct' } as const;
+const notice = { kind: 'releases', keys: [key], label: 'Weekly digest · 2 Oct' } as const;
 
 test('a cold tap navigates, a warm tap pops Upcoming, a modal returns to the tab, and a pending player cannot steal focus', async (t) => {
   const db = await testDb(t);

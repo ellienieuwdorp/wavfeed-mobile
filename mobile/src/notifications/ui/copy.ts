@@ -2,32 +2,31 @@
 export const words = {
   title: 'Notifications',
   intro: 'Choose when you’d like to hear about new music. You can change this in Settings.',
-  skip: 'Not now',
+  enable: 'Enable notifications',
+  paused: 'Notifications are off in wavfeed Settings.',
+  allow: 'Allow notifications in system settings.',
+  allowIos: 'Allow notifications in Settings › Apps › wavfeed › Notifications.',
   confirm: 'Turn on notifications',
-  save: 'Save choices',
   off: 'Off',
   on: 'On',
   denied: 'Blocked in system settings',
   unavailable: 'Notifications are unavailable in this version of wavfeed.',
   pending: 'Permission needed',
-  request: 'Allow notifications',
-  blockedIos: 'Your choices are saved. Allow notifications in Settings › Apps › wavfeed › Notifications.',
   blocked: 'Your choices are saved. Allow notifications for wavfeed in system settings to receive them.',
   failed: 'Couldn’t change notifications. Try again.',
   delayed: 'Choices saved. Your phone couldn’t update reminders. We’ll retry when you open wavfeed.',
-  retry: 'Try again',
   continue: 'Continue',
   background: 'With Background updates off, reminders still arrive. New releases may appear later.',
   wishlist: 'Wishlist reminders',
   ask: 'Ask each time',
-  always: 'Always',
-  alwaysDetail: 'Always includes albums already on your wishlist.',
-  roundup: 'Weekly roundup',
-  dailyRoundup: 'Daily roundup',
+  always: 'All albums',
+  roundup: 'Weekly digest',
+  dailyRoundup: 'Daily digest',
   details: {
-    friday: 'When Bandcamp waives its share of sales.',
+    friday: 'Artists and labels keep 100% after processing fees.',
+    combined: 'One alert on Bandcamp Fridays.',
     roundup: 'New music from pages you follow.',
-    wishlist: 'When an album on your wishlist comes out.',
+    wishlist: 'When an album on your wishlist is out in full.',
   },
   repeat: 'Repeat',
   weekly: 'Weekly',
@@ -35,12 +34,12 @@ export const words = {
   time: 'Time',
   every: (day: string) => `Every ${day}`,
   everyDay: 'Every day',
+  everyFriday: 'Every Bandcamp Friday',
   friday: 'Bandcamp Friday',
   waiting: 'No upcoming Bandcamp Friday dates are listed yet.',
   pages: 'Pages you follow',
-  select: 'Choose pages',
   count: (n: number) => n === 1 ? '1 page selected' : `${n} pages selected`,
-  pageHelp: 'Get an alert when a page you choose announces or releases music.',
+  pageHelp: 'Pick artists and labels for release alerts.',
   search: 'Search pages you follow',
   empty: 'No pages to show yet. Pages you follow on Bandcamp appear here as wavfeed finds them.',
   noResults: 'No matching pages.',
@@ -51,8 +50,8 @@ export const words = {
   pageId: (id: string) => `Page ${id}`,
 };
 
-export function clock(minute: number, locale?: string) {
-  return timeValue(minute).toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
+export function clock(minute: number, locale?: string, hours24?: boolean) {
+  return timeValue(minute).toLocaleTimeString(locale, { hour: hours24 ? '2-digit' : 'numeric', minute: '2-digit', hourCycle: hours24 === undefined ? undefined : hours24 ? 'h23' : 'h12' });
 }
 
 export function timeValue(minute: number) {

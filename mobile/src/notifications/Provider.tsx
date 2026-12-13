@@ -14,7 +14,7 @@ import { readFacts } from './facts';
 import { listen, permission } from './native';
 import { changes, readPreferences } from './preferences';
 import { editChoices, reconcile, takeTap } from './runtime';
-import { NO_REMINDERS, type Preferences, type ReleaseFact } from './types';
+import { NO_REMINDERS, pageChoices, type Preferences, type ReleaseFact } from './types';
 
 const initial = { loaded: false, preferences: NO_REMINDERS, permission: 'unavailable' as NotificationState['permission'] };
 const empty: readonly ReleaseFact[] = [];
@@ -44,7 +44,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const day = dayKey(now);
   const offset = now.getTimezoneOffset();
   const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
-  const wantsFacts = snapshot.owner === owner && snapshot.preferences.wishlist !== 'off';
+  const wantsFacts = snapshot.owner === owner && !snapshot.preferences.paused && snapshot.preferences.wishlist !== 'off';
   const [music, setMusic] = useState({ owner: null as number | null, facts: empty });
   const read = useCallback(async () => {
     if (owner === null) return;
@@ -78,17 +78,16 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<NotificationState>(() => ({
     ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
     facts: owner === music.owner ? music.facts : empty,
-    update: (patch) => edit(() => patch, !!(patch.friday ||
-      (patch.wishlist && patch.wishlist !== 'off') || (patch.frequency && patch.frequency !== 'off'))),
-    request: () => edit(() => ({})),
-    setPage: (id, mode) => edit((p) => {
-      const pages = { ...p.pages };
-      if (mode === 'off') delete pages[id];
-      else pages[id] = mode;
-      return { pages };
-    }, mode !== 'off'),
+    update: (patch) => edit(() => patch, false),
+    request: async () => {
+      if (owner === null) return;
+      await permission(true);
+      await read();
+      await reconcile(db);
+    },
+    setPage: (id, mode) => edit((p) => ({ pages: pageChoices(p, id, mode) }), mode !== 'off'),
     watch: (key, enabled) => edit((p) =>
-      p.wishlist === 'off' ? {} : { watches: { ...p.watches, [key]: enabled } }, enabled),
-  }), [snapshot, music, owner, edit]);
+      p.paused || p.wishlist === 'off' ? {} : { watches: { ...p.watches, [key]: enabled } }, enabled),
+  }), [snapshot, music, owner, edit, read, db]);
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

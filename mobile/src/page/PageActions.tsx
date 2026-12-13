@@ -27,7 +27,7 @@ function Bell({ bandId, name }: Pick<Page, 'bandId' | 'name'>) {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const problem = permission === 'unavailable' ? words.unavailable : mode !== 'off' && permission === 'denied' ? words.blocked : null;
+  const problem = preferences.paused ? words.paused : permission === 'unavailable' ? words.unavailable : mode !== 'off' && permission === 'denied' ? words.blocked : null;
   const { c, type } = useTokens();
   const choose = async (choice: PageMode) => {
     if (busy) return;
