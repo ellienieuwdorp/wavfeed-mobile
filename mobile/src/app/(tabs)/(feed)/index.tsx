@@ -4,6 +4,7 @@
  * not drawn; all three empty draw the view's empty state.
  */
 import { router, useNavigation } from 'expo-router';
+import { useLayoutEffect } from 'react';
 import { RefreshControl, ScrollView, View } from 'react-native';
 
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
@@ -15,6 +16,7 @@ import { FirstLoadLanding } from '@/components/filter/FilterEase';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
+import { feedRead } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
 import { useLiveQuery } from '@/state/appState';
 import { useRefresh } from '@/state/refresh';
@@ -36,6 +38,10 @@ export default function Feed() {
   const clearance = useDockClearance();
   const now = useNow();
   const curated = useLiveQuery((db) => readCurated(db));
+  const loaded = curated !== null;
+  useLayoutEffect(() => {
+    if (loaded) feedRead();
+  }, [loaded]);
   const refresh = useRefresh('feed');
   const appBar = useAppBar();
   const openReleases = useOpenReleases();

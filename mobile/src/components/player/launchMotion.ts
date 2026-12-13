@@ -2,8 +2,19 @@
 const PULLBACK_MS = 125;
 const ZOOM_MS = 310;
 export const LAUNCH_MS = PULLBACK_MS + ZOOM_MS;
+const SHORTEN_MS = 75;
+const ACCESSORY_FADE_MS = 280;
+const OVERLAP_MS = 205;
 const REST_SCALE = 0.89;
 const CREST_Y = (448 - 510) / 11.2;
+
+// The backing stays opaque through at least 205 ms of the shorter wave. UIKit can
+// finish fading in the accessory behind it. Without a wave, keep the full wait.
+export function launchTiming(returning: boolean, accessory: boolean, animate: boolean) {
+  const duration = animate ? LAUNCH_MS - (returning ? SHORTEN_MS : 0) : 0;
+  const delay = accessory ? ACCESSORY_FADE_MS - (animate ? OVERLAP_MS : 0) : 0;
+  return { delay, duration };
+}
 
 // A disc slightly smaller than the 8.57pt stroke must reach the farthest corner.
 export function launchTarget(width: number, height: number): number {
@@ -16,8 +27,10 @@ function smooth(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
-export function launchFrame(ms: number, target: number, height: number) {
+export function launchFrame(elapsed: number, target: number, height: number, returning = false) {
   'worklet';
+  // Catch up in the first 200 ms, then keep the original edge speed and fade.
+  const ms = returning ? elapsed + SHORTEN_MS * smooth(elapsed / 200) : elapsed;
   // The wave flattens a little as it draws back. Both legs meet at zero velocity.
   const pull = smooth(ms / PULLBACK_MS);
   const release = ms - PULLBACK_MS;
