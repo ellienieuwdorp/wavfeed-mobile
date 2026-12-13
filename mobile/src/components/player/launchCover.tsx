@@ -14,17 +14,16 @@ import { playerInAccessory } from './MiniPlayer';
 
 holdLaunch();
 
-const MARK = require('../../../assets/images/splash-icon.png');
-const WIDTH = 100;
+// The icon path without its tails, punched out of blue. The 96-unit stroke spans 8.57pt
+// at launch. Centre the crop on the middle crest so the opening grows about that point.
+const WINDOW = require('../../../assets/images/launch-window.png');
+const CREST_Y = (448 - 510) / 11.2;
+const WINDOW_WIDTH = 120;
+const WINDOW_HEIGHT = 65;
+const PULLBACK = -0.04;
 const ACCESSORY_FADE_MS = 280;
 const WINDOW_FOCUS_TIMEOUT_MS = 450;
-const ZOOM = 12;
-const ease = Easing.bezier(0.35, 0, 0.44, 1);
-
-// Ease the distance travelled in zoom stops so the mark grows smoothly even at the largest scales.
-function zoom(t: number): number {
-  return (ZOOM ** ease(t) - 1) / (ZOOM - 1);
-}
+const STOPS = Array.from({ length: 33 }, (_, i) => i / 32);
 
 const { subscribe, notify } = listeners();
 let accessorySized = false;
@@ -50,6 +49,7 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
 
 // A native dialog sits above every React view. Mount first-run questions only after the cover is gone.
 export function LaunchCover({ children }: { children: ReactNode }) {
+  const { width, height } = useWindowDimensions();
   const hasFan = useAppState().gather.identity !== null;
   const [waitForPlayer] = useState(() => hasFan && playerInAccessory());
   const [gone, setGone] = useState(launchFinished);
@@ -77,13 +77,14 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       const timer = setTimeout(() => setGone(true), delay);
       return () => clearTimeout(timer);
     }
-    const animation = Animated.timing(progress, {
-      toValue: 1,
-      delay,
-      duration: 620,
-      easing: zoom,
-      useNativeDriver: true,
-    });
+    const animation = Animated.sequence([
+      Animated.timing(progress, {
+        toValue: PULLBACK, delay, duration: 150, easing: Easing.inOut((t) => Easing.quad(t)), useNativeDriver: true,
+      }),
+      Animated.spring(progress, {
+        toValue: 1, stiffness: 34, damping: 6.8, mass: 1, overshootClamping: true, useNativeDriver: true,
+      }),
+    ]);
     const start = () => {
       animation.start(({ finished }) => {
         if (finished) setGone(true);
@@ -110,21 +111,39 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   }, [gone, progress, ready, reduce, timedOut, waitForPlayer, waiting]);
 
   if (gone) return children;
-  // The crest is at y=448 in the mark's 1120-wide crop centred at y=510. Keep it still as the shoulders exit.
-  const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, ZOOM] });
-  const translateY = Animated.multiply(progress, (ZOOM - 1) * WIDTH * 62 / 1120);
-  const opacity = progress.interpolate({ inputRange: [0, 0.16, 0.65, 1], outputRange: [1, 0.94, 0.22, 0] });
+  // The disc inside the crest must clear every corner before removing the cover.
+  // Interpolating zoom stops keeps the spring perceptible even at phone-to-tablet scales.
+  const extent = Math.ceil(Math.max(width, height) * 0.65);
+  const target = Math.hypot(width, height + 2 * Math.abs(CREST_Y)) / 8;
+  const scale = progress.interpolate({ inputRange: [PULLBACK, ...STOPS], outputRange: [0.82, ...STOPS.map((t) => target ** t)] });
+  // The white backing parts behind the cutout. The page itself stays still and fully opaque.
+  const opening = scale.interpolate({ inputRange: [2, 9], outputRange: [0, width / 2 + 1], extrapolate: 'clamp' });
   return (
-    <Animated.View
+    <View
       aria-hidden
-      needsOffscreenAlphaCompositing
       onLayout={() => setLaidOut(true)}
-      style={[StyleSheet.absoluteFill, { backgroundColor: light.accent, justifyContent: 'center', alignItems: 'center', opacity }]}
+      style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }]}
     >
       <StatusBar style="light" />
-      <Animated.View style={{ transform: [{ translateY }, { scale }] }}>
-        <Image source={MARK} style={{ width: WIDTH, height: 46 }} onLoad={() => setLoaded(true)} />
+      {[-1, 1].map((side) => (
+        <Animated.View
+          key={side}
+          style={{
+            position: 'absolute', top: 0, bottom: 0, width: width / 2 + 1, backgroundColor: loaded ? light.onAccent : light.accent,
+            left: side < 0 ? 0 : width / 2 - 1, transform: [{ translateX: Animated.multiply(opening, side) }],
+          }}
+        />
+      ))}
+      <Animated.View
+        style={{
+          borderWidth: extent, borderColor: light.accent, justifyContent: 'center', alignItems: 'center',
+          // Overlap by one point so pixel rounding cannot open a seam at large scales.
+          width: WINDOW_WIDTH + 2 * (extent - 1), height: WINDOW_HEIGHT + 2 * (extent - 1),
+          transform: [{ translateY: CREST_Y }, { scale }],
+        }}
+      >
+        <Image source={WINDOW} allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onLoad={() => setLoaded(true)} />
       </Animated.View>
-    </Animated.View>
+    </View>
   );
 }
