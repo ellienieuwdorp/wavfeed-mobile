@@ -2,7 +2,7 @@
 import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Animated, Easing, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Animated, AppState, Easing, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { endLaunch, holdLaunch, launchFinished } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
@@ -17,8 +17,9 @@ holdLaunch();
 const MARK = require('../../../assets/images/splash-icon.png');
 const WIDTH = 100;
 const ACCESSORY_FADE_MS = 280;
+const WINDOW_FOCUS_TIMEOUT_MS = 450;
 const ZOOM = 12;
-const ease = Easing.bezier(0.48, 0, 0.26, 1);
+const ease = Easing.bezier(0.35, 0, 0.44, 1);
 
 // Ease the distance travelled in zoom stops so the mark grows smoothly even at the largest scales.
 function zoom(t: number): number {
@@ -79,13 +80,32 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     const animation = Animated.timing(progress, {
       toValue: 1,
       delay,
-      duration: 560,
+      duration: 620,
       easing: zoom,
       useNativeDriver: true,
     });
-    animation.start(({ finished }) => {
-      if (finished) setGone(true);
-    });
+    const start = () => {
+      animation.start(({ finished }) => {
+        if (finished) setGone(true);
+      });
+    };
+    // On Android 12+ the system still owns the splash after hide() lets the activity draw.
+    // Wait for the activity to take focus, with a bound for a window that already has it.
+    if (Platform.OS === 'android' && Platform.Version >= 31) {
+      const focused = () => {
+        subscription.remove();
+        clearTimeout(timer);
+        start();
+      };
+      const subscription = AppState.addEventListener('focus', focused);
+      const timer = setTimeout(focused, WINDOW_FOCUS_TIMEOUT_MS);
+      return () => {
+        subscription.remove();
+        clearTimeout(timer);
+        animation.stop();
+      };
+    }
+    start();
     return () => animation.stop();
   }, [gone, progress, ready, reduce, timedOut, waitForPlayer, waiting]);
 
@@ -93,7 +113,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
   // The crest is at y=448 in the mark's 1120-wide crop centred at y=510. Keep it still as the shoulders exit.
   const scale = progress.interpolate({ inputRange: [0, 1], outputRange: [1, ZOOM] });
   const translateY = Animated.multiply(progress, (ZOOM - 1) * WIDTH * 62 / 1120);
-  const opacity = progress.interpolate({ inputRange: [0, 0.16, 0.65, 1], outputRange: [1, 1, 0.22, 0] });
+  const opacity = progress.interpolate({ inputRange: [0, 0.16, 0.65, 1], outputRange: [1, 0.94, 0.22, 0] });
   return (
     <Animated.View
       aria-hidden
