@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import { compile } from '../../../test/compile';
 import { testDb } from '../../../test/nodeDb';
+import { onboardingSpace } from '../../theme/textSize';
 import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
 import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '../types';
@@ -33,6 +34,7 @@ function mount(file: string, stubs: Record<string, unknown>) {
     react: { useState, useRef: (current: unknown) => ({ current }), useEffect: (run: () => void) => run() },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/state/standing': { standingOf },
+    '@/theme/textSize': { onboardingSpace },
     '@/theme/tokens': { useTokens: () => ({ c: {} }), ripple: () => undefined },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0, top: 0 }) },
     ...stubs,
@@ -59,7 +61,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
     const saved: Preferences[] = [];
     const exits: string[] = [];
     const render = mount('../../app/notifications.tsx', {
-      'react-native': { Platform: { OS: 'ios' }, Pressable: 'press', useWindowDimensions: () => ({ height: 800 }) },
+      'react-native': { Platform: { OS: 'ios' }, Pressable: 'press', useWindowDimensions: () => ({ height: 800, width: 390, fontScale: 1 }) },
       'expo-router': { useLocalSearchParams: () => ({ setup: '1' }), router: { dismissTo: (path: string) => exits.push(path) } },
       '@/state/appState': { useAppState: () => ({ gather }) },
       '@/state/KeepUpProvider': { useKeepUp: () => ({ on: true }) },

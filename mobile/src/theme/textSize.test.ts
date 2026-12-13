@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { captionTitle, largeTitleSize } from './textSize';
+import { captionTitle, largeTitleSize, onboardingSpace } from './textSize';
 
 test('the large title follows Apple’s sizes up to AX1 and holds there', () => {
   const cases: readonly (readonly [string, number, number])[] = [
@@ -29,4 +29,12 @@ test('a caption title is one line at the default size and up to two above it, si
   const unscaled = { numberOfLines: 2, allowFontScaling: false } as const;
   assert.deepEqual(captionTitle(1.2), { ...unscaled, style: { fontSize: 18, lineHeight: 24, includeFontPadding: false } });
   assert.deepEqual(captionTitle(2.643), { ...unscaled, style: { fontSize: 24, lineHeight: 32, includeFontPadding: false } });
+});
+
+test('onboarding grows with usable height and gives space back for large text', () => {
+  assert.equal(onboardingSpace(500), 0);
+  assert.equal(onboardingSpace(710), 6);
+  assert.equal(onboardingSpace(860), 12);
+  assert.equal(onboardingSpace(1400), 12);
+  assert.equal(onboardingSpace(750, 1.6), 0);
 });

@@ -20,8 +20,8 @@ const ease = { duration: 260, easing: Easing.inOut(Easing.cubic) };
 
 type Reveal = (bottom: number, animated: boolean) => void;
 
-function Topic({ title, detail, on, toggle, children, show }: {
-  show: Reveal;
+function Topic({ padding, title, detail, on, toggle, children, show }: {
+  padding: number; show: Reveal;
   title: string; detail: string; on: boolean; toggle: (value: boolean) => void; children: ReactNode;
 }) {
   const { c } = useTokens();
@@ -45,7 +45,7 @@ function Topic({ title, detail, on, toggle, children, show }: {
       <Pressable accessible={!ios} accessibilityRole={ios ? undefined : 'switch'} accessibilityState={ios ? undefined : { checked: on, expanded: on }}
         accessibilityLabel={ios ? undefined : title} accessibilityHint={ios ? undefined : detail} onPress={() => select(!on)} android_ripple={ripple(c.track)}
         style={({ pressed }) => ({
-          flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: ios ? 13 : 15, gap: 12, opacity: pressedOpacity(pressed),
+          flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: padding, gap: 12, opacity: pressedOpacity(pressed),
         })}>
         <View style={{ flex: 1, gap: 3 }}>
           <Type style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
@@ -71,25 +71,26 @@ function Topic({ title, detail, on, toggle, children, show }: {
   );
 }
 
-export function Controls({ p, change, now, show, choosePages, spacing }: { spacing: number; choosePages: () => void; show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
+export function Controls({ p, change, now, show, choosePages, space }: { space: number; choosePages: () => void; show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
   const { c } = useTokens();
+  const padding = (ios ? 13 : 15) + space / 2;
   const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('ask');
   const [lastFrequency, setLastFrequency] = useState<'weekly' | 'daily'>('weekly');
   const wishlist = p.wishlist === 'off' ? lastWishlist : p.wishlist;
   const frequency = p.frequency === 'off' ? lastFrequency : p.frequency;
   return (
-    <View style={{ marginHorizontal: 16, marginTop: 12, gap: Math.max(ios ? 10 : 6, spacing) }}>
-      <Topic show={show} title={words.friday} detail={words.details.friday} on={p.friday} toggle={(friday) => change({ friday })}>
+    <View style={{ marginHorizontal: 16, marginTop: 12, gap: (ios ? 10 : 6) + space / 2 }}>
+      <Topic padding={padding} show={show} title={words.friday} detail={words.details.friday} on={p.friday} toggle={(friday) => change({ friday })}>
         <Friday p={p} now={now} change={change} />
       </Topic>
-      <Topic show={show} title={frequency === 'weekly' ? words.roundup : words.dailyRoundup} detail={p.friday && p.frequency === 'weekly' && p.weekday === 5 ? words.details.combined : words.details.roundup}
+      <Topic padding={padding} show={show} title={frequency === 'weekly' ? words.roundup : words.dailyRoundup} detail={p.friday && p.frequency === 'weekly' && p.weekday === 5 ? words.details.combined : words.details.roundup}
         on={p.frequency !== 'off'} toggle={(on) => {
           setLastFrequency(frequency);
           change({ frequency: on ? frequency : 'off' });
         }}>
         <Roundup p={p} frequency={frequency} change={change} />
       </Topic>
-      <Topic show={show} title={words.wishlist} detail={words.details.wishlist} on={p.wishlist !== 'off'} toggle={(on) => {
+      <Topic padding={padding} show={show} title={words.wishlist} detail={words.details.wishlist} on={p.wishlist !== 'off'} toggle={(on) => {
         setLastWishlist(wishlist);
         change({ wishlist: on ? wishlist : 'off' });
       }}>
@@ -101,7 +102,7 @@ export function Controls({ p, change, now, show, choosePages, spacing }: { spaci
         android_ripple={ripple(c.track)}
         style={({ pressed }) => ({
           backgroundColor: c.surface, borderRadius: ios ? 22 : 18, overflow: 'hidden', opacity: pressedOpacity(pressed),
-          paddingHorizontal: 16, paddingVertical: ios ? 13 : 15, flexDirection: 'row', gap: 8, alignItems: 'center',
+          paddingHorizontal: 16, paddingVertical: padding, flexDirection: 'row', gap: 8, alignItems: 'center',
         })}>
         <View style={{ flex: 1, gap: 3 }}>
           <Type style={{ fontSize: ios ? 17 : 16, fontWeight: ios ? '600' : '500', color: c.ink }}>{words.pages}</Type>
