@@ -49,6 +49,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** A notification sheet can show a different Release while the mini player keeps the live transport (ADR-0031). */
+export function PreviewProvider({ preview, children }: { preview: Player; children: ReactNode }) {
+  const tree = createElement(ClockContext.Provider, { value: { position: 0, duration: 0 } }, children);
+  return createElement(
+    ActionsContext.Provider,
+    { value: preview },
+    createElement(ReleaseContext.Provider, { value: preview.release }, createElement(PlayerContext.Provider, { value: preview }, tree)),
+  );
+}
+
 export function usePlayer(): Player {
   const player = useContext(PlayerContext);
   if (!player) throw new Error('usePlayer needs a PlayerProvider above it');

@@ -68,6 +68,8 @@
         }
       ],
       "expo-sqlite",
+      ["expo-notifications", { "enableRemoteNotifications": false, "icon": "./assets/images/android-icon-monochrome.png" }],
+      "./plugins/withLocalNotifications",
       "./plugins/withBackupRules",
       "./plugins/withNightIcon",
       [

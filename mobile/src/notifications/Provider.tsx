@@ -1,0 +1,95 @@
+/** Prompts follow a press. A tap waits for the store and navigator, even after a cold launch (ADR-0031). */
+import { usePathname, useRootNavigationState } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+
+import { dayKey, useNow } from '@/lib/useNow';
+import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { useAppState } from '@/state/appState';
+import { standingOf } from '@/state/standing';
+
+import { NotificationContext, type NotificationState } from './context';
+import { useNoticeDestination } from './destination';
+import { readFacts } from './facts';
+import { listen, permission } from './native';
+import { changes, readPreferences } from './preferences';
+import { editChoices, reconcile, takeTap } from './runtime';
+import { NO_REMINDERS, type Preferences, type ReleaseFact } from './types';
+
+const initial = { loaded: false, preferences: NO_REMINDERS, permission: 'unavailable' as NotificationState['permission'] };
+const empty: readonly ReleaseFact[] = [];
+
+function useTaps(owner: number | null) {
+  const { db } = useAppState();
+  const ready = !!useRootNavigationState().key;
+  const visit = useNoticeDestination();
+  useEffect(() => {
+    if (!ready || owner === null) return;
+    let alive = true;
+    const remove = listen((id) => {
+      void takeTap(db, owner, id).then((target) => {
+        if (alive && target) visit(target);
+      }).catch(() => undefined);
+    });
+    return () => { alive = false; remove(); };
+  }, [db, owner, ready, visit]);
+}
+
+export function NotificationsProvider({ children }: { children: ReactNode }) {
+  const { db, gather, version } = useAppState();
+  const owner = !SAMPLE_MODE && standingOf(gather.identity, gather.pausedReason) === 'connected'
+    ? gather.identity?.fanId ?? null : null;
+  useTaps(owner);
+  const now = useNow();
+  const day = dayKey(now);
+  const offset = now.getTimezoneOffset();
+  const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
+  const preview = usePathname() === '/notifications';
+  const wantsFacts = preview || (snapshot.owner === owner && snapshot.preferences.wishlist !== 'off');
+  const [music, setMusic] = useState({ owner: null as number | null, facts: empty });
+  const read = useCallback(async () => {
+    if (owner === null) return;
+    const [preferences, status] = await Promise.all([readPreferences(db), permission()]);
+    setSnapshot({ owner, preferences, permission: status, loaded: true });
+  }, [db, owner]);
+
+  useEffect(() => {
+    const refresh = () => { void read().catch(() => undefined); };
+    const resume = () => { refresh(); void reconcile(db); };
+    resume();
+    const unsubscribe = changes.subscribe(refresh);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') resume(); });
+    return () => { unsubscribe(); sub.remove(); };
+  }, [db, read, day, offset]);
+
+  useEffect(() => {
+    if (!wantsFacts || owner === null) return;
+    let active = true;
+    void readFacts(db, Date.now()).then((facts) => {
+      if (active) setMusic({ owner, facts });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [db, owner, version, wantsFacts]);
+
+  const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = true) => {
+    if (owner === null) return;
+    await editChoices(db, owner, patch, ask);
+    await read();
+  }, [db, owner, read]);
+  const value = useMemo<NotificationState>(() => ({
+    ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
+    facts: owner === music.owner ? music.facts : empty,
+    update: (patch) => edit(() => patch, !!(patch.friday ||
+      (patch.wishlist && patch.wishlist !== 'off') || (patch.frequency && patch.frequency !== 'off'))),
+    request: () => edit(() => ({})),
+    setPage: (id, mode) => edit((p) => {
+      const pages = { ...p.pages };
+      if (mode === 'off') delete pages[id];
+      else pages[id] = mode;
+      return { pages };
+    }, mode !== 'off'),
+    watch: (key, enabled) => edit((p) =>
+      p.wishlist === 'off' ? {} : { watches: { ...p.watches, [key]: enabled } }, enabled),
+  }), [snapshot, music, owner, edit]);
+  return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
+}

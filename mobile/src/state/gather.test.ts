@@ -421,14 +421,13 @@ test('while the first walk runs, the Feed and New releases reach back no further
 for (const answer of [{ kind: 'unreachable' }, { kind: 'error', status: 403 }] as const) {
   test(`a first walk ${answer.kind === 'error' ? 'Bandcamp refuses' : 'nobody answers'} hides nothing once its chain ends, until a page lands`, async () => {
     longHistory(60);
-    // The walk's own first page is asked for from now; the depth probe's cursors lie years back.
-    const cut = await watched('open', (olderThan) => (olderThan > (feed[0]?.at ?? 0) ? answer : announced(olderThan)));
+    const cut = await watched('open', (olderThan) => (olderThan === feed[PAGE_SIZE - 1]?.at ? answer : announced(olderThan)));
     assert.equal(await walkDone(), false);
     const probed = whole().releases.slice(60);
-    assert.deepEqual(cut.at(-1)?.releases, probed);
+    assert.deepEqual(cut.at(-1)?.releases, [...newest(PAGE_SIZE), ...probed]);
 
     const reads = await watched('refresh');
-    assert.deepEqual(reads[0]?.releases, probed);
+    assert.deepEqual(reads[0]?.releases, [...newest(PAGE_SIZE), ...probed]);
     assert.ok(reads.some(({ releases }) => releases.length > 0 && !releases.some((itemId) => probed.includes(itemId))));
     assert.deepEqual(reads.at(-1), whole());
   });
@@ -438,12 +437,12 @@ test('a sign-out from Settings while the first walk runs ends the hiding', async
   longHistory(10);
   const reads: Drawn[] = [];
   await watched('open', async (olderThan) => {
-    if (olderThan <= (feed[0]?.at ?? 0)) return announced(olderThan);
+    if (olderThan !== feed[PAGE_SIZE - 1]?.at) return announced(olderThan);
     await patchGather(app(), { pausedReason: 'not_connected' });
     reads.push(await drawn());
     return { kind: 'unreachable' };
   });
-  assert.deepEqual(reads[0]?.releases, whole().releases.slice(10), 'before the chain has ended, as a kill there would leave it');
+  assert.deepEqual(reads[0]?.releases, [...newest(PAGE_SIZE), ...whole().releases.slice(10)], 'before the chain has ended, as a kill there would leave it');
 });
 
 test('a first walk that replaces another hides nothing the store held', async () => {

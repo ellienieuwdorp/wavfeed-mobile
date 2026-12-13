@@ -18,6 +18,7 @@ import type { GatherSink, GatherState, PausedReason, WalkState } from '@/fetcher
 import { runGatherTurn, type Batch, type GatherReason, type TurnSummary } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { listeners } from '@/lib/listeners';
+import { reconcile } from '@/notifications/runtime';
 import { catalogCoverage, readChainCounts } from '@/store/queries';
 import { readKv } from '@/store/kv';
 import { gatherTallies, projectionSkipped, type ChainFacts } from '@/tally/tally';
@@ -128,6 +129,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
     sweepBreakerOpened: (await sink.readBackoff('band_details')).openUntil !== sweepBackoff.openUntil,
   };
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
+  await reconcile(app.db, signal);
 }
 
 /** With the app in front and no turn to come, the views stop waiting for the held walk; the next open resumes any other. */

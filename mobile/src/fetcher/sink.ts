@@ -56,6 +56,7 @@ export class ForeignFanError extends Error {
 }
 
 export type GatherPhase = 'idle' | 'probing' | 'walking' | 'lists' | 'sweeping' | 'dating';
+export type ListStatus = 'pending' | 'failed' | 'incomplete' | 'complete-empty' | 'complete';
 
 /** Epoch milliseconds, but `newestStoryDate` is unix seconds. `not_connected` means no probe has answered as a Fan. */
 export type GatherState = {
@@ -76,13 +77,16 @@ export type GatherState = {
   readonly storiesSoFar: number;
   readonly phase: GatherPhase;
   readonly newestStoryDate: number | null;
+  /** Latest list attempt, separate from the timestamps of earlier complete snapshots (ADR-0031). */
+  readonly followsStatus: ListStatus;
+  readonly wishlistStatus: ListStatus;
   readonly followsFetchedAt: number | null;
   /** Last follow-list attempt, separate from completed-read freshness. */
   readonly followsAskedAt: number | null;
   readonly wishlistFetchedAt: number | null;
   /** When the wishlist was last asked, whatever it answered; hearts take presses from the first ask on. */
   readonly wishlistAskedAt: number | null;
-  /** Releases a Story or a wishlist item reaches, with and without a release date, as the last turn left them. */
+  /** Releases a Story reaches, with and without a release date, as the last turn left them. */
   readonly releasesDated: number;
   readonly releasesUndated: number;
   /** The way Bandcamp last failed a pending walk's turn, where the walk stood, and how many turns it failed so. */
@@ -103,6 +107,8 @@ export const EMPTY_GATHER_STATE: GatherState = {
   storiesSoFar: 0,
   phase: 'idle',
   newestStoryDate: null,
+  followsStatus: 'pending',
+  wishlistStatus: 'pending',
   followsFetchedAt: null,
   followsAskedAt: null,
   wishlistFetchedAt: null,
@@ -134,5 +140,6 @@ export type GatherSink = {
   /** Track pages a Drop still owes, which date it. */
   readOwedTrackPages(nowMs: number, limit: number, albumId?: number): Promise<readonly OwedTrackPage[]>;
   markReleasePageAttempt(key: ReleaseKey, outcome: ReleasePageOutcome, nowMs: number): Promise<void>;
+  readReminderChecks(nowMs: number, only?: ReleaseKey): Promise<readonly DueRelease[]>;
   readReleaseDateCounts(): Promise<ReleaseDateCounts>;
 };

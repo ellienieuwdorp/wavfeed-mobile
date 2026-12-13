@@ -1,6 +1,6 @@
 /**
- * Release-date enrichment's worklist on the device (ADR-0011, DESIGN.md section 3): the Releases a Story or
- * a wishlist item reaches whose public page has not yet given the Projection a `release_date`, and the attempts made
+ * Release-date enrichment's worklist on the device (ADR-0011, DESIGN.md section 3): the Releases a Story
+ * reaches whose public page has not yet given the Projection a `release_date`, and the attempts made
  * at each page, kept in `release_page_attempts` so a page that answered badly waits a day, or a week after three.
  * Upcoming Releases and the Track pages a Drop still owes share the turn's allowance fairly.
  */
@@ -31,7 +31,6 @@ export const BACKOFF_MS = 7 * DAY_MS;
 
 const REACHED = `(
   exists (select 1 from stories s where s.item_type = r.item_type and s.item_id = r.item_id)
-  or exists (select 1 from wishlist_items w where w.item_type = r.item_type and w.item_id = r.item_id)
 )`;
 
 /** The attempt book lets a page be asked: never asked, or its wait (a day, a week after three failures) is over. */
@@ -43,7 +42,7 @@ function asItemType(value: string): ItemType | null {
 
 /**
  * Pre-orders first, then Tracks whose known album is absent; within each, newest
- * Story first, then wishlist-only Releases by when they were wished for.
+ * Story first. Wishlist-only pages are read for reminders (ADR-0031).
  */
 export async function readUndatedReleases(
   db: SQLiteDatabase,
@@ -55,8 +54,7 @@ export async function readUndatedReleases(
   const backoffBefore = new Date(now.getTime() - BACKOFF_MS).toISOString();
   const rows = await db.getAllAsync<{ item_type: string; item_id: number; url: string }>(
     `select r.item_type, r.item_id, r.url,
-       (select max(s.story_date) from stories s where s.item_type = r.item_type and s.item_id = r.item_id) as newest_story,
-       (select w.added_at from wishlist_items w where w.item_type = r.item_type and w.item_id = r.item_id) as wished_at
+       (select max(s.story_date) from stories s where s.item_type = r.item_type and s.item_id = r.item_id) as newest_story
      from releases r
      left join release_page_attempts a on a.item_type = r.item_type and a.item_id = r.item_id
      where r.release_date is null
@@ -65,7 +63,7 @@ export async function readUndatedReleases(
      order by r.is_preorder desc,
        (r.item_type = 't' and r.album_id is not null and nullif(trim(r.album_title), '') is not null
          and not exists (select 1 from releases al where al.item_type = 'a' and al.item_id = r.album_id)) desc,
-       newest_story is null, newest_story desc, wished_at desc
+       newest_story desc
      limit ?`,
     [BACKOFF_AFTER_FAILURES, backoffBefore, retryBefore, limit],
   );

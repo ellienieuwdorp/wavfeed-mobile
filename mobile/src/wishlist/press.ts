@@ -19,6 +19,7 @@ export type Travel = {
   readonly send: (on: boolean) => Promise<Tell | null>;
   /** After a confirmed write has reached the store's set. */
   readonly saved: () => void;
+  readonly added?: (key: string) => void;
 };
 
 const travels = new WeakMap<WishlistLifetime, Map<string, Travel>>();
@@ -50,8 +51,10 @@ async function carry(lifetime: WishlistLifetime, latest: Map<string, Travel>, ke
     patchMembership(travel.db, key, sent);
     travel.saved();
     if (intent !== sent) return carry(lifetime, latest, key, intent);
+    const final = latest.get(key);
     latest.delete(key);
     setIntent(travel.db, key, null);
+    if (sent && key.startsWith('a:')) final?.added?.(key);
     return;
   }
   const truth = membershipOf(travel.db, key) === 'on';

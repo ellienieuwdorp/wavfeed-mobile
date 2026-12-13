@@ -18,17 +18,18 @@ import { catchUpMilestone, noticeLifetime } from '@/state/spoken';
 import { connectHref } from '@/tally/actions';
 import type { TallyProps } from '@/tally/catalogue';
 import { useSharing } from '@/tally/Sharing';
+import { useReminderOffer } from '@/wishlist/Reminder';
 
 import { usePlayer } from './player/playerState';
 
 /**
  * A null `code` is a confirmation of the Fan's own swipe (Android's snackbar): its press already
- * makes its Tally, so the line makes none, it leaves after four seconds and its action dismisses it. `unreachable` makes
- * none either: the turn's `gather_finished` names it.
+ * makes its Tally, so the line makes none, it leaves after four seconds and its action dismisses it.
+ * The turn's `gather_finished` names `unreachable`. A reminder offer stays local.
  */
-export type NoticeLine = { code: TallyProps<'notice_shown'>['code'] | 'unreachable' | null; text: string; action?: { label: string; onPress: () => void } };
+export type NoticeLine = { code: TallyProps<'notice_shown'>['code'] | 'unreachable' | 'reminder' | null; text: string; action?: { label: string; onPress: () => void } };
 
-export type Notices = { notice: NoticeLine | null; show: (line: NoticeLine) => void; dismiss: () => void };
+export type Notices = { notice: NoticeLine | null; show: (line: NoticeLine) => void; offer: (key: string) => void; dismiss: () => void };
 
 const SIGNED_OUT: NoticeLine = {
   code: 'signed_out',
@@ -56,6 +57,7 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
   const { track } = useSharing();
   const screenReader = useScreenReader();
   const reading = useRef(screenReader);
+  const { offer, clear, reminder } = useReminderOffer(line !== null, screenReader);
   // A dismiss lasts until the phone is signed in again; set during render, so the reset lands before anything commits.
   if (!signedOut && signedOutDismissed) setSignedOutDismissed(false);
 
@@ -76,16 +78,17 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
     (next: NoticeLine) => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      clear();
       setLine(next);
       const lifetime = noticeLifetime(reading.current, next.code === null);
       if (lifetime !== null) timer.current = setTimeout(() => setLine(null), lifetime);
       announce(next.text);
-      if (next.code !== null && next.code !== 'unreachable') track({ name: 'notice_shown', props: { code: next.code } });
+      if (next.code !== null && next.code !== 'unreachable' && next.code !== 'reminder') track({ name: 'notice_shown', props: { code: next.code } });
     },
-    [track],
+    [track, clear],
   );
 
-  const notice = line ?? (signedOut && !signedOutDismissed ? SIGNED_OUT : null);
+  const notice = line ?? reminder ?? (signedOut && !signedOutDismissed ? SIGNED_OUT : null);
   // Once per sign-out, however often a raised line covers it.
   const signedOutShown = notice === SIGNED_OUT;
   const counted = useRef(false);
@@ -106,10 +109,11 @@ export function NoticeProvider({ children }: { children: ReactNode }) {
 
   const dismiss = useCallback(() => {
     if (line) setLine(null);
+    else if (reminder) clear();
     else setSignedOutDismissed(true);
-  }, [line]);
+  }, [clear, line, reminder]);
 
-  const value = useMemo<Notices>(() => ({ notice, show, dismiss }), [notice, show, dismiss]);
+  const value = useMemo<Notices>(() => ({ notice, show, offer, dismiss }), [notice, show, offer, dismiss]);
   return (
     <NoticeContext.Provider value={value}>
       {children}

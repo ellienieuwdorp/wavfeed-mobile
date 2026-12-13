@@ -9,7 +9,8 @@ import { RefreshControl, ScrollView, View } from 'react-native';
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
 import { CaptionLevel } from '@/components/CaptionLevel';
-import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
+import { Discovery } from '@/components/discovery/Discovery';
+import { EMPTY_PLACE } from '@/components/EmptyState';
 import { FirstLoadLanding } from '@/components/filter/FilterEase';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -45,7 +46,7 @@ export default function Feed() {
     <ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
+      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
       refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     >
       <ScreenHeader />
@@ -88,11 +89,7 @@ export default function Feed() {
           ) : null}
         </FirstLoadLanding>
       ) : null}
-      {empty ? (
-        <View style={EMPTY_PLACE}>
-          <EmptyState skeleton="feed" filling={copy.empty.fillingCurated} nothing={copy.empty.curated} />
-        </View>
-      ) : null}
+      {curated !== null ? <Discovery tab="feed" empty={empty} /> : null}
     </ScrollView>
   );
 }

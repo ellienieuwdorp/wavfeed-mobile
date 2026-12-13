@@ -68,7 +68,7 @@ describe('a feed page Bandcamp fails', () => {
   test('fails the turn with its status, and keeps the status beside the failure until a probe answers again', async () => {
     rig.feed = stories(3, 1000);
     rig.refuseFeed = () => ({ kind: 'error', status: 503 });
-    assert.deepEqual(await turn(), { reason: 'open', outcome: 'failed', walkPending: true, status: 503, failedStep: 'depth_probe', feedRetried: false });
+    assert.deepEqual(await turn(), { reason: 'open', outcome: 'failed', walkPending: true, status: 503, failedStep: 'feed_page', feedRetried: false });
     assert.equal(rig.gather.lastError, 'bandcamp_error');
     assert.equal(rig.gather.lastStatus, 503);
 
@@ -163,7 +163,7 @@ describe('a feed answer that looks signed out', () => {
   });
 
   test('a turn rechecks once: a second suspect answer after a retry that landed fails it', async () => {
-    // A first walk's depth probe: its second answer is retried as the third, and its fourth is not.
+    // The first depth probe is retried after the newest page. A second suspect answer ends the turn.
     rig.feed = stories(4 * PAGE_SIZE, 1000);
     rig.refuseFeed = (asked) => (asked === 1 || asked === 3 ? { kind: 'error', status: 400 } : null);
     const summary = await turn();

@@ -285,6 +285,27 @@ const MIGRATIONS: readonly Migration[] = [
       alter table releases add column artist_credit_page_read_at text;
     `,
   },
+  {
+    // Projection 11 reconstructs explicit pre-order reads and event times from the original observations (ADR-0031).
+    version: 13,
+    sql: `
+      alter table pages add column catalog_read_at text;
+      alter table releases add column observed_preorder integer;
+      alter table releases add column preorder_observed_at text;
+      alter table releases add column announced_at text;
+      alter table releases add column released_at text;
+      alter table releases add column preorder_observation_id integer;
+      alter table releases add column announced_observation_id integer;
+      alter table releases add column released_observation_id integer;
+      create index releases_announced on releases (announced_at) where announced_at is not null;
+      create index releases_released on releases (released_at) where released_at is not null;
+    `,
+  },
+  {
+    // The publishing Page can first list a Release the Fan already holds through a purchase or wishlist (ADR-0031).
+    version: 14,
+    sql: 'alter table releases add column first_catalog_observation_id integer;',
+  },
 ];
 
 export async function migrate(db: SQLiteDatabase): Promise<number> {

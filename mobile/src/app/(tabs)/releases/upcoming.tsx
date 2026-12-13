@@ -45,9 +45,11 @@ export default function UpcomingReleases() {
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  const { loaded, settings, view } = useReleaseFilter();
+  const { loaded, saved, settings, view: all, visit, selection } = useReleaseFilter();
+  const view = visit ? selection?.view ?? null : all;
   // The Filters sheet takes a tap at once; this list follows a beat later, eased, as New releases' does.
-  const applied = useListFilter(settings, loaded);
+  const deferred = useListFilter(visit ? saved : settings, loaded);
+  const applied = visit ? null : deferred;
 
   const items = useMemo(() => {
     const list: Item[] = [];

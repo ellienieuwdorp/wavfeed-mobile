@@ -5,6 +5,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 
 import type { NewReleasesView } from '@/domain/newReleases';
 import { listeners } from '@/lib/listeners';
+import { selectVisit, type Visit } from '@/notifications/visit/selection';
 import { reportCode } from '@/tally/errors';
 
 import { useAppState } from './appState';
@@ -12,6 +13,8 @@ import { NOTHING_CHOSEN, readFilterSettings, withPeopleLink, writeFilterSettings
 
 type Snapshot = {
   readonly db: SQLiteDatabase | null;
+  readonly visit: Visit | null;
+  readonly selection: ReturnType<typeof selectVisit> | null;
   readonly loaded: boolean;
   /** What `kv` holds. */
   readonly saved: FilterSettings | null;
@@ -20,7 +23,7 @@ type Snapshot = {
   readonly view: NewReleasesView | null;
 };
 
-const EMPTY = { loaded: false, saved: null, settings: null, view: null } as const;
+const EMPTY = { visit: null, selection: null, loaded: false, saved: null, settings: null, view: null } as const;
 let snapshot: Snapshot = { db: null, ...EMPTY };
 const { subscribe, notify } = listeners();
 
@@ -35,7 +38,7 @@ function loadFor(db: SQLiteDatabase): void {
   publish({ db, ...EMPTY });
   readFilterSettings(db).then(
     (settings) => {
-      if (snapshot.db === db) publish({ ...snapshot, loaded: true, saved: settings, settings });
+      if (snapshot.db === db) publish({ ...snapshot, loaded: true, saved: settings, settings: snapshot.visit ? NOTHING_CHOSEN : settings });
     },
     (error: unknown) => {
       reportCode('query_failed', error);
@@ -44,7 +47,7 @@ function loadFor(db: SQLiteDatabase): void {
   );
 }
 
-export type ReleaseFilterState = {
+export type ReleaseFilterState = Pick<Snapshot, 'visit' | 'selection' | 'saved'> & {
   /** False until the saved settings have been read, so a link that sets them waits for what is saved. */
   readonly loaded: boolean;
   /** The saved settings, or a link's while its visit lasts. */
@@ -68,27 +71,39 @@ export function useReleaseFilter(): ReleaseFilterState {
     (change) => {
       if (snapshot.db !== db) return;
       const next = typeof change === 'function' ? change(snapshot.settings ?? NOTHING_CHOSEN) : change;
-      publish({ ...snapshot, saved: next, settings: next });
+      publish({ ...snapshot, saved: next, settings: next, visit: null, selection: null });
       void writeFilterSettings(db, next);
     },
     [db],
   );
-  return { loaded: current.loaded, settings: current.settings, view: current.view, update };
+  return { loaded: current.loaded, saved: current.saved, settings: current.settings, view: current.view, visit: current.visit, selection: current.selection, update };
 }
 
 /** The tab stack publishes each view to both lists and the sheet. */
-export function publishView(db: SQLiteDatabase, view: NewReleasesView): void {
-  if (snapshot.db === db && snapshot.view !== view) publish({ ...snapshot, view });
+export function publishView(db: SQLiteDatabase, view: NewReleasesView, visit: Visit | null): void {
+  if (snapshot.db !== db || snapshot.visit !== visit || snapshot.view === view) return;
+  publish({ ...snapshot, view, selection: visit && selectVisit(view, visit) });
+}
+
+/** A cold tap can precede both the tab and the saved settings read (ADR-0031). */
+export function startVisit(db: SQLiteDatabase, visit: Visit): void {
+  loadFor(db);
+  const held = snapshot.view && selectVisit(snapshot.view, visit);
+  // A far-off announcement may still be outside the held shelf. Wait for the expanded read before declaring it missing.
+  const selection = held?.explanation ? null : held;
+  publish({ ...snapshot, visit, selection, settings: NOTHING_CHOSEN });
 }
 
 /** Feed's `?people=N`, once the saved settings are read: shown over them until `endLink`, never written. */
 export function followLink(db: SQLiteDatabase, people: string): void {
   if (snapshot.db !== db || !snapshot.loaded) return;
   const linked = withPeopleLink(snapshot.saved, people);
-  if (linked !== null && linked !== snapshot.saved) publish({ ...snapshot, settings: linked });
+  if (linked !== null && linked !== snapshot.saved) publish({ ...snapshot, settings: linked, visit: null, selection: null });
 }
 
 /** The Fan left the tab: the saved settings show again. */
 export function endLink(db: SQLiteDatabase): void {
-  if (snapshot.db === db && snapshot.settings !== snapshot.saved) publish({ ...snapshot, settings: snapshot.saved });
+  if (snapshot.db === db && (snapshot.visit !== null || snapshot.settings !== snapshot.saved)) {
+    publish({ ...snapshot, settings: snapshot.saved, visit: null, selection: null });
+  }
 }

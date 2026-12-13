@@ -1,0 +1,64 @@
+/** On-device reminder settings, dated evidence and delivery intents (ADR-0031). Times are Unix milliseconds. */
+export type PageMode = 'all' | 'full' | 'off';
+
+export type Preferences = {
+  readonly frequency: 'off' | 'daily' | 'weekly';
+  readonly weekday: number;
+  readonly minute: number;
+  readonly friday: boolean;
+  readonly fridayMinute: number | null;
+  readonly since: number;
+  readonly fridaySince?: number;
+  readonly wishlist: 'off' | 'ask' | 'always';
+  readonly pages: Readonly<Record<string, Exclude<PageMode, 'off'>>>;
+  readonly watches: Readonly<Record<string, boolean>>;
+};
+
+export const NO_REMINDERS: Preferences = {
+  frequency: 'off',
+  weekday: 5,
+  minute: 600,
+  friday: false,
+  fridayMinute: null,
+  since: 0,
+  wishlist: 'off',
+  pages: {},
+  watches: {},
+};
+
+export type ReleaseFact = {
+  readonly key: string;
+  readonly title: string;
+  readonly artist: string;
+  readonly bandId: string;
+  readonly artId: string | null;
+  readonly day: string | null;
+  readonly announcedAt: number | null;
+  readonly releasedAt: number | null;
+  readonly followed: boolean;
+  readonly wishlisted: boolean;
+  readonly preorder: boolean | null;
+  readonly observedAt: number | null;
+  readonly url: string;
+  readonly playing: number | null;
+  readonly total: number | null;
+};
+
+export type Notice = {
+  readonly id: string;
+  readonly at: number;
+  readonly title: string;
+  readonly body: string;
+  readonly artId: string | null;
+  /** Local eligibility for clearing delivered alerts when only one subscription is disabled. */
+  readonly pageId?: string;
+  readonly wishlistMatch?: boolean;
+  readonly target:
+    | { readonly kind: 'releases'; readonly keys: readonly string[]; readonly label: string }
+    | { readonly kind: 'player'; readonly key: string };
+};
+
+export function selected(p: Preferences) {
+  return p.wishlist !== 'off' || p.frequency !== 'off' || p.friday ||
+    Object.keys(p.pages).length > 0 || Object.values(p.watches).some(Boolean);
+}

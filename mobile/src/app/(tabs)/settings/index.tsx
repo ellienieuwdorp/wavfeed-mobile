@@ -23,6 +23,8 @@ import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { reconcile } from '@/notifications/runtime';
+import { NotificationEntry } from '@/notifications/ui/Entry';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { turnRunning } from '@/state/gather';
 import { patchGather, readStoredIdentity } from '@/state/gatherSink';
@@ -147,7 +149,10 @@ export default function Settings() {
   const finishSignOut = async () => {
     const result = await app.session.signOut();
     usage.track({ name: 'signed_out', props: { result } });
-    if (result === 'ok') await patchGather(app, { pausedReason: 'not_connected' });
+    if (result === 'ok') {
+      await patchGather(app, { pausedReason: 'not_connected' });
+      await reconcile(app.db);
+    }
     setSignOutUnreachable(result === 'unreachable');
     setSigningOut(false);
   };
@@ -254,6 +259,7 @@ export default function Settings() {
       )}
       {ios && !connected ? <Cell title={s.signIn} tone="accent" onPress={connect} /> : null}
       {!ios && connected ? <KeepUpSwitch /> : null}
+      {!ios && connected ? <NotificationEntry /> : null}
     </Group>
   );
   const usageGroup = canShare ? (
@@ -331,6 +337,7 @@ export default function Settings() {
       {account}
       <GroupFoot text={custody} />
       {ios && connected ? <KeepUpSwitch /> : null}
+      {ios && connected ? <Group gapAbove><NotificationEntry /></Group> : null}
       <GroupHead label={s.appearanceHead} />
       <Group>
         {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (

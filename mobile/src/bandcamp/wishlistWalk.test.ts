@@ -26,3 +26,18 @@ test('only a signed-out answer reads as signed out', async (t) => {
     t.mock.restoreAll();
   }
 });
+
+test('a budget stop or unreadable item keeps the landed wishlist page additive', async (t) => {
+  for (const body of [
+    { items: [{ tralbum_type: 'a', tralbum_id: 17 }], more_available: true, last_token: 'next' },
+    { items: [{}], more_available: false },
+  ]) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(body));
+    const documents: unknown[] = [];
+    const answer = await new BandcampSession().fetchWishlistItems(1, async (doc) => { documents.push(doc.payload); }, undefined, () => false);
+    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(documents.length, 1);
+    assert.deepEqual(answer, { kind: 'ok', value: { pages: 1, seen: 1, complete: false } });
+    fetch.mock.restore();
+  }
+});
