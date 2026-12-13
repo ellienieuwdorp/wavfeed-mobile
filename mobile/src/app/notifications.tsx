@@ -1,6 +1,7 @@
 /** A first sign-in edits a private draft. Settings applies each change to the signed-in Fan immediately (ADR-0031). */
 import { openSettings } from 'expo-linking';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -13,40 +14,32 @@ import { copy } from '@/copy';
 import { closeSheet } from '@/lib/sheet';
 import { useNow } from '@/lib/useNow';
 import { useNotifications } from '@/notifications/context';
-import { selected, NO_REMINDERS, type Preferences } from '@/notifications/types';
-import { Controls, Row } from '@/notifications/ui/Controls';
+import { ScheduleError, selected, NO_REMINDERS, type Preferences } from '@/notifications/types';
+import { Controls } from '@/notifications/ui/Controls';
+import { Row } from '@/notifications/ui/Rows';
 import { words } from '@/notifications/ui/copy';
 import { Pages } from '@/notifications/ui/Pages';
-import { Preview } from '@/notifications/ui/Preview';
-import type { Example } from '@/notifications/ui/example';
 import { useAppState } from '@/state/appState';
+import { useKeepUp } from '@/state/KeepUpProvider';
 import { standingOf } from '@/state/standing';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const feed = () => router.dismissTo('/');
 
-function Header({ setup, pages, busy }: { setup: boolean; pages: boolean; busy: boolean }) {
+function Header({ pages }: { pages: boolean }) {
   const { c } = useTokens();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, minHeight: ios ? 48 : 56 }}>
-      {!setup ? (
-        <Pressable onPress={closeSheet} accessibilityLabel={words.back} accessibilityRole="button"
-          android_ripple={ripple(c.track, 22)}
-          style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
-          <View style={{ transform: [{ rotate: '180deg' }] }}><Glyph name="chevron" size={ios ? 20 : 26} colour={ios ? c.accentText : c.ink} /></View>
-        </Pressable>
-      ) : null}
+      <Pressable onPress={closeSheet} accessibilityLabel={words.back} accessibilityRole="button"
+        android_ripple={ripple(c.track, 22)}
+        style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
+        <View style={{ transform: [{ rotate: '180deg' }] }}><Glyph name="chevron" size={ios ? 20 : 26} colour={ios ? c.accentText : c.ink} /></View>
+      </Pressable>
       <Type accessibilityRole="header" scale="head"
-        style={{ flex: 1, paddingLeft: setup ? 12 : 0, fontSize: ios ? 17 : 22, fontWeight: ios ? '600' : '400', color: c.ink }}>
+        style={{ flex: 1, textAlign: ios ? 'center' : 'left', marginRight: ios ? 54 : 0, fontSize: ios ? 17 : 22, fontWeight: ios ? '600' : '400', color: c.ink }}>
         {pages ? words.pages : words.title}
       </Type>
-      {setup ? (
-        <Pressable accessibilityRole="button" disabled={busy} onPress={feed} android_ripple={ripple(c.track)}
-          style={({ pressed }) => ({ minHeight: 48, paddingHorizontal: 12, justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
-          <Type style={{ fontSize: 16, color: c.accentText }}>{words.skip}</Type>
-        </Pressable>
-      ) : null}
     </View>
   );
 }
@@ -77,53 +70,58 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const now = useNow();
+  const background = useKeepUp().on;
   const { loaded, permission, preferences, update } = useNotifications();
   const [draft, setDraft] = useState(NO_REMINDERS);
-  const [kind, setKind] = useState<Example>('wishlist');
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
+  const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
+  const saved = setup && failure === 'delayed';
   const p = setup ? draft : preferences;
   const change = (patch: Partial<Preferences>) => {
-    if (busy) return;
-    setFailed(false);
+    if (busy || saved) return;
+    setFailure(null);
     if (!setup) {
-      void update(patch).catch(() => setFailed(true));
+      void update(patch).catch(fail);
       return;
     }
     setDraft((old) => ({ ...old, ...patch }));
-    if ('wishlist' in patch) setKind('wishlist');
-    else if ('minute' in patch) setKind(p.frequency === 'off' ? 'friday' : 'roundup');
-    else setKind('friday' in patch || 'fridayMinute' in patch ? 'friday' : 'roundup');
   };
   const enabled = selected(draft);
   const confirm = () => {
-    if (!enabled) return feed();
+    if (!enabled || busy || !loaded) return;
     setBusy(true);
     const { wishlist, frequency, weekday, minute, friday, fridayMinute } = draft;
-    void update({ wishlist, frequency, weekday, minute, friday, fridayMinute }).then(feed, () => {
+    void update({ wishlist, frequency, weekday, minute, friday, fridayMinute }).then(feed, (error: unknown) => {
       setBusy(false);
-      setFailed(true);
+      fail(error);
     });
   };
   const bottom = insets.bottom + 28;
   const blocked = permission === 'unavailable' || permission === 'denied';
   return (
     <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: insets.top }}>
-      <Header setup={setup} pages={pages} busy={busy} />
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      {!setup ? <Header pages={pages} /> : null}
       {!setup && !loaded ? <ActivityIndicator /> : pages ? (
         <Pages bottom={bottom} permission={<Permission />} />
       ) : (
         <ScrollView contentContainerStyle={{ width: '100%', maxWidth: 560, alignSelf: 'center', flexGrow: 1, paddingBottom: bottom }}>
           {setup ? (
-            <>
+            <View style={{ alignItems: 'center', justifyContent: 'center', paddingTop: 32, paddingBottom: 28, gap: 18, flexGrow: 1 }}>
+              <View style={{ backgroundColor: c.tint, width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' }}>
+                <Glyph name="bellOn" size={36} colour={c.accentText} />
+              </View>
               <Type accessibilityRole="header" scale="head"
-                style={{ paddingHorizontal: 20, paddingTop: 12, fontSize: ios ? 32 : 30, lineHeight: 37, letterSpacing: -0.5, fontWeight: ios ? '700' : '500', color: c.ink }}>
-                {words.setup}
+                style={{ paddingHorizontal: 20, fontSize: ios ? 34 : 32, textAlign: 'center', letterSpacing: -0.5, fontWeight: ios ? '700' : '500', color: c.ink }}>
+                {words.title}
               </Type>
-              <Preview kind={kind} p={p} now={now} />
-            </>
+            </View>
           ) : <Permission />}
-          <Controls setup={setup} p={p} now={now} change={change} />
+          <View pointerEvents={busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={saved}
+            importantForAccessibility={saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: saved ? 0.6 : 1 }}>
+            <Controls p={p} now={now} change={change} />
+          </View>
           {!setup ? (
             <>
               <GroupHead label={words.pages} />
@@ -131,19 +129,19 @@ function Screen({ setup, pages }: { setup: boolean; pages: boolean }) {
                 <Row title={words.select} detail={words.count(Object.keys(p.pages).length)} onPress={() => router.push('/notifications?pages=1')} />
               </Group>
               <GroupFoot text={words.pageHelp} />
-              <GroupFoot text={words.background} />
+              {!background && selected(p) ? <GroupFoot text={words.background} /> : null}
             </>
           ) : (
             <View style={{ flexGrow: 1, justifyContent: 'flex-end', paddingTop: 16 }}>
-              <GroupFoot text={words.lock} />
-              {loaded && blocked ? <GroupFoot text={permission === 'denied' ? words.denied : words.unavailable} /> : null}
+              {enabled && loaded && blocked ? <GroupFoot text={permission === 'denied' ? words.denied : words.unavailable} /> : null}
             </View>
           )}
-          {failed ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words.failed}</Type> : null}
+          {failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
           {setup ? (
             <View style={{ paddingHorizontal: 16, paddingTop: 16 }}>
-              <WideButton kind="filled" label={!enabled ? words.continue : blocked ? words.save : words.confirm}
-                busy={busy} disabled={enabled && !loaded} onPress={confirm} />
+              <WideButton kind="filled" label={saved ? words.retry : blocked ? words.save : words.confirm}
+                busy={busy} disabled={!enabled || !loaded} onPress={confirm} />
+              <WideButton kind="plain" label={saved ? words.continue : words.skip} disabled={busy} onPress={feed} />
             </View>
           ) : null}
         </ScrollView>
