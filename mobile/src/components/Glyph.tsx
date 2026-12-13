@@ -25,6 +25,8 @@ export type GlyphName =
   | 'dismiss'
   | 'chevron'
   | 'dropDown'
+  | 'bell'
+  | 'bellOn'
   | 'mail'
   | 'history'
   | 'phone'
@@ -50,6 +52,8 @@ const GLYPHS: Readonly<Record<GlyphName, { sf: SFSymbol; md: AndroidSymbol; ion:
   dismiss: { sf: 'xmark', md: 'close', ion: 'close' },
   chevron: { sf: 'chevron.right', md: 'chevron_right', ion: 'chevron-forward' },
   dropDown: { sf: 'chevron.up.chevron.down', md: 'arrow_drop_down', ion: 'caret-down' },
+  bell: { sf: 'bell', md: 'notifications', ion: 'notifications-outline' },
+  bellOn: { sf: 'bell.fill', md: 'notifications_active', ion: 'notifications' },
   mail: { sf: 'envelope', md: 'mail', ion: 'mail-outline' },
   history: { sf: 'clock', md: 'schedule', ion: 'time-outline' },
   phone: { sf: 'iphone', md: 'smartphone', ion: 'phone-portrait-outline' },

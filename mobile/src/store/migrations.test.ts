@@ -16,6 +16,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import {
   BAND_ID,
+  bandDetailsPayload,
+  discographyItem,
   feedPayload,
   nrEntry,
   PREORDER_ITEM_ID,
@@ -29,7 +31,8 @@ import {
   releasePagePayload,
 } from '../../test/fixtures';
 import { openTestStore, storeFile, testDb } from '../../test/nodeDb';
-import { FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT, WISHLIST_ITEMS_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { readFacts } from '../notifications/facts';
 import type { ErrorReport } from '../tally/errorReport';
 import { errorReports } from '../tally/errors';
 import { turnSharingOn } from '../tally/outbox';
@@ -41,6 +44,19 @@ import { countForProjection, insertRawDocument, listForProjection, type RawDocum
 
 /** Undoes the migrations after `version`, so a test starts from the store a device held then. */
 async function heldAt(db: SQLiteDatabase, version: number): Promise<void> {
+  if (version < 14) await db.execAsync('alter table releases drop column first_catalog_observation_id;');
+  if (version < 13) await db.execAsync(`
+    drop index releases_announced;
+    drop index releases_released;
+    alter table pages drop column catalog_read_at;
+    alter table releases drop column observed_preorder;
+    alter table releases drop column preorder_observed_at;
+    alter table releases drop column announced_at;
+    alter table releases drop column released_at;
+    alter table releases drop column preorder_observation_id;
+    alter table releases drop column announced_observation_id;
+    alter table releases drop column released_observation_id;
+  `);
   if (version < 12) await db.execAsync('alter table releases drop column artist_credit_page_read_at;');
   if (version < 11) await db.execAsync('alter table releases drop column artist_credit;');
   if (version < 10) await db.execAsync('drop trigger raw_document_observed; drop table projection_snapshots; drop table projection_observation_progress; drop table raw_document_observations;');
@@ -111,7 +127,7 @@ test('migration 4 adds the Tally outbox to a store at version 3, whose rows are 
   await heldAt(db, 3);
   await insertLegacyRaw(db, { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [] }), fetchedAt: FETCHED_AT });
 
-  assert.equal(await migrate(db), 12);
+  assert.equal(await migrate(db), 14);
 
   await db.runAsync("insert into tally_outbox (kind, body, created_at) values ('tally', '[]', 1)");
   await assert.rejects(db.runAsync("insert into tally_outbox (kind, body, created_at) values ('note', '[]', 1)"), /CHECK/);
@@ -310,13 +326,60 @@ test('migration 11 and the replay it comes with credit the artist a held feed pa
   assert.deepEqual(names, [['Nightgraft Recordings', 'Jay Mitta']]);
 });
 
+test('migration 13 replays a held wishlist and links the confirmation to its original page read', async (t) => {
+  const db = await testDb(t);
+  await heldAt(db, 12);
+  const item = { item_type: 'album', item_id: PREORDER_ITEM_ID, band_id: BAND_ID, band_name: 'Nightgraft', item_title: 'Moth Season', item_url: PREORDER_URL };
+  await insertRawDocument(db, {
+    endpoint: WISHLIST_ITEMS_ENDPOINT, fetchedAt: FETCHED_AT,
+    payload: { snapshot_started_at: FETCHED_AT, response: { items: [item], more_available: true } },
+  });
+  const released = '2026-10-10T12:00:00.000Z';
+  for (const [fetchedAt, is_preorder] of [['2026-10-01T10:00:00.000Z', true], [released, false]] as const) {
+    const payload = releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob({ is_preorder }) });
+    await insertRawDocument(db, { endpoint: RELEASE_PAGE_ENDPOINT, fetchedAt, payload });
+  }
+  await db.runAsync('insert or replace into kv (key, value) values (?, ?)', [PROJECTION_VERSION_KEY, '10']);
+  await migrate(db);
+  assert.equal(await ensureProjectionVersion(db), true);
+  const [fact] = await readFacts(db, Date.parse(released));
+  assert.deepEqual([fact?.wishlisted, fact?.releasedAt, fact?.observedAt], [true, Date.parse(released), Date.parse(released)]);
+  const source = await db.getFirstAsync<{ endpoint: string; fetched_at: string }>(
+    'select endpoint, fetched_at from releases join raw_document_observations on id = released_observation_id',
+  );
+  assert.deepEqual({ ...source }, { endpoint: RELEASE_PAGE_ENDPOINT, fetched_at: released });
+  assert.equal(await ensureProjectionVersion(db), false);
+});
+
+test('migration 14 recovers first catalog membership from a store at Projection 11 without announcing its baseline', async (t) => {
+  const db = await testDb(t);
+  await heldAt(db, 13);
+  const item = discographyItem({ item_id: PREORDER_ITEM_ID, release_date: FETCHED_AT, is_preorder: undefined });
+  await insertRawDocument(db, { endpoint: BAND_DETAILS_ENDPOINT, fetchedAt: FETCHED_AT, payload: bandDetailsPayload({ items: [item] }) });
+  const tralbum = preorderTralbumBlob({ is_preorder: false, current: { release_date: FETCHED_AT, publish_date: FETCHED_AT } });
+  const fetchedAt = '2026-09-28T15:00:00.000Z';
+  await insertRawDocument(db, {
+    endpoint: RELEASE_PAGE_ENDPOINT, fetchedAt, payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, tralbum }),
+  });
+  await db.runAsync('insert or replace into kv (key, value) values (?, ?)', [PROJECTION_VERSION_KEY, '11']);
+  assert.equal(await migrate(db), 14);
+  assert.equal(await ensureProjectionVersion(db), true);
+  const [fact] = await readFacts(db, Date.parse(fetchedAt));
+  assert.deepEqual([fact?.preorder, fact?.announcedAt, fact?.releasedAt], [false, null, null]);
+  const source = await db.getFirstAsync<{ endpoint: string }>(
+    'select endpoint from releases join raw_document_observations on id = first_catalog_observation_id',
+  );
+  assert.equal(source?.endpoint, BAND_DETAILS_ENDPOINT);
+  assert.equal(await ensureProjectionVersion(db), false);
+});
+
 test('a store a newer bundle migrated past the code opens as it is, reported as schema_newer', async () => {
   const { db, close } = await openTestStore();
   await turnSharingOn(db, '3b9f0c52-8a0e-4c2f-9a41-6f1d2b7e9c10', Date.now());
   errorReports.setSink(db);
   await db.execAsync("create table later (x); insert into schema_migrations (version, applied_at) values (99, '2026-10-01')");
 
-  assert.equal(await migrate(db), 12);
+  assert.equal(await migrate(db), 14);
 
   assert.ok(await db.getFirstAsync("select name from sqlite_master where name = 'later'"));
   const rows = await db.getAllAsync<{ body: string }>("select body from tally_outbox where kind = 'error'");

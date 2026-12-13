@@ -12,7 +12,8 @@ import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
 import { FlatList, RefreshControl } from 'react-native';
 
-import { useAppBar } from '@/components/AppBar';
+import { useAppBar, useAppBarAtRest } from '@/components/AppBar';
+import { Discovery } from '@/components/discovery/Discovery';
 import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
@@ -31,13 +32,13 @@ import { dayKey, useNow } from '@/lib/useNow';
 import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
 import { useAppState } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
-import { followLink, useReleaseFilter } from '@/state/releaseFilter';
+import { endLink, followLink, useReleaseFilter } from '@/state/releaseFilter';
 import { useRefresh } from '@/state/refresh';
 
 type Row = RowRelease & { readonly buyers: readonly FanRef[] };
 
 type Item =
-  | { key: string; kind: 'header'; filteredBy: string | null }
+  | { key: string; kind: 'header'; filteredBy: string | null; clear?: () => void; explanation?: string | null }
   | { key: string; kind: 'nomatch'; named: string }
   | { key: string; kind: 'shelf'; cards: readonly ShelfCard[] }
   | { key: string; kind: 'week'; heading: string; detail: string }
@@ -45,10 +46,15 @@ type Item =
   | { key: string; kind: 'drop'; release: Row; heardDay: string; tracksOut: number; numTracks: number | null; from: string | null; rule: boolean }
   | { key: string; kind: 'gap'; text: string };
 
+function ReleaseHeader({ item }: { item: Extract<Item, { kind: 'header' }> }) {
+  useAppBarAtRest();
+  return <ScreenHeader filteredBy={item.filteredBy} clear={item.clear} explanation={item.explanation} />;
+}
+
 function render({ item }: { item: Item }) {
   switch (item.kind) {
     case 'header':
-      return <ScreenHeader filteredBy={item.filteredBy} />;
+      return <ReleaseHeader item={item} />;
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'shelf':
@@ -70,10 +76,12 @@ export default function NewReleases() {
   const day = dayKey(now);
   const refresh = useRefresh('releases');
   const { db } = useAppState();
-  const { loaded, settings, view } = useReleaseFilter();
+  const { loaded, saved, settings, view, visit, selection } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased (components/filter/FilterEase.tsx).
-  const applied = useListFilter(settings, loaded);
-  const filtered = useMemo(() => (view === null ? null : filterNewReleases(view, toReleaseFilter(applied))), [view, applied]);
+  const deferred = useListFilter(visit ? saved : settings, loaded);
+  const applied = visit ? null : deferred;
+  const source = visit ? selection?.view ?? null : view;
+  const filtered = useMemo(() => (source === null ? null : filterNewReleases(source, toReleaseFilter(applied))), [source, applied]);
   const appBar = useAppBar(filtered?.matching ?? null);
   // The quiet runs are the whole view's, so a week the filter empties never reads as a quiet one.
   const sections = useMemo(() => (view === null ? null : buildSectionsFromWeeks(view.weeks.map((w) => ({ start: w.weekStart, entries: w.releases })), new Date(day))), [view, day]);
@@ -82,12 +90,12 @@ export default function NewReleases() {
   const { people } = useLocalSearchParams<{ people?: string }>();
   const navigation = useNavigation<{ setParams: (params: { people?: string }) => void }>();
   const takeLink = useEffectEvent((link: string) => {
-    followLink(db, link);
+    if (!visit) followLink(db, link);
     navigation.setParams({ people: undefined });
   });
   useEffect(() => {
     if (loaded && people !== undefined) takeLink(people);
-  }, [loaded, people]);
+  }, [loaded, people, visit]);
 
   const items = useMemo(() => {
     const named = applied !== null && isActive(applied) && filtered !== null ? namedFilter(applied, filtered.tags) : null;
@@ -95,7 +103,9 @@ export default function NewReleases() {
       {
         key: 'header',
         kind: 'header',
-        filteredBy: named === null ? null : copy.filter.filteredBy(named.min, named.tags),
+        filteredBy: selection?.label ?? (named === null ? null : copy.filter.filteredBy(named.min, named.tags)),
+        clear: visit ? () => endLink(db) : undefined,
+        explanation: selection?.explanation,
       },
     ];
     if (filtered === null || view === null || sections === null) return list;
@@ -133,13 +143,15 @@ export default function NewReleases() {
     }
     if (list.length === 1 && named !== null && filtered.total > 0) list.push({ key: 'nomatch', kind: 'nomatch', named: copy.filter.nothingNamed(named.min, named.tags) });
     return list;
-  }, [view, sections, filtered, applied, day]);
+  }, [view, sections, filtered, applied, day, selection, visit, db]);
 
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
 
   return (
     <FlatList
+      key={visit?.id ?? 'ordinary'}
+      maintainVisibleContentPosition={visit ? { minIndexForVisible: 0 } : undefined}
       data={items}
       keyExtractor={(i) => i.key}
       renderItem={render}
@@ -148,9 +160,11 @@ export default function NewReleases() {
       {...bands}
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      ListFooterComponent={empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
+      ListFooterComponent={filtered !== null && loaded && !isActive(settings) && source === view
+        ? <Discovery tab="releases" empty={empty} />
+        : empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
       ListFooterComponentStyle={EMPTY_PLACE}
-      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
+      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
       refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     />
   );

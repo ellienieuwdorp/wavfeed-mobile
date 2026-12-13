@@ -22,6 +22,8 @@ import { PlayerProvider } from '@/components/player/playerState';
 import { copy } from '@/copy';
 import { sampleRig } from '@/dev/rig';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { installHandler } from '@/notifications/native';
+import { NotificationsProvider } from '@/notifications/Provider';
 import { AppStateProvider, useAppState } from '@/state/appState';
 import { GatherSchedule, runner } from '@/state/gather';
 import { KeepUpProvider } from '@/state/KeepUpProvider';
@@ -35,11 +37,12 @@ const ios = Platform.OS === 'ios';
 const SampleGate = sampleRig?.SampleGate ?? (({ children }: { children: ReactNode }) => children);
 
 installErrorCapture();
+installHandler();
 
 /** A render error bypasses the global handler, so the root boundary reports it (src/tally/errors.ts). */
 export const ErrorBoundary = AppFailed;
 
-const UNCOUNTED = new Set(['/usage', '/filters']);
+const UNCOUNTED = new Set(['/usage', '/filters', '/notifications', '/page']);
 
 /**
  * One `screen_viewed` per pathname change while sharing is on; the ask itself is never counted, it shows only before a
@@ -93,13 +96,15 @@ export default function RootLayout() {
               <ScreenTally />
               <KeepUpProvider>
                 <PlayerProvider>
-                  <NoticeProvider>
-                    <StatusBar style={dark ? 'light' : 'dark'} />
-                    <GuardedStack />
-                    <LaunchCover>
-                      <FirstRunAsk />
-                    </LaunchCover>
-                  </NoticeProvider>
+                  <NotificationsProvider>
+                    <NoticeProvider>
+                      <StatusBar style={dark ? 'light' : 'dark'} />
+                      <GuardedStack />
+                      <LaunchCover>
+                        <FirstRunAsk />
+                      </LaunchCover>
+                    </NoticeProvider>
+                  </NotificationsProvider>
                 </PlayerProvider>
               </KeepUpProvider>
             </SharingProvider>
@@ -124,6 +129,8 @@ function GuardedStack() {
       </Stack.Protected>
       <Stack.Protected guard={hasFan} redirectTo="/welcome">
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="page" />
+        <Stack.Screen name="notifications" />
         <Stack.Screen
           name="player"
           options={

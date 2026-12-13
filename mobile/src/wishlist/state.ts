@@ -99,7 +99,7 @@ function noticeFor(failure: PressFailure | 'other', reason: string | null = null
  */
 export function useWishlistPress(surface: PressSurface): (target: WishlistTarget, action: WishlistWriteKind, ticked?: boolean) => boolean {
   const app = useAppState();
-  const { show } = useNotice();
+  const { show, offer } = useNotice();
   const { track } = useSharing();
   return useCallback(
     (target, action, ticked = false) => {
@@ -137,10 +137,10 @@ export function useWishlistPress(surface: PressSurface): (target: WishlistTarget
         show(line);
         failedHaptic();
       };
-      const taken = pressItem(key, action === 'add', { db: app.db, send, saved: app.invalidate });
+      const taken = pressItem(key, action === 'add', { db: app.db, send, saved: app.invalidate, added: offer });
       if (taken && action === 'add' && !ticked) turnedOnHaptic();
       return taken;
     },
-    [app, show, track, surface],
+    [app, show, offer, track, surface],
   );
 }

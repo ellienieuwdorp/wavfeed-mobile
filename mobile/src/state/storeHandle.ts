@@ -6,6 +6,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { BandcampSession } from '@/bandcamp/session';
+import { removeReminders } from '@/notifications/runtime';
 import type { ReplayProgress } from '@/store/projection';
 import { deleteStoreFile, emptyStore, openStore } from '@/store/schema';
 import { errorReports } from '@/tally/errors';
@@ -53,6 +54,7 @@ export function removeSharedStore(): Promise<void> {
   const closing = opened;
   opened = null;
   const removing = removal.then(async () => {
+    await removeReminders().catch(() => undefined);
     const db = await closing?.catch(() => null);
     if (db) {
       errorReports.setSink(null);

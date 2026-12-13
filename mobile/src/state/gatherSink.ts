@@ -28,6 +28,7 @@ import {
   readUpcomingDue,
 } from '@/store/enrichment';
 import { PROJECTION_REBUILDING_KEY, PROJECTION_VERSION, ensureProjectionVersion, type ReplayProgress } from '@/store/projection';
+import { readReminderChecks } from '@/store/wishlistChecks';
 import { reportCode } from '@/tally/errors';
 
 import { foldReported } from './land';
@@ -109,7 +110,7 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
       else {
         const cursor = old.initialWalkDone ? await cappedCursor(deps.db) : null;
         const repair = cursor === null ? null : repairFrom(old.identity, cursor);
-        await patchGather(deps, { repair, followsAskedAt: null, followsFetchedAt: null, lastTurnAt: null });
+        await patchGather(deps, { repair, followsAskedAt: null, followsFetchedAt: null, followsStatus: 'pending', lastTurnAt: null });
       }
     }
   } catch (error) {
@@ -119,7 +120,7 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
     reportCode('projection_replay_failed', error);
   }
   // A rebuild erased local confirmations, so its next automatic read must bypass the attempt gate too.
-  if (replayed) await patchGather(deps, { wishlistFetchedAt: null, wishlistAskedAt: null }).catch(() => undefined);
+  if (replayed) await patchGather(deps, { wishlistFetchedAt: null, wishlistAskedAt: null, wishlistStatus: 'pending' }).catch(() => undefined);
   return replayed;
 }
 
@@ -234,6 +235,7 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     readUpcomingDue: (nowMs, limit, only) => readUpcomingDue(db, limit, new Date(nowMs), only),
     readOwedTrackPages: (nowMs, limit, albumId) => readOwedTrackPages(db, limit, new Date(nowMs), albumId),
     markReleasePageAttempt: (key, outcome, nowMs) => markReleasePageAttempt(db, key, outcome, new Date(nowMs)),
+    readReminderChecks: (nowMs, only) => readReminderChecks(db, nowMs, only),
     readReleaseDateCounts: () => readReleaseDateCounts(db),
   };
 }

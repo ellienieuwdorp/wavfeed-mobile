@@ -22,6 +22,7 @@ import { Platform } from 'react-native';
 import { catalogBandId, catalogLink } from '../domain/catalogAddress';
 import { utf8Bytes } from '../domain/hash';
 import { followBatch, parseFollowingBands } from '../domain/parseFollowingBands';
+import { parseWishlistItems } from '../domain/parseWishlistItems';
 import { asCount, asRecord } from '../domain/wire';
 import { SAMPLE_MODE } from '../dev/sampleMode';
 import { retryAfterMs } from '../lib/retryAfter';
@@ -399,6 +400,7 @@ export class BandcampSession {
     username: string,
     onDocument: OnDocument,
     signal?: AbortSignal,
+    canContinue?: () => boolean,
   ): Promise<BandcampAnswer<ListWalk>> {
     const snapshotStartedAt = nowIso();
     const pageUrl = `${this.baseUrl}/${encodeURIComponent(username)}/following/artists_and_labels`;
@@ -426,6 +428,7 @@ export class BandcampSession {
     let pages = 1;
 
     for (let page = 2; page <= FOLLOWING_BANDS_MAX_PAGES && !complete && token !== null; page += 1) {
+      if (canContinue && !canContinue()) break;
       const request = { fan_id: fanId, older_than_token: token, count: FOLLOWING_BANDS_PAGE_SIZE };
       const pageFetchedAt = nowIso();
       const wire = await this.ask(`${this.baseUrl}${FOLLOWING_BANDS_PATH}`, {
@@ -457,7 +460,7 @@ export class BandcampSession {
     return { kind: 'ok', value: { pages, seen: ids.size, complete } };
   }
 
-  async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal): Promise<BandcampAnswer<ListWalk>> {
+  async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal, canContinue?: () => boolean): Promise<BandcampAnswer<ListWalk>> {
     const startedAt = new Date();
     const snapshotStartedAt = startedAt.toISOString();
     const url = `${this.baseUrl}${WISHLIST_ITEMS_PATH}`;
@@ -466,6 +469,7 @@ export class BandcampSession {
     let pages = 0;
 
     for (let page = 0; page < WISHLIST_ITEMS_MAX_PAGES; page += 1) {
+      if (page > 0 && canContinue && !canContinue()) break;
       const request = { fan_id: fanId, older_than_token: token, count: WISHLIST_ITEMS_PAGE_SIZE };
       const fetchedAt = nowIso();
       const wire = await this.ask(url, {
@@ -481,16 +485,14 @@ export class BandcampSession {
       if (looksSignedOut(body, wire.text)) return { kind: 'logged_out' };
       if (body === undefined || !Array.isArray(body.items)) return { kind: 'error', status: wire.status };
 
-      await onDocument({
-        endpoint: WISHLIST_ITEMS_ENDPOINT,
-        payload: {
-          url, snapshot_started_at: snapshotStartedAt, request, response: body,
-          snapshotPage: { number: page + 1, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
-        },
-        fetchedAt,
-      });
+      const payload = {
+        url, snapshot_started_at: snapshotStartedAt, request, response: body,
+        snapshotPage: { number: page + 1, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
+      };
+      await onDocument({ endpoint: WISHLIST_ITEMS_ENDPOINT, payload, fetchedAt });
       pages += 1;
       seen += body.items.length;
+      if (parseWishlistItems(payload).skipped.unparsable > 0) break;
       // An empty page with more_available is not the end: gifts are filtered server-side.
       if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: body.more_available === false } };
       const next = typeof body.last_token === 'string' ? body.last_token : null;
@@ -558,7 +560,7 @@ export class BandcampSession {
       return { kind: 'ok', value: { kind: 'refused' } };
     }
     if (GONE_STATUSES.includes(wire.status)) return { kind: 'ok', value: { kind: 'gone', status: wire.status } };
-    if (!wire.ok) return { kind: 'error', status: wire.status };
+    if (!wire.ok) return errorOf(wire);
 
     const tralbum = readJsonAttribute(wire.text, 'tralbum');
     if (tralbum === undefined || tralbum === null) return { kind: 'ok', value: { kind: 'unparsable' } };

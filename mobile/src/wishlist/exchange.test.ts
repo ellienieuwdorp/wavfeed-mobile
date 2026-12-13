@@ -6,10 +6,12 @@ import { mock, test, type TestContext } from 'node:test';
 import type { BandcampDocument } from '../bandcamp/wire';
 import { COLLECT_ITEM_ENDPOINT } from '../bandcamp/wire';
 import { WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
+import { EMPTY_GATHER_STATE } from '../fetcher/sink';
+import { changed, save, selection } from '../notifications/preferences';
 import { putRaw } from '../state/land';
 import type { WishlistWriteOutcome } from '../bandcamp/wishlist';
 import { emptyStore } from '../store/schema';
-import { IDENTITY_KEY, writeKv } from '../store/kv';
+import { GATHER_KEY, IDENTITY_KEY, writeKv } from '../store/kv';
 import { insertRawDocument } from '../store/rawDocuments';
 import { fold } from '../store/projection';
 import { openTestStore } from '../../test/nodeDb';
@@ -81,7 +83,10 @@ test('a heart removed while a gather reads the wishlist stays removed', async (t
       response: { items: [{ tralbum_type: 'a', tralbum_id: 1001 }, { tralbum_type: 'a', tralbum_id: 1002 }], more_available: true, last_token: 'next' },
     },
   });
+  await writeKv(db, GATHER_KEY, { ...EMPTY_GATHER_STATE, identity: { fanId: 23, username: 'fan' } });
+  await save(db, changed(await selection(db, 23), { wishlist: 'ask', watches: { 'a:1001': true, 'a:1002': true } }, Date.now()));
   assert.equal((await exchange(landing, TARGET, 'remove', wishlistLifetime(db)))?.failure, null);
+  assert.deepEqual((await selection(db, 23)).prefs.watches, { 'a:1002': true });
   await fold(db);
   const hearts = await db.getAllAsync<{ item_id: number }>('select item_id from wishlist_items');
   assert.deepEqual(hearts.map((row) => row.item_id), [1002]);

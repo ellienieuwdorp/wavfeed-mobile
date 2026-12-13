@@ -10,6 +10,8 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { compile } from '../../test/compile';
 import * as copy from '@/copy';
+import { UPCOMING_MAX_RELEASES } from '@/domain/upcoming';
+import * as selection from '@/notifications/visit/selection';
 import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
@@ -33,7 +35,7 @@ import * as mountedScreens from './mountedScreens';
 import * as storeHandle from './storeHandle';
 
 type Element = { readonly type: unknown; readonly props: { readonly data: readonly Item[]; readonly children?: readonly (Element | null)[] } };
-type Item = { readonly kind: string; readonly key: string; readonly day?: string; readonly heardDay?: string; readonly tracksOut?: number | null; readonly numTracks?: number | null; readonly cards?: readonly { readonly day: string; readonly out: string }[] };
+type Item = { readonly kind: string; readonly key: string; readonly clear?: () => void; readonly filteredBy?: string; readonly explanation?: string; readonly day?: string; readonly heardDay?: string; readonly tracksOut?: number | null; readonly numTracks?: number | null; readonly cards?: readonly { readonly day: string; readonly out: string }[] };
 type Slot = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 
 function load(file: string, imports: Record<string, unknown>) {
@@ -114,7 +116,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
   const store = load('./releaseFilter.ts', {
-    react: hooks, '@/lib/listeners': listeners, '@/tally/errors': { reportCode: () => assert.fail('filter read failed') }, './appState': state, './filterSettings': filterSettings,
+    react: hooks, '@/lib/listeners': listeners, '@/notifications/visit/selection': selection, '@/tally/errors': { reportCode: () => assert.fail('filter read failed') }, './appState': state, './filterSettings': filterSettings,
   }) as typeof ReleaseFilter;
   const tabs = [{ name: '(feed)' }, { name: 'releases' }, { name: 'settings' }];
   type Listener = (event: { data: { state: { index: number; routes: typeof tabs } } }) => void;
@@ -136,7 +138,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/filter/FilterEase': { FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
     '@/state/releaseFilter': store,
     '@/components/AppBar': { useAppBar: () => ({ scroll: {} }) },
-    '@/components/EmptyState': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
+    '@/components/EmptyState': {}, '@/components/discovery/Discovery': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
     '@/copy': copy, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
     '@/state/refresh': { useRefresh: () => ({ refreshing: false, onRefresh: () => {} }) },
@@ -396,4 +398,57 @@ test('?people=0 over saved people-on shows it off for the visit and keeps it on 
   store.useReleaseFilter().update(filterSettings.NOTHING_CHOSEN);
   await settle();
   assert.deepEqual(await filterSettings.readFilterSettings(db), filterSettings.NOTHING_CHOSEN);
+});
+
+test('cold and warm reminders bypass saved filters until cleared or another tab opens, retaining live release days', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T23:59:50Z') });
+  const db = await testDb(t);
+  await seedPreorder(db);
+  await filterSettings.writeFilterSettings(db, SAVED_4);
+  const at = mount('../app/(tabs)/releases/index.tsx', db);
+  t.after(at.unmount);
+  const visit = { id: 1, kind: 'releases', keys: [`a:${PREORDER_ITEM_ID}`], label: 'Weekly roundup · 12 Oct' } as const;
+  at.store.startVisit(db, visit);
+  const cold = await at.read();
+  assert.equal(cold[0]?.filteredBy, visit.label);
+  assert.equal(cold[1]?.kind, 'shelf');
+  t.mock.timers.tick(30_000);
+  assert.ok((await at.read()).some((item) => item.key === `item:a:${PREORDER_ITEM_ID}`));
+  cold[0].clear?.();
+  assert.equal((await at.read())[1]?.kind, 'nomatch');
+  at.store.startVisit(db, { ...visit, id: 2, keys: ['a:999999'] });
+  const stale = await at.read();
+  assert.ok(stale[0]?.explanation);
+  assert.ok(stale.some((item) => item.kind === 'release'));
+  at.store.startVisit(db, { ...visit, id: 3, keys: [] });
+  assert.equal((await at.read())[0]?.explanation, null);
+  at.select('settings');
+  assert.equal((await at.read())[1]?.kind, 'nomatch');
+  assert.deepEqual(await filterSettings.readFilterSettings(db), SAVED_4);
+});
+
+test('one far-off announcement survives the shelf ceiling on both screens, without unrelated nearer music', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: Date.parse('2026-10-12T12:00Z') });
+  const db = await testDb(t);
+  await seedUndetailedUpcoming(db);
+  await db.runAsync(
+    `with recursive ids(i) as (select 1 union all select i+1 from ids where i < ?)
+     insert into releases (item_type, item_id, title, band_id, url, release_date, first_seen_at, last_seen_at)
+     select 'a', i, 'Near', ?, '', '2026-10-13T00:00:00.000Z', '', '' from ids`,
+    [UPCOMING_MAX_RELEASES, BAND_ID],
+  );
+  await db.runAsync("update releases set release_date = '2028-02-01T00:00:00.000Z' where item_id = ?", [PREORDER_ITEM_ID]);
+  const key = `a:${PREORDER_ITEM_ID}`;
+  for (const file of ['index', 'upcoming']) {
+    const at = mount(`../app/(tabs)/releases/${file}.tsx`, db);
+    t.after(at.unmount);
+    await at.read();
+    assert.equal(at.store.useReleaseFilter().view?.upcoming.length, UPCOMING_MAX_RELEASES);
+    at.store.startVisit(db, { id: 1, kind: 'releases', keys: [key], label: '12 Oct' });
+    const items = await at.read();
+    assert.equal(items.length, 2);
+    if (file === 'index') assert.equal(items[1]?.cards?.length, 1);
+    else assert.equal(items[1]?.key, key);
+    assert.equal(at.store.useReleaseFilter().selection?.view.upcoming[0]?.itemId, String(PREORDER_ITEM_ID));
+  }
 });

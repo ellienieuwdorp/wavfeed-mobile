@@ -134,10 +134,16 @@ export type ParsedWishlistItem = {
 export type ParsedWishlistItems = {
   readonly snapshotStartedAt: Date;
   readonly items: readonly ParsedWishlistItem[];
+  readonly pages: readonly ParsedPage[];
+  readonly releases: readonly ParsedWishlistRelease[];
   /** Only a page Bandcamp said ended the wishlist may sweep. */
   readonly terminal: boolean;
   readonly skipped: SkippedCounts;
 };
+
+export type ParsedWishlistRelease = Pick<ParsedRelease,
+  'itemType' | 'itemId' | 'bandId' | 'title' | 'url' | 'artId' | 'artistCredit' | 'albumId' | 'albumTitle'
+> & { readonly isPreorder: boolean | null };
 
 export type SkippedCounts = {
   readonly unknownStoryType: number;

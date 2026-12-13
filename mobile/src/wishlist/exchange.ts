@@ -10,11 +10,13 @@ import { catalogBandId } from '@/domain/catalogAddress';
 import { releasePageUrl } from '@/domain/parseReleasePage';
 import type { ReleaseTracks } from '@/domain/views';
 import type { ItemType } from '@/domain/types';
+import { forgetWatch } from '@/notifications/preferences';
+import { reconcile } from '@/notifications/runtime';
 import type { AppState } from '@/state/appState';
 import { foldReported } from '@/state/land';
 import { IDENTITY_KEY, readKv, type StoredIdentity } from '@/store/kv';
 import { readNewestBandcampReleaseUrl, readTracklist } from '@/store/queries';
-import type { WishlistLifetime } from './membership';
+import { keyOf, type WishlistLifetime } from './membership';
 
 type ExchangeApp = Pick<AppState, 'db' | 'putRaw'> & {
   readonly session: Pick<AppState['session'], 'fetchReleasePage' | 'collectItem' | 'uncollectItem'>;
@@ -83,6 +85,11 @@ async function writeMembership(db: SQLiteDatabase, target: WishlistTarget, bandI
     // A gather's wishlist page still waiting for its fold would put the item back; `{"ok":true}` dedupes and folds nothing.
     await foldReported(db).catch(() => undefined);
     await db.runAsync('delete from wishlist_items where item_type = ? and item_id = ?', [target.itemType, itemId]);
+    // The heart already landed. Reconciliation also prunes removed albums if the local cleanup fails.
+    if (target.itemType === 'a') {
+      await forgetWatch(db, keyOf('a', target.itemId)).catch(() => undefined);
+      await reconcile(db);
+    }
     return;
   }
   const now = new Date().toISOString();

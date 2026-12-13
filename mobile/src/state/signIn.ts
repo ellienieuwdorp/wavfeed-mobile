@@ -1,6 +1,7 @@
 /** A confirmed Fan may replace the Demo or resume their own history. Publish only after saving both rows (ADR-0020). */
 import type { Identity } from '@/bandcamp/wire';
 import { isDemoFan } from '@/demo/fan';
+import { offerSetup } from '@/notifications/ui/firstRun';
 import { emptyStore } from '@/store/schema';
 import { beginWishlist, retireWishlist } from '@/wishlist/membership';
 
@@ -21,6 +22,7 @@ export async function saveSignIn(deps: SinkDeps, identity: Identity, signal: Abo
     return { kind: 'refused', owner: held.username || held.name || String(held.fanId) } as const;
   }
   await writeIdentity(db, identity);
+  if (held === null || isDemoFan(held.fanId)) await offerSetup(db, identity.fanId).catch(() => undefined);
   await patchGather(deps, { identity, pausedReason: null, lastError: null, lastStatus: null, unreachedAt: null });
   deps.invalidate();
   return { kind: 'saved' } as const;

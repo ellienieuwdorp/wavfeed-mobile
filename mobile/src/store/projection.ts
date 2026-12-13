@@ -31,12 +31,15 @@ import type {
   ParsedRelease,
   ParsedReleasePage,
   ParsedStory,
+  ParsedWishlistRelease,
   SkippedCounts,
 } from '../domain/types';
 import { aheadFrom } from '../domain/upcoming';
+import { asRecord, readId, readText } from '../domain/wire';
 import { reportCode } from '../tally/errors';
 import { foldFeedTrackRead, foldPageTrackRead, foldTrackPage } from './drops';
 import { BUSY_TIMEOUT_MS, type FoldConnection, withFoldLock } from './foldLock';
+import { announcementSet, catalogDiscovery, conflictingCatalogAlbums, evidenceSet, pageMatches, publication } from './projectionEvidence';
 import { countForProjection, listForProjection, type RawDocument } from './rawDocuments';
 import { completeSnapshot, invalidateSnapshot } from './snapshots';
 
@@ -47,12 +50,10 @@ export const FOLD_STRETCH_MS = 250;
 export const REPLAY_STRETCH_MS = 1000;
 
 /**
- * Bumped with every parser fix; the store replays every Raw Document when it does not match (ADR-0004). Version 3 is how
- * a phone holding a pre-order dated by its feed entry mends itself after migration 5; version 4
- * writes the Drops its Raw Documents already hold after migration 6; version 5 counts the Tracks a
- * phone's page names without an id; version 6 lets the Track pages held open their Upcoming albums; version 7 validates whole membership snapshots before removals and replays catalog observations; version 8 fills the artist credit migration 11 adds; version 9 lets a later page correct one. Version 10 recovers discographies without links (ADR-0030).
+ * Bumped with every parser fix so an older store replays every Raw Document (ADR-0004).
+ * Version 12 distinguishes first catalog membership from an earlier wishlist or purchase read (ADR-0031).
  */
-export const PROJECTION_VERSION = 10;
+export const PROJECTION_VERSION = 12;
 export const PROJECTION_VERSION_KEY = 'projectionVersion';
 /** Set in the transaction that empties the derived tables, cleared in the one that writes the version (ARCH-1). */
 export const PROJECTION_REBUILDING_KEY = 'projectionRebuildingTo';
@@ -219,14 +220,19 @@ function releaseDateSet(incoming: string, held: string): string {
 const RELEASE_INSERT = `insert into releases (
     item_type, item_id, band_id, title, url, album_id, album_title, art_id, release_date, release_date_source,
     release_date_read_at, label, label_id, artist_credit, price, currency, featured_track_id, featured_track_title,
-    featured_track_duration, num_streamable_tracks, also_collected_count, is_preorder, tags, first_seen_at, last_seen_at
-  ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    featured_track_duration, num_streamable_tracks, also_collected_count, is_preorder, tags, first_seen_at, last_seen_at,
+    observed_preorder, preorder_observed_at, announced_at, released_at,
+    preorder_observation_id, announced_observation_id, released_observation_id, first_catalog_observation_id
+  ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   on conflict (item_type, item_id) do update set`;
 
 const RELEASE_CATALOG_SET = `title = excluded.title, band_id = excluded.band_id,
+  first_catalog_observation_id = coalesce(releases.first_catalog_observation_id, excluded.first_catalog_observation_id),
   url = ${keepAddress('excluded.url', 'releases.url')},`;
 
 const RELEASE_SHARED_SET = `
+  ${announcementSet('excluded')},
+  ${evidenceSet('excluded')},
   is_preorder = coalesce(?, releases.is_preorder),
   album_id = coalesce(excluded.album_id, releases.album_id),
   album_title = coalesce(excluded.album_title, releases.album_title),
@@ -256,8 +262,15 @@ function releaseUpsertDateSource(release: ReleaseUpsert, source: Source): Releas
 }
 
 /** A source silent on `is_preorder` inserts the column default and never unlearns a stated `true` on update. */
-async function upsertRelease(run: Run, release: ReleaseUpsert, seenAt: string, source: Source): Promise<void> {
-  const set = source === 'catalog' ? RELEASE_CATALOG_SET + RELEASE_SHARED_SET : `url = ${keepAddress('releases.url', 'excluded.url')}, ${RELEASE_SHARED_SET}`;
+async function upsertRelease(
+  run: Run, release: ReleaseUpsert, doc: RawDocument, source: Source, announced: string | null, catalogBandId?: number,
+): Promise<void> {
+  const { fetchedAt: seenAt, observationId } = doc;
+  const set = source === 'catalog' ? RELEASE_CATALOG_SET + RELEASE_SHARED_SET : `
+    url = ${keepAddress('releases.url', 'excluded.url')}, ${RELEASE_SHARED_SET}`;
+  const freshAnnouncement = announced?.slice(0, 10) === seenAt.slice(0, 10);
+  const observed = source === 'catalog' ? release.isPreorder : release.isPreorder && freshAnnouncement ? true : null;
+  const released = observed === false && iso(release.releaseDate)?.slice(0, 10) === seenAt.slice(0, 10) ? announced : null;
   const dateSource = releaseUpsertDateSource(release, source);
   const values: SQLiteBindValue[] = [
     release.itemType,
@@ -285,6 +298,14 @@ async function upsertRelease(run: Run, release: ReleaseUpsert, seenAt: string, s
     JSON.stringify(release.tags),
     seenAt,
     seenAt,
+    flag(observed),
+    observed === null ? null : seenAt,
+    announced,
+    released,
+    observed === null ? null : observationId,
+    announced === null ? null : observationId,
+    released === null ? null : observationId,
+    catalogBandId === release.bandId ? observationId : null,
     flag(release.isPreorder),
   ];
   await run(`${RELEASE_INSERT} ${set}`, values);
@@ -299,6 +320,7 @@ type Enrichment = {
   readonly numTracks: number | null;
   readonly url: string | null;
   readonly artistCredit: string | null;
+  readonly publishedAt?: Date | null;
 };
 
 /** A feed entry's credit has no read time, which compares as null, so no page takes its place. */
@@ -313,22 +335,27 @@ const PAGE_CREDIT_TAKES = `(incoming.artist_credit is not null and (releases.art
 async function enrichReleaseFromPage(
   run: Run,
   input: Enrichment,
-  seenAt: string,
+  doc: RawDocument,
   dateSource: 'page' | 'sweep',
 ): Promise<boolean> {
+  const { fetchedAt: seenAt, observationId } = doc;
   const dated = input.releaseDate !== null;
   const outcome = await run(
     `update releases set
        ${releaseDateSet('incoming', 'releases')},
+       ${evidenceSet('incoming')},
+       ${announcementSet('incoming')},
        url = ${keepAddress('releases.url', 'incoming.url')},
        num_streamable_tracks = coalesce(incoming.num_streamable_tracks, releases.num_streamable_tracks),
        num_tracks = coalesce(incoming.num_tracks, releases.num_tracks),
-       is_preorder = coalesce(incoming.is_preorder, releases.is_preorder),
+       is_preorder = coalesce(incoming.observed_preorder, releases.is_preorder),
        artist_credit = case when ${PAGE_CREDIT_TAKES} then incoming.artist_credit else releases.artist_credit end,
        artist_credit_page_read_at = case when ${PAGE_CREDIT_TAKES} then incoming.seen_at else releases.artist_credit_page_read_at end,
        last_seen_at = max(releases.last_seen_at, incoming.seen_at)
      from (select ? as release_date, ? as release_date_source, ? as release_date_read_at, ? as num_streamable_tracks,
-                  ? as num_tracks, ? as is_preorder, ? as artist_credit, ? as seen_at, ? as url) as incoming
+                  ? as num_tracks, ? as observed_preorder, ? as preorder_observed_at, ? as announced_at,
+                  ? as preorder_observation_id, ? as announced_observation_id,
+                  ? as artist_credit, ? as seen_at, ? as url) as incoming
      where releases.item_type = ? and releases.item_id = ?`,
     [
       iso(input.releaseDate),
@@ -337,6 +364,10 @@ async function enrichReleaseFromPage(
       input.numStreamableTracks,
       input.numTracks,
       flag(input.isPreorder),
+      input.isPreorder === null ? null : seenAt,
+      publication(input.publishedAt ?? null, seenAt),
+      observationId,
+      observationId,
       input.artistCredit,
       seenAt,
       input.url,
@@ -399,7 +430,11 @@ async function projectFeedUpdates({ db, run }: Folding, doc: RawDocument): Promi
     throw err;
   }
   for (const page of parsed.pages) await upsertPage(run, page, doc.fetchedAt, 'per-user');
-  for (const release of parsed.releases) await upsertRelease(run, release, doc.fetchedAt, 'per-user');
+  const announcements = new Map(parsed.stories.filter((story) => story.storyType === 'new_release')
+    .map((story) => [`${story.itemType}:${story.itemId}`, publication(story.storyDate, doc.fetchedAt)]));
+  for (const release of parsed.releases) {
+    await upsertRelease(run, release, doc, 'per-user', announcements.get(`${release.itemType}:${release.itemId}`) ?? null);
+  }
   for (const fan of parsed.fans) await upsertFan(run, fan, doc.fetchedAt);
   for (const story of parsed.stories) await upsertStory(run, story, doc.id);
   await foldNewReleaseCounts(db, doc, parsed);
@@ -485,11 +520,28 @@ async function projectReleasePage({ db, run }: Folding, doc: RawDocument): Promi
     if (err instanceof ReleasePagePayloadError) return result('unparsable');
     throw err;
   }
-  const enriched = await enrichReleaseFromPage(run, { ...parsed, url: releasePageUrl(doc.payload) }, doc.fetchedAt, 'page');
+  const matches = pageMatches(doc.payload, parsed);
+  const enriched = await enrichReleaseFromPage(run, {
+    ...parsed, url: releasePageUrl(doc.payload), publishedAt: matches && parsed.album === null ? parsed.publishedAt : null,
+    isPreorder: matches ? parsed.isPreorder : null,
+  }, doc, 'page');
+  // A wishlist can name the publishing Page by id alone. A later public read can supply the missing name.
+  const band = asRecord(asRecord(doc.payload)?.band);
+  const name = band && readText(band, 'name');
+  const bandId = band && readId(band, 'id');
+  let pagesUpserted = 0;
+  if (matches && enriched && name && bandId !== undefined) {
+    pagesUpserted = (await run(
+      `insert into pages (band_id, name, first_seen_at, last_seen_at)
+       select band_id, ?, ?, ? from releases where item_type = ? and item_id = ? and band_id = ?
+       on conflict (band_id) do nothing`,
+      [name, doc.fetchedAt, doc.fetchedAt, parsed.itemType, parsed.itemId, bandId],
+    )).changes;
+  }
   const opened = await openUpcomingAlbum({ db, run }, doc, parsed);
   await foldPageTrackRead(db, doc, parsed);
   await foldTrackPage(db, parsed);
-  return result('projected', { releasesEnriched: enriched ? 1 : 0, releasesUpserted: opened ? 1 : 0 });
+  return result('projected', { pagesUpserted, releasesEnriched: enriched ? 1 : 0, releasesUpserted: opened ? 1 : 0 });
 }
 
 async function pageExists(db: SQLiteDatabase, bandId: number): Promise<boolean> {
@@ -506,6 +558,10 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
     throw err;
   }
   const seenAt = doc.fetchedAt;
+  const complete = parsed.skipped.unparsable === 0;
+  const baseline = complete ? await db.getFirstAsync<{ catalog_read_at: string | null }>(
+    'select catalog_read_at from pages where band_id = ?', [parsed.bandId],
+  ) : null;
   const origin = parsed.pages.find((page) => page.bandId === parsed.bandId)?.url ?? 'https://bandcamp.com';
   const knownBands = new Set<number>();
   const missingBands = new Set<number>();
@@ -516,7 +572,9 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
 
   let upserted = 0;
   let enriched = 0;
-  for (const release of parsed.releases) {
+  const conflicts = conflictingCatalogAlbums(doc.payload);
+  for (const item of parsed.releases) {
+    const release = item.itemType === 'a' && conflicts.has(item.itemId) ? { ...item, isPreorder: null } : item;
     if (!knownBands.has(release.bandId) && !missingBands.has(release.bandId)) {
       if (await pageExists(db, release.bandId)) knownBands.add(release.bandId);
       else missingBands.add(release.bandId);
@@ -542,15 +600,20 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
           alsoCollectedCount: null,
           tags: [],
         },
-        seenAt,
+        doc,
         'catalog',
+        release.bandId === parsed.bandId ? catalogDiscovery(release, baseline?.catalog_read_at ?? null, seenAt) : null,
+        parsed.bandId,
       );
       upserted += 1;
       continue;
     }
-    const filled = await enrichReleaseFromPage(run, { ...release, numStreamableTracks: null, numTracks: null, artistCredit: null }, seenAt, 'sweep');
+    const filled = await enrichReleaseFromPage(run, { ...release, numStreamableTracks: null, numTracks: null, artistCredit: null }, doc, 'sweep');
     if (filled) enriched += 1;
   }
+  if (complete) await run('update pages set catalog_read_at = ? where band_id = ? and coalesce(catalog_read_at, ?) < ?', [
+    seenAt, parsed.bandId, '', seenAt,
+  ]);
   return result(
     'projected',
     { pagesUpserted: parsed.pages.length, releasesUpserted: upserted, releasesEnriched: enriched },
@@ -588,6 +651,31 @@ async function projectFollowingBands({ db, run }: Folding, doc: RawDocument): Pr
   return result('projected', { followsUpserted: parsed.bandIds.length, followsRemoved: removed }, parsed.skipped);
 }
 
+/** A wishlist fills gaps. Its credit ranks below any release page's, and only a public read can confirm a sale. */
+async function upsertWishlistRelease(run: Run, release: ParsedWishlistRelease, doc: RawDocument): Promise<void> {
+  const seenAt = doc.fetchedAt;
+  const preorder = release.isPreorder === true;
+  await run(
+    `insert into releases (
+       item_type, item_id, band_id, title, url, album_id, album_title, art_id, artist_credit, artist_credit_page_read_at,
+       first_seen_at, last_seen_at, is_preorder, observed_preorder, preorder_observed_at, preorder_observation_id
+     ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
+     on conflict (item_type, item_id) do update set
+       url = ${keepAddress('releases.url', 'excluded.url')},
+       album_id = coalesce(releases.album_id, excluded.album_id),
+       album_title = coalesce(releases.album_title, excluded.album_title),
+       art_id = coalesce(releases.art_id, excluded.art_id),
+       artist_credit = coalesce(releases.artist_credit, excluded.artist_credit),
+       artist_credit_page_read_at = case when releases.artist_credit is null then '' else releases.artist_credit_page_read_at end,
+       first_seen_at = min(releases.first_seen_at, excluded.first_seen_at),
+       last_seen_at = max(releases.last_seen_at, excluded.last_seen_at),
+       ${evidenceSet('excluded')}`,
+    [release.itemType, release.itemId, release.bandId, release.title, release.url, release.albumId, release.albumTitle,
+      release.artId, release.artistCredit, seenAt, seenAt, flag(preorder), preorder ? 1 : null, preorder ? seenAt : null,
+      preorder ? doc.observationId : null],
+  );
+}
+
 /** Items carry the walk's start; only a validated complete snapshot removes older membership. */
 async function projectWishlistItems({ db, run }: Folding, doc: RawDocument): Promise<ProjectDocumentResult> {
   let parsed: ReturnType<typeof parseWishlistItems>;
@@ -601,6 +689,8 @@ async function projectWishlistItems({ db, run }: Folding, doc: RawDocument): Pro
     throw err;
   }
   const snapshot = parsed.snapshotStartedAt.toISOString();
+  for (const page of parsed.pages) await upsertPage(run, page, doc.fetchedAt, 'per-user');
+  for (const release of parsed.releases) await upsertWishlistRelease(run, release, doc);
   for (const item of parsed.items) {
     await run(
       `insert into wishlist_items (item_type, item_id, band_id, added_at, last_seen_snapshot_at) values (?, ?, ?, ?, ?)
@@ -615,7 +705,10 @@ async function projectWishlistItems({ db, run }: Folding, doc: RawDocument): Pro
   if (await completeSnapshot(db, doc, parsed.terminal, parsed.skipped.unparsable)) {
     removed = (await run('delete from wishlist_items where last_seen_snapshot_at < ?', [snapshot])).changes;
   }
-  return result('projected', { wishlistItemsUpserted: parsed.items.length, wishlistItemsRemoved: removed }, parsed.skipped);
+  return result('projected', {
+    pagesUpserted: parsed.pages.length, releasesUpserted: parsed.releases.length,
+    wishlistItemsUpserted: parsed.items.length, wishlistItemsRemoved: removed,
+  }, parsed.skipped);
 }
 
 /** The `fan_feed_page` extract and anything unknown is skipped and kept on the raw side for a later parser. */

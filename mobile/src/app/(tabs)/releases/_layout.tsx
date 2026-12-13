@@ -11,7 +11,7 @@ import { TabStack } from '@/components/TabStack';
 import { copy } from '@/copy';
 import { releaseDayKey, useNow } from '@/lib/useNow';
 import { useAppState, useLiveQuery } from '@/state/appState';
-import { endLink, publishView } from '@/state/releaseFilter';
+import { endLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
 import { readNewReleases } from '@/store/queries';
 
 const PUSHED = [{ name: 'upcoming', title: copy.upcoming.title }];
@@ -22,10 +22,13 @@ export default function Layout() {
   // One query serves both lists and stays live behind Filters. Classification changes at GMT midnight (ADR-0017).
   const filtersOpen = usePathname() === FILTERS_ROUTE;
   const releaseDate = releaseDayKey(useNow());
-  const view = useLiveQuery((store) => readNewReleases(store, { now: new Date() }), releaseDate, filtersOpen);
+  const { visit } = useReleaseFilter();
+  const answer = useLiveQuery(async (store) => ({
+    visit, view: await readNewReleases(store, { now: new Date(), include: visit?.keys }),
+  }), `${releaseDate}:${visit?.id ?? ''}`, filtersOpen);
   useEffect(() => {
-    if (view !== null) publishView(db, view);
-  }, [db, view]);
+    if (answer !== null) publishView(db, answer.view, answer.visit);
+  }, [db, answer]);
   useEffect(
     () =>
       navigation.addListener('state', ({ data: { state } }) => {

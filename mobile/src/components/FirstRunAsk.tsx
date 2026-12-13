@@ -1,12 +1,13 @@
 /**
- * After sign-in the first tab offers Android background updates (ADR-0029) before the separate usage sheet (ADR-0021).
- * The saved switch answer covers both onboarding and Settings. The first history walk can still be running.
+ * The first tab offers Android background updates (ADR-0029), then notification setup (ADR-0031).
+ * After setup, the optional usage sheet (ADR-0021) waits for another visit.
  */
 import { router, usePathname } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { takeSetup } from '@/notifications/ui/firstRun';
 import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { standingOf } from '@/state/standing';
@@ -31,7 +32,7 @@ export function FirstRunAsk() {
   const waiting = needsAnswer && answer === undefined;
   const askBackground = needsAnswer && answer === null;
 
-  useUsageAsk(ready && !waiting && !askBackground, pathname);
+  useRemainingAsks(ready && !waiting && !askBackground, pathname);
   if (!ready || !askBackground) return null;
   return (
     <KeepUpAsk
@@ -43,20 +44,40 @@ export function FirstRunAsk() {
   );
 }
 
-/** Only a build that can send presents the sheet. The flag survives a dismissal and goes with the store. */
-function useUsageAsk(ready: boolean, pathname: string) {
+function useRemainingAsks(ready: boolean, pathname: string) {
   const { db, gather } = useAppState();
   const { canSend, loaded, sharing } = useSharing();
+  const fanId = gather.identity?.fanId ?? null;
+  const [checked, setChecked] = useState<number | null>(null);
+  const [deferred, setDeferred] = useState(false);
   const asked = useRef(false);
-  const due = ready && usageAskDue({
-    canSend,
-    loaded,
-    sharing,
-    fanId: gather.identity?.fanId ?? null,
-    pathname,
-  });
+  const due = ready && usageAskDue({ canSend, loaded, sharing, fanId, pathname });
   useEffect(() => {
-    if (!due || asked.current) return;
+    if (!ready || fanId === null || checked === fanId) return;
+    let active = true;
+    void takeSetup(db, fanId, () => active).then((offer) => {
+      if (!active) return;
+      setChecked(fanId);
+      if (offer) {
+        setDeferred(true);
+        router.push('/notifications?setup=1');
+      }
+    }, () => undefined);
+    return () => { active = false; };
+  }, [db, ready, fanId, checked]);
+
+  // Only a visit after returning to the tabs counts. The permission dialog can change AppState too.
+  useEffect(() => {
+    if (!ready || !deferred) return;
+    let left = false;
+    const change = AppState.addEventListener('change', (state) => {
+      if (state === 'background') left = true;
+      if (left && state === 'active') setDeferred(false);
+    });
+    return () => change.remove();
+  }, [ready, deferred]);
+  useEffect(() => {
+    if (!due || deferred || checked !== fanId || asked.current) return;
     let active = true;
     const present = () => {
       if (active) router.push('/usage');
@@ -71,5 +92,5 @@ function useUsageAsk(ready: boolean, pathname: string) {
     return () => {
       active = false;
     };
-  }, [db, due]);
+  }, [db, due, deferred, checked, fanId]);
 }

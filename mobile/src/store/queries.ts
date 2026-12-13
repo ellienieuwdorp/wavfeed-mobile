@@ -29,6 +29,7 @@ import { aheadFrom, handoffFloor, UPCOMING_MAX_RELEASES } from '../domain/upcomi
 import { GATHER_INTERVAL_MS } from '../fetcher/cadence';
 import type { GatherState, WalkState } from '../fetcher/sink';
 import { DAY_MS } from '../lib/time';
+import { noticeShelf } from './noticeShelf';
 import { trackIds } from './drops';
 import { GATHER_KEY, readKv, WALK_KEY } from './kv';
 import { lastFetchedAt, latestReleasePageDocument } from './rawDocuments';
@@ -393,13 +394,14 @@ export const TRACK_OF_HELD_ALBUM = `(r.item_type = 't' and r.album_id is not nul
   and exists (select 1 from releases al where al.item_type = 'a' and al.item_id = r.album_id))`;
 
 /** Upcoming stays bounded. Released discographies of followed Pages have no age or row cutoff (ADR-0030). */
-export async function listUpcomingReleases(db: SQLiteDatabase, now: Date): Promise<readonly UpcomingReleaseRow[]> {
+export async function listUpcomingReleases(db: SQLiteDatabase, now: Date, include: readonly string[] = []): Promise<readonly UpcomingReleaseRow[]> {
   const eligible = `select ${UPCOMING_COLUMNS}
     from releases r
     join pages p on p.band_id = r.band_id
     where ${REACHED_BY_FOLLOW_OR_STORY}
       and not ${TRACK_OF_HELD_ALBUM}`;
   const ahead = aheadFrom(now).toISOString();
+  const extra = noticeShelf(eligible, ahead, include);
   const rows = await db.getAllAsync<UpcomingRecord>(
     `with released as (
        ${eligible}
@@ -416,9 +418,9 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date): Promi
        order by r.release_date asc, r.item_type asc, r.item_id asc
        limit ?
      )
-     select * from released union all select * from (select * from upcoming union select * from bought)
+     select * from released union all select * from (select * from upcoming union select * from bought ${extra.sql})
      order by release_date asc, item_type asc, item_id asc`,
-    [ahead, handoffFloor(now).toISOString(), ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES],
+    [ahead, handoffFloor(now).toISOString(), ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES, ...extra.params],
   );
   return rows.flatMap((row) => {
     const release = toUpcomingRow(row);
@@ -522,8 +524,8 @@ function newReleasesScope(listed: readonly ItemPair[]): StoryScope {
  * The New releases view in one read: `/api/upcoming` split at today's GMT day, the new-release Feed Items (everything,
  * anchor sort) filed into weeks with their buyers, the Releases followed Fans bought, and the Drops.
  */
-export async function readNewReleases(db: SQLiteDatabase, options: { readonly now: Date }): Promise<NewReleasesView> {
-  const upcoming = await listUpcomingReleases(db, options.now);
+export async function readNewReleases(db: SQLiteDatabase, options: { readonly now: Date; readonly include?: readonly string[] }): Promise<NewReleasesView> {
+  const upcoming = await listUpcomingReleases(db, options.now, options.include);
   const drops = await listDrops(db);
   const listed = [...upcoming, ...drops.map((drop) => drop.release)].map((release): ItemPair => [release.itemType, release.itemId]);
   const stories = await loadStoryRows(db, await reachedByWalk(db, newReleasesScope(listed)));
