@@ -529,11 +529,11 @@ export const copy = {
   /** The first screen, the whole app until a sign-in or the Demo. */
   welcome: {
     mark: 'wavfeed',
-    title: 'Your Bandcamp feed, release by release',
-    sub: 'Preview new music from pages you follow and see what people you follow bought.',
+    title: 'Discover new music from pages you follow',
+    sub: 'Preview releases from your Bandcamp feed and see what people you follow bought.',
     account: 'Use your Bandcamp account',
     email: 'Confirm by email if asked',
-    confirm: 'Bandcamp may ask on a new device or network, even on mobile data. Open the link, then return to wavfeed.',
+    confirm: 'Bandcamp may ask on a new device or network. Open the link, then return to wavfeed.',
     history: 'Watch your feed fill in',
     progress: 'Check the top of Feed for progress. You can listen while your history loads.',
     signIn: 'Sign in to Bandcamp',
