@@ -18,6 +18,7 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
 import { feedRead } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
+import { Invitation } from '@/notifications/ui/Invitation';
 import { useLiveQuery } from '@/state/appState';
 import { useRefresh } from '@/state/refresh';
 import { readCurated } from '@/store/queries';
@@ -56,6 +57,7 @@ export default function Feed() {
       refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     >
       <ScreenHeader />
+      <Invitation ready={loaded} />
       {curated !== null && !empty ? (
         <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 4 }}>
           {curated.newFromPages.length > 0 ? (

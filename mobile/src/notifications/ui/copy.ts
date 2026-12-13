@@ -1,6 +1,10 @@
 /** Setup and the matching Settings controls (ADR-0031). */
 export const words = {
   title: 'Notifications',
+  invitation: 'New release alerts',
+  invitationDetail: 'Get a weekly digest or pick artists and labels for individual alerts.',
+  invitationAction: 'Choose notifications',
+  dismissInvitation: 'Dismiss new release alerts suggestion',
   wishlistCount: (count: number) => `${count} on your wishlist`,
   intro: 'Choose when you’d like to hear about new music. You can change this in Settings.',
   enable: 'Enable notifications',
