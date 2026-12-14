@@ -19,12 +19,13 @@ export function rowWindow(keys: readonly string[], metrics: Metrics, y: number, 
   const total = last ? last.offset + last.length : 0;
   const top = Math.min(Math.max(0, y), Math.max(0, total - height));
   const indices = new Set<number>();
+  const buffer = Math.round(height * 0.5);
   // Binary search by measured position, including the row straddling the upper edge.
   let start = 0;
   let end = keys.length;
   while (start < end) {
     const mid = (start + end) >>> 1;
-    if (offset(mid + 1) <= top - height) start = mid + 1;
+    if (offset(mid + 1) <= top - buffer) start = mid + 1;
     else end = mid;
   }
   if (keys.length) indices.add(0);
@@ -35,24 +36,32 @@ export function rowWindow(keys: readonly string[], metrics: Metrics, y: number, 
       break;
     }
   }
-  for (let i = start; i < keys.length && offset(i) < top + 2 * height; i++) indices.add(i);
+  for (let i = start; i < keys.length && offset(i) < top + height + buffer; i++) indices.add(i);
 
   const incoming = new Set(Array.from(indices, i => keys[i]));
   const slots = new Map<string, number>();
-  const free: number[] = [];
+  const free: Cell[] = [];
   let next = previous?.next ?? 0;
   for (const cell of previous?.cells ?? []) {
     if (cell.slot === undefined) continue;
     if (incoming.has(cell.key)) slots.set(cell.key, cell.slot);
-    else if (previous?.keys === keys && !touched?.has(cell.slot)) free.push(cell.slot);
+    else if (previous?.keys === keys && !touched?.has(cell.slot)) free.push(cell);
   }
   const cells: Cell[] = [];
   for (const index of indices) {
     const key = keys[index];
     if (key === undefined) continue;
     const row = /^(item|bought|upcoming|drop):/.test(key);
-    const slot = row ? slots.get(key) ?? free.pop() ?? next++ : undefined;
+    const slot = row ? slots.get(key) ?? free.pop()?.slot ?? next++ : undefined;
     cells.push({ index, key, slot, top: offset(index), sticky: key.startsWith('week:') });
+  }
+  // Keep up to 4 leftover pool slots mounted at their real offsets so week headings never churn slots.
+  const keep = Math.min(free.length, 4);
+  for (let i = 0; i < keep; i++) {
+    const spare = free[i];
+    if (spare !== undefined && spare.index < keys.length && keys[spare.index] === spare.key) {
+      cells.push({ index: spare.index, key: spare.key, slot: spare.slot, top: offset(spare.index), sticky: false });
+    }
   }
   // Keep the native children in slot order so a scroll moves frames without detaching views.
   cells.sort((a, b) => (a.slot ?? -1) - (b.slot ?? -1));

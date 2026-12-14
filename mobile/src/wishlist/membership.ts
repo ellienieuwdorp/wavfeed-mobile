@@ -29,7 +29,7 @@ type Store = {
   generation: number;
   retired: boolean;
   readonly lifetime: WishlistLifetime;
-  readonly listeners: Set<() => void>;
+  readonly keyListeners: Map<string, Set<() => void>>;
   readonly local: Set<Promise<boolean>>;
 };
 
@@ -38,10 +38,10 @@ export type KeyMembership = 'unknown' | 'on' | 'off';
 
 const stores = new WeakMap<SQLiteDatabase, Store>();
 
-function fresh(listeners = new Set<() => void>()): Store {
+function fresh(keyListeners = new Map<string, Set<() => void>>()): Store {
   const store: Store = {
     held: null, inflight: null, intents: new Map(), generation: 0, retired: false,
-    listeners, local: new Set(),
+    keyListeners, local: new Set(),
     lifetime: {
       active: () => !store.retired,
       runLocal(work) {
@@ -90,7 +90,7 @@ export async function retireWishlist(db: SQLiteDatabase): Promise<void> {
 export function beginWishlist(db: SQLiteDatabase): void {
   const old = storeOf(db);
   if (!old.retired) return;
-  const store = fresh(old.listeners);
+  const store = fresh(old.keyListeners);
   stores.set(db, store);
   notify(store);
 }
@@ -99,18 +99,42 @@ export function keyOf(itemType: ItemType, itemId: string): string {
   return `${itemType}:${itemId}`;
 }
 
-function notify(store: Store) {
-  for (const listener of store.listeners) listener();
+function notify(store: Store, keys?: Iterable<string>) {
+  if (keys === undefined) {
+    for (const set of store.keyListeners.values()) for (const listener of set) listener();
+    return;
+  }
+  for (const key of keys) {
+    const set = store.keyListeners.get(key);
+    if (set) for (const listener of set) listener();
+  }
 }
 
-export function subscribe(db: SQLiteDatabase, listener: () => void): () => void {
-  const { listeners } = storeOf(db);
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+/** Subscribes only to membership changes affecting `key`, keeping unrelated rows quiet during sync and presses. */
+export function subscribeKey(db: SQLiteDatabase, key: string, listener: () => void): () => void {
+  const { keyListeners } = storeOf(db);
+  let set = keyListeners.get(key);
+  if (set === undefined) {
+    set = new Set();
+    keyListeners.set(key, set);
+  }
+  set.add(listener);
+  return () => {
+    set.delete(listener);
+    if (set.size === 0) keyListeners.delete(key);
+  };
 }
 
 function covers(at: { readonly version: number } | null, version: number): boolean {
   return at !== null && at.version >= version;
+}
+
+/** Keys present in one set and absent in the other, empty when both sets match. */
+function diffKeys(before: ReadonlySet<string>, after: ReadonlySet<string>): string[] {
+  const changed: string[] = [];
+  for (const key of before) if (!after.has(key)) changed.push(key);
+  for (const key of after) if (!before.has(key)) changed.push(key);
+  return changed;
 }
 
 /** Reads the set for `version` unless it is held or already being read; the in-flight version is set before the await. */
@@ -127,7 +151,19 @@ export function loadMembership(db: SQLiteDatabase, version: number): void {
     (answer) => {
       land();
       if (store.retired || started !== store.generation || covers(store.held, version)) return;
-      store.held = { version, keys: new Set(answer.items.map((item) => keyOf(item.itemType, item.itemId))) };
+      const previous = store.held;
+      const next = new Set(answer.items.map((item) => keyOf(item.itemType, item.itemId)));
+      if (previous !== null) {
+        const changed = diffKeys(previous.keys, next);
+        if (changed.length === 0) {
+          store.held = { version, keys: previous.keys };
+          return;
+        }
+        store.held = { version, keys: next };
+        notify(store, changed);
+        return;
+      }
+      store.held = { version, keys: next };
       notify(store);
     },
     land,
@@ -157,7 +193,7 @@ export function patchMembership(db: SQLiteDatabase, key: string, on: boolean) {
   else keys.delete(key);
   store.generation += 1;
   store.held = { ...store.held, keys };
-  notify(store);
+  notify(store, [key]);
 }
 
 /** The membership the item's last press asked for, null while no exchange for it travels. */
@@ -172,5 +208,5 @@ export function setIntent(db: SQLiteDatabase, key: string, on: boolean | null) {
   if (on === null) next.delete(key);
   else next.set(key, on);
   store.intents = next;
-  notify(store);
+  notify(store, [key]);
 }

@@ -52,3 +52,11 @@ test('overlap keeps identity, untouched slots recycle and an active press never 
   assert.equal(rows(filtered).length, 3);
   assert.ok(rows(filtered).every(a => !rows(next).some(b => a.slot === b.slot)));
 });
+
+test('scrolling across week boundaries retains spare slots instead of allocating fresh ones', () => {
+  const metrics = rowMetrics(68);
+  let view = rowWindow(keys, metrics, 4000, 800);
+  const peak = view.next;
+  for (let y = 4200; y <= 12_000; y += 220) view = rowWindow(keys, metrics, y, 800, view);
+  assert.equal(view.next, peak);
+});

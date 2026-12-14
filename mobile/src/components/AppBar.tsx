@@ -158,7 +158,10 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
     return positive(Animated.subtract(extension, positive(Animated.add(scroll, ios ? top : 0))));
   }, [extension, scroll, top]);
   const pull = usePullWave(refresh);
-  const frame = { wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole };
+  const frame = useMemo(
+    () => ({ wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole }),
+    [pull.wrap, pull.onScroll, pull.bounces, extension, tab, status, count, subtitle, scroll, whole],
+  );
   return (
     <FrameContext value={frame}>
       <View style={{ flex: 1 }}>

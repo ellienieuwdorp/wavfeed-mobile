@@ -22,9 +22,9 @@ export type RawDocumentInput = {
   readonly fetchedAt: string;
 };
 
-type RawDocumentRow = { id: number; observation_id: number; endpoint: string; payload: string; fetched_at: string };
+export type RawDocumentRow = { id: number; observation_id: number; endpoint: string; payload: string; fetched_at: string };
 
-function toRawDocument(row: RawDocumentRow): RawDocument {
+export function toRawDocument(row: RawDocumentRow): RawDocument {
   return { id: row.id, observationId: row.observation_id, endpoint: row.endpoint, payload: JSON.parse(row.payload) as unknown, fetchedAt: row.fetched_at };
 }
 
@@ -91,16 +91,20 @@ const PAST_CURSOR = `from raw_document_observations o
      left join projection_observation_progress p on p.endpoint = o.endpoint
      where o.id > coalesce(p.last_observation_id, 0)`;
 
-/** The next observations past each endpoint's cursor, in admission order across endpoints. */
-export async function listForProjection(db: SQLiteDatabase, limit: number): Promise<readonly RawDocument[]> {
-  const rows = await db.getAllAsync<RawDocumentRow>(
+/** The next unparsed observations past each endpoint's cursor, so folds can parse payloads one at a time. */
+export function listRawForProjection(db: SQLiteDatabase, limit: number): Promise<RawDocumentRow[]> {
+  return db.getAllAsync<RawDocumentRow>(
     `select r.id, o.id as observation_id, r.endpoint, r.payload, o.fetched_at
      ${PAST_CURSOR}
      order by o.id
      limit ?`,
     [limit],
   );
-  return rows.map(toRawDocument);
+}
+
+/** The next observations past each endpoint's cursor, in admission order across endpoints. */
+export async function listForProjection(db: SQLiteDatabase, limit: number): Promise<readonly RawDocument[]> {
+  return (await listRawForProjection(db, limit)).map(toRawDocument);
 }
 
 /** How many observations wait past the cursors and are held, for a replay's progress. */

@@ -24,7 +24,7 @@ import { useSharing } from '@/tally/Sharing';
 
 import { wishlistCopy } from './copy';
 import { exchange, type PressFailure, type Sent, type WishlistTarget } from './exchange';
-import { keyOf, shownOf, subscribe, wishlistLifetime } from './membership';
+import { keyOf, shownOf, subscribeKey, wishlistLifetime } from './membership';
 import { pressItem, type Tell } from './press';
 
 /** What a heart draws: `on` is the Fan's last press while its exchange travels, else what Bandcamp confirmed. */
@@ -37,7 +37,7 @@ export type Membership = { readonly known: false } | { readonly known: true; rea
 export function useMembership(itemType: ItemType, itemId: string): Membership {
   const { db, asked } = useRowState();
   const key = keyOf(itemType, itemId);
-  const listen = useCallback((listener: () => void) => subscribe(db, listener), [db]);
+  const listen = useCallback((listener: () => void) => subscribeKey(db, key, listener), [db, key]);
   const answer = useSyncExternalStore(listen, () => shownOf(db, key));
   if (!asked || answer === 'unknown') return { known: false };
   return { known: true, on: answer === 'on' };

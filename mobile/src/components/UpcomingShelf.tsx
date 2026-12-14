@@ -108,7 +108,7 @@ function sameCard(a: ShelfCard, b: ShelfCard): boolean {
 
 const Gap = () => <View style={{ width: GAP }} />;
 
-export function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
+export const UpcomingShelf = memo(function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
   const { type } = useTokens();
   const list = useMemo(() => keyedRows(cards, ({ item }) => <Card card={item} />), [cards]);
   // The tab's own stack: the app's router would push a second set of tabs over an open Filters sheet.
@@ -130,4 +130,4 @@ export function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
       </CaptionLevel>
     </View>
   );
-}
+});

@@ -12,6 +12,7 @@ import { compile } from '../../test/compile';
 import * as copy from '@/copy';
 import { UPCOMING_MAX_RELEASES } from '@/domain/upcoming';
 import * as selection from '@/notifications/visit/selection';
+import * as historyIdle from '@/lib/historyIdle';
 import * as listeners from '@/lib/listeners';
 import * as weekSections from '@/lib/weekSections';
 import * as newReleases from '@/domain/newReleases';
@@ -58,10 +59,11 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const screenSlots: Slot[] = [];
   const providerSlots: Slot[] = [];
   let slots = screenSlots;
-  const context = Symbol('AppStateProvider');
+  const contexts = new Map<symbol, unknown>();
   let detail: GatherState = EMPTY_GATHER_STATE;
   let rowValue: unknown;
   let contextValue: AppState | null = null;
+  let storeVersion = 0;
   let focused = true;
   let filtersOpen = false;
   let settled = true;
@@ -73,15 +75,13 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const slot = () => slots[cursor++] ?? (slots[cursor - 1] = {});
   const changes = (before: readonly unknown[] | undefined, next: readonly unknown[]) => before === undefined || before.length !== next.length || next.some((value, i) => !Object.is(value, before[i]));
   const hooks = {
-    createContext: () => context,
-    useContext: () => provider ? contextValue : ({ db, version: 0 }),
+    createContext: (initial: unknown) => { const key = Symbol('ctx'); contexts.set(key, initial); return key; },
+    useContext: (key: symbol) => typeof contexts.get(key) === 'number' ? (provider ? storeVersion : 0) : (provider ? contextValue : ({ db })),
+    startTransition: (fn: () => void) => fn(),
     useState: (initial: unknown) => {
       const at = slot();
       if (!('value' in at)) at.value = typeof initial === 'function' ? initial() : initial;
-      return [at.value, (next: unknown) => {
-        const value = typeof next === 'function' ? next(at.value) : next;
-        if (!Object.is(value, at.value)) { at.value = value; dirty = true; }
-      }];
+      return [at.value, (next: unknown) => { const v = typeof next === 'function' ? next(at.value) : next; if (!Object.is(v, at.value)) { at.value = v; dirty = true; } }];
     },
     useMemo: (fn: () => unknown, deps: readonly unknown[]) => {
       const at = slot();
@@ -101,15 +101,12 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       at.cleanup ??= subscribe(() => { dirty = true; });
       return read();
     },
-    useEffectEvent: (fn: (...args: unknown[]) => unknown) => {
-      const at = slot();
-      at.value = fn;
-      return (...args: unknown[]) => (at.value as typeof fn)(...args);
-    },
+    useEffectEvent: (fn: (...args: unknown[]) => unknown) => { const at = slot(); at.value = fn; return (...args: unknown[]) => (at.value as typeof fn)(...args); },
   };
-  const element = (type: unknown, props: Element['props'] & { value?: AppState | GatherState | { standing: string } }) => {
-    if (type === context && props.value) {
-      if ('version' in props.value) contextValue = props.value;
+  const element = (type: unknown, props: Element['props'] & { value?: AppState | GatherState | { standing: string } | number }) => {
+    if (typeof type === 'symbol' && contexts.has(type) && props.value !== undefined) {
+      if (typeof props.value === 'number') storeVersion = props.value;
+      else if ('putRawFoldLater' in props.value) contextValue = props.value;
       else if ('storiesSoFar' in props.value) detail = props.value;
       else rowValue = props.value;
     }
@@ -118,7 +115,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const jsx = { jsx: element, jsxs: element };
   const state = load('./appState.tsx', {
     react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useIsFocused: () => focused },
-    '@/components/Failed': {}, '@/components/Replaying': {},
+    '@/components/Failed': {}, '@/components/Replaying': {}, '@/lib/historyIdle': historyIdle,
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
     '@/tally/errors': { reportCode: () => assert.fail('query failed') },
     '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './historyReads': historyReads, './land': land,
@@ -194,6 +191,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     },
     rows: () => rowValue,
     detail: () => detail,
+    version: () => storeVersion,
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
     launch(path: string, gone: boolean) { route = path; settled = gone; dirty = true; },
@@ -271,10 +269,10 @@ test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesce
   assert.equal((await at.app().putRaw(first)).deduped, false);
   assert.equal((await db.getFirstAsync<{ n: number }>('select num_tracks as n from releases where item_id = ?', [PREORDER_ITEM_ID]))?.n, 5);
   assert.equal(badgeOf(await at.read()), '1/5', 'the preview fold must reach the mounted Upcoming query without a gather');
-  const version = at.app().version;
+  const version = at.version();
   assert.equal((await at.app().putRaw({ ...first, fetchedAt: new Date(Date.now() + 1).toISOString() })).deduped, true);
   await at.read();
-  assert.equal(at.app().version, version, 'an identical page does not invalidate the view');
+  assert.equal(at.version(), version, 'an identical page does not invalidate the view');
   await at.app().putRaw(previewPage(2));
   await at.app().putRaw(previewPage(3));
   assert.equal(badgeOf(await at.read()), '1/5', 'rapid pages share the existing trailing invalidation');
@@ -282,7 +280,7 @@ test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesce
   assert.equal(badgeOf(await at.read()), '1/5');
   t.mock.timers.tick(1);
   assert.equal(badgeOf(await at.read()), '3/5');
-  assert.equal(at.app().version, version + 1, 'both admitted pages share one version move');
+  assert.equal(at.version(), version + 1, 'both admitted pages share one version move');
   at.focus(false);
   await at.read();
   await at.app().putRaw(previewPage(4));
@@ -292,10 +290,10 @@ test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesce
   assert.equal(badgeOf(await at.read()), '3/5');
   t.mock.timers.tick(1);
   assert.equal(badgeOf(await at.read()), '4/5', 'the settled hidden screen follows the successful preview fold');
-  const after = at.app().version;
+  const after = at.version();
   await at.app().putRaw({ endpoint: CRUMBS_PAGE_ENDPOINT, payload: { url: PREORDER_URL, status: 200, bytes: 50 }, fetchedAt: new Date().toISOString() });
   await at.read();
-  assert.equal(at.app().version, after, 'a crumb extract projects no visible Release facts');
+  assert.equal(at.version(), after, 'a crumb extract projects no visible Release facts');
 });
 
 test('open Filters follows new batches even while the list behind it lacks focus', async (t) => {
@@ -317,12 +315,12 @@ test('open Filters follows new batches even while the list behind it lacks focus
 test('a preview page whose fold fails keeps the mounted answer and version while retaining its Raw Document', async (t) => {
   const { db, at } = await mountedUpcoming(t);
   assert.equal(badgeOf(await at.read()), null);
-  const version = at.app().version;
+  const version = at.version();
   await db.execAsync("create trigger full before update on releases begin select raise(abort, 'database or disk is full'); end");
   await assert.rejects(at.app().putRaw(previewPage(1)), /database or disk is full/);
   t.mock.timers.tick(12_000);
   const answer = await at.read();
-  assert.equal(at.app().version, version);
+  assert.equal(at.version(), version);
   assert.equal(badgeOf(answer), null);
   assert.equal((await countForProjection(db)).waiting, 1, 'the failed fold retains the committed observation');
 });

@@ -13,7 +13,7 @@ import { Animated, Pressable, StyleSheet, Text, View, type Insets, type StylePro
 
 import { copy } from '@/copy';
 import { hueFor, releaseArtUrl } from '@/lib/format';
-import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotion, useReduceMotion } from '@/player/motion';
+import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotionFor, useReduceMotion } from '@/player/motion';
 import { ON_ART, PLAY_PRESS_DELAY_MS } from '@/theme/tokens';
 
 import { Artwork } from './Artwork';
@@ -58,6 +58,9 @@ type Props = {
   hitSlop?: Insets | number;
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
+  /** Optional transport state and reduce-motion flag already read by an enclosing row. */
+  state?: ArtState;
+  reduced?: boolean;
 };
 
 /**
@@ -103,13 +106,12 @@ export function useArtState(release: RowRelease): ArtState {
   return { live, pause: live && pause, watch: live ? <PauseWatch onPause={setPause} /> : null };
 }
 
-export function PlayArt({ release, size, radius, onLongPress, from, named, spoken, badge = null, day = null, faces = null, hitSlop, style, children }: Props) {
+function PlayArtBody({ release, size, radius, onLongPress, from, named, spoken, badge = null, day = null, faces = null, hitSlop, style, children, state, reduced }: Props & { state: ArtState; reduced: boolean }) {
   const play = usePlay();
-  const { live, pause, watch } = useArtState(release);
+  const { live, pause, watch } = state;
   const actions = useSpokenActions();
-  const { progress, onPressIn, onPressOut } = usePressMotion();
+  const { progress, onPressIn, onPressOut } = usePressMotionFor(reduced);
   const body = useContext(BodyPress);
-  const reduced = useReduceMotion();
   const { lift, shade } = useMemo(() => {
     const held = body ? Animated.add(progress, body) : progress;
     return {
@@ -146,4 +148,17 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
       {children}
     </Pressable>
   );
+}
+
+function StandalonePlayArt(props: Props) {
+  const state = useArtState(props.release);
+  const reduced = useReduceMotion();
+  return <PlayArtBody {...props} state={state} reduced={reduced} />;
+}
+
+export function PlayArt(props: Props) {
+  if (props.state !== undefined && props.reduced !== undefined) {
+    return <PlayArtBody {...props} state={props.state} reduced={props.reduced} />;
+  }
+  return <StandalonePlayArt {...props} />;
 }

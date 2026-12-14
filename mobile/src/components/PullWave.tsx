@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { scrollingHistory } from '@/lib/historyIdle';
 import { useReduceMotion } from '@/player/motion';
 import type { useRefresh } from '@/state/refresh';
 import { useTokens } from '@/theme/tokens';
@@ -19,8 +20,14 @@ import { BASE, INK_WIDTH, waveform } from './waveform';
 
 const ios = Platform.OS === 'ios';
 const READY = 60;
+const PULL_SURFACE = 168;
 const BACK = { mass: 1, stiffness: 625, damping: 50 };
 const Stroke = Animated.createAnimatedComponent(Path);
+
+function clock(): number {
+  'worklet';
+  return Date.now();
+}
 
 function contract() {
   'worklet';
@@ -48,6 +55,7 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
   const finger = useSharedValue(0);
   const armed = useSharedValue(0);
   const handoff = useSharedValue(0);
+  const noted = useSharedValue(0);
   const visible = useContext(Progress)?.visible;
   useAnimatedReaction(
     () => (visible?.get() ?? 0) > 0,
@@ -57,6 +65,13 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
   );
   const track = (distance: number) => {
     'worklet';
+    if (distance > 0) {
+      const now = clock();
+      if (now - noted.get() >= 100) {
+        noted.set(now);
+        scheduleOnRN(scrollingHistory);
+      }
+    }
     if ((drag.get() >= READY) !== (distance >= READY)) {
       const ready = distance >= READY ? 1 : 0;
       armed.set(reduce ? ready : withSpring(ready, { mass: 1, stiffness: 740, damping: 30 }));
@@ -184,7 +199,7 @@ export function Separator({ pull }: { pull: Pull }) {
   const phase = progress?.phase;
   const level = progress?.level;
   const emphasis = progress?.emphasis;
-  // Only the gesture and its rebound belong to this particular tab.
+  // The shared paths are already live when a native tab becomes visible before focus.
   const curve = useDerivedValue(() => {
     const distance = drag.get();
     const release = reduce ? 0 : handoff.get();
@@ -193,7 +208,7 @@ export function Separator({ pull }: { pull: Pull }) {
     const touch = reduce ? 0.5 : Math.max(0, Math.min(1, finger.get() / width));
     return waveform(
       width, distance, touch, armed.get(), release,
-      active ? fill?.get() ?? 0 : 0, active ? phase.get() : RELEASE_PHASE,
+      fill?.get() ?? 0, active ? phase.get() : RELEASE_PHASE,
       active ? level?.get() ?? 0 : 0, active ? emphasis?.get() ?? 0 : 0,
     );
   });
@@ -205,27 +220,22 @@ export function Separator({ pull }: { pull: Pull }) {
     const busy = 0.38 + 0.22 * Math.max(handoff.get(), emphasis?.get() ?? 0) + 0.15 * strength;
     const strokeOpacity = Math.min(1, idle + active * (busy - idle));
     const strokeWidth = 1.5 + 0.6 * strength + 0.65 * ready;
-    return { d: curve.get(), strokeOpacity, strokeWidth };
+    return { d: curve.get().track, strokeOpacity, strokeWidth };
   });
-  const ink = useAnimatedProps(() => ({ d: curve.get() }));
-  // SVG redraws its whole surface when the path changes. Expand once for a drag,
-  // then keep both strokes inside the header strip throughout the gather.
-  const surface = useAnimatedStyle(() => ({ height: drag.get() > 0 ? height / 2 : BASE * 2 }));
-  const clip = useAnimatedStyle(() => ({
-    width: width * (fill?.get() ?? 0),
-    opacity: visible?.get() ?? 0,
-  }));
+  const ink = useAnimatedProps(() => ({ d: curve.get().ink, strokeOpacity: visible?.get() ?? 0 }));
+  // Both strokes share one Android bitmap. A deep pull gets extra room in steps.
+  const surface = useAnimatedStyle(() => {
+    const distance = drag.get();
+    const needed = Math.ceil((distance + BASE * 2) / PULL_SURFACE) * PULL_SURFACE;
+    return { height: distance > 0 ? Math.min(height, needed) : BASE * 2 };
+  });
   return (
     <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
       style={[{ position: 'absolute', top: -BASE, left: 0, width }, surface]}>
       <Svg width={width} height="100%">
         <Stroke stroke={c.accent} strokeLinecap="round" fill="none" animatedProps={track} />
+        <Stroke stroke={c.accent} strokeWidth={INK_WIDTH} strokeLinecap="round" fill="none" animatedProps={ink} />
       </Svg>
-      <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, overflow: 'hidden' }, clip]}>
-        <Svg width={width} height="100%">
-          <Stroke stroke={c.accent} strokeWidth={INK_WIDTH} strokeLinecap="round" fill="none" animatedProps={ink} />
-        </Svg>
-      </Animated.View>
     </Animated.View>
   );
 }

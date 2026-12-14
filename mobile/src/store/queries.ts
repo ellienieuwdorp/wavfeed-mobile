@@ -179,15 +179,20 @@ function releaseKey(itemType: ItemType, itemId: number): number {
   return itemId * 2 + (itemType === 't' ? 1 : 0);
 }
 
+const EMPTY_TAGS: readonly FeedTag[] = [];
+
 /** The stored feed tags as rows carry them: places left out, each norm name once. */
-function rowTags(json: string): readonly FeedTag[] {
+function rowTags(json: string, cache?: Map<string, readonly FeedTag[]>): readonly FeedTag[] {
+  if (json === '[]') return EMPTY_TAGS;
+  const cached = cache?.get(json);
+  if (cached !== undefined) return cached;
   let parsed: unknown;
   try {
     parsed = JSON.parse(json);
   } catch {
-    return [];
+    return EMPTY_TAGS;
   }
-  if (!Array.isArray(parsed)) return [];
+  if (!Array.isArray(parsed)) return EMPTY_TAGS;
   const seen = new Set<string>();
   const tags: FeedTag[] = [];
   for (const tag of parsed) {
@@ -197,10 +202,11 @@ function rowTags(json: string): readonly FeedTag[] {
     seen.add(normName);
     tags.push({ name, normName });
   }
+  cache?.set(json, tags);
   return tags;
 }
 
-function toReleasePart(row: ReleaseRecord): ReleasePart | null {
+function toReleasePart(row: ReleaseRecord, tagCache?: Map<string, readonly FeedTag[]>): ReleasePart | null {
   const itemType = asItemType(row.item_type);
   if (itemType === null) return null;
   return {
@@ -221,25 +227,39 @@ function toReleasePart(row: ReleaseRecord): ReleasePart | null {
     onReleaseDay: row.on_release_day === 1,
     pageName: row.page_name,
     artistCredit: row.artist_credit,
-    tags: rowTags(row.tags),
+    tags: rowTags(row.tags, tagCache),
   };
 }
 
+type StoryTuple = [number, string, string, string | null, number | null, string, number];
+
 // Expo otherwise constructs every Story object in a single JS callback. Bring
-// across ordered groups from one SQLite snapshot and unpack between input events.
-async function historyStories(db: SQLiteDatabase, sql: string, params: SQLiteBindValue[]) {
+// across compact positional tuples from one SQLite snapshot and unpack between input events.
+async function historyStories(db: SQLiteDatabase, scope: StoryScope, params: SQLiteBindValue[]) {
+  const withClause = scope.with === undefined ? '' : `with ${scope.with}`;
   const groups = await db.getAllAsync<{ batch: string }>(
-    `select json_group_array(json_object(
-       'story_id', story_id, 'story_type', story_type, 'story_date', story_date, 'review_text', review_text,
-       'fan_id', fan_id, 'item_type', item_type, 'item_id', item_id) order by position) as batch
-     from (select *, row_number() over (order by story_date desc, story_id desc) - 1 as position from (${sql}))
+    `${withClause}
+     select json_group_array(json_array(
+       story_id, story_type, story_date, review_text, fan_id, item_type, item_id) order by position) as batch
+     from (
+       select s.id as story_id, s.story_type, s.story_date, s.review_text, s.fan_id, s.item_type, s.item_id,
+              row_number() over (order by s.story_date desc, s.id desc) - 1 as position
+       from stories s
+       where ${scope.where}
+     )
      group by position / 512 order by position / 512`,
     params,
   );
   const stories: StoryRecord[] = [];
   let start = Date.now();
   for (const { batch } of groups) {
-    stories.push(...JSON.parse(batch) as StoryRecord[]);
+    const tuples = JSON.parse(batch) as StoryTuple[];
+    for (const t of tuples) {
+      stories.push({
+        story_id: t[0], story_type: t[1], story_date: t[2], review_text: t[3],
+        fan_id: t[4], item_type: t[5], item_id: t[6],
+      });
+    }
     if (Date.now() - start >= 6) {
       await yieldHistory();
       start = Date.now();
@@ -253,23 +273,36 @@ async function historyStories(db: SQLiteDatabase, sql: string, params: SQLiteBin
  * Release and Fan crosses once, however many Stories share it: the wide join repeated every Release column per Story.
  * Only the diagnostic listing supplies a limit; a view needs every selected Release's Stories before folding.
  */
-async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: number): Promise<readonly FeedStoryRow[]> {
+async function loadStoryRows(
+  db: SQLiteDatabase,
+  scope: StoryScope,
+  limit?: number,
+  tagCache?: Map<string, readonly FeedTag[]>,
+): Promise<readonly FeedStoryRow[]> {
   const params = limit === undefined ? [...scope.params] : [...scope.params, limit];
-  const sql = `${scope.with === undefined ? '' : `with ${scope.with}`}
-     select s.id as story_id, s.story_type, s.story_date, s.review_text, s.fan_id, s.item_type, s.item_id
-     from stories s
-     where ${scope.where}
-     order by s.story_date desc, s.id desc
-     ${limit === undefined ? '' : 'limit ?'}`;
-  const stories = scope.onAlbums
-    ? await historyStories(db, sql, params)
-    : await db.getAllAsync<StoryRecord>(sql, params);
+  const stories = scope.onAlbums && limit === undefined
+    ? await historyStories(db, scope, params)
+    : await db.getAllAsync<StoryRecord>(
+      `${scope.with === undefined ? '' : `with ${scope.with}`}
+       select s.id as story_id, s.story_type, s.story_date, s.review_text, s.fan_id, s.item_type, s.item_id
+       from stories s
+       where ${scope.where}
+       order by s.story_date desc, s.id desc
+       ${limit === undefined ? '' : 'limit ?'}`,
+      params,
+    );
+  const history = !!scope.onAlbums;
+  if (history && historyDelay()) await yieldHistory();
   const moved = scope.onAlbums ? await earlyTrackAlbums(db) : new Map<number, ItemPair>();
   const items = new Map<number, ItemPair>();
   const fanIds = new Set<number>();
+  let start = Date.now();
   let processed = 0;
   for (const story of stories) {
-    if (++processed % 2048 === 0) await yieldHistory(!!scope.onAlbums);
+    if (++processed % 256 === 0 && Date.now() - start >= 6) {
+      await yieldHistory(history);
+      start = Date.now();
+    }
     const album = moved.get(story.story_id);
     if (album) [story.item_type, story.item_id] = album;
     const itemType = asItemType(story.item_type);
@@ -282,7 +315,7 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
   const releases = new Map<number, ReleasePart>();
   const keys = [...items.values()];
   for (let offset = 0; offset < keys.length; offset += 512) {
-    if (scope.onAlbums && historyDelay()) await yieldHistory();
+    if (history && historyDelay()) await yieldHistory();
     const releaseRows = await db.getAllAsync<ReleaseRecord>(
       `select r.item_type, r.item_id, r.band_id, r.title, r.url, r.art_id, r.release_date, r.label,
               r.featured_track_id, r.featured_track_title, r.featured_track_duration, r.num_streamable_tracks, r.num_tracks,
@@ -292,11 +325,17 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
        join pages p on p.band_id = r.band_id`,
       [JSON.stringify(keys.slice(offset, offset + 512))],
     );
+    start = Date.now();
     for (const row of releaseRows) {
-      const part = toReleasePart(row);
+      if (++processed % 128 === 0 && Date.now() - start >= 6) {
+        await yieldHistory(history);
+        start = Date.now();
+      }
+      const part = toReleasePart(row, tagCache);
       if (part !== null) releases.set(releaseKey(part.itemType, part.itemId), part);
     }
   }
+  if (history && historyDelay()) await yieldHistory();
   const fanRows = await db.getAllAsync<FanRecord>(
     'select fan_id, username, name, image_id from fans where fan_id in (select value from json_each(?))',
     [JSON.stringify([...fanIds])],
@@ -304,8 +343,12 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
   const fans = new Map(fanRows.map((fan) => [fan.fan_id, fan]));
 
   const rows: FeedStoryRow[] = [];
+  start = Date.now();
   for (const story of stories) {
-    if (++processed % 1024 === 0) await yieldHistory(!!scope.onAlbums);
+    if (++processed % 256 === 0 && Date.now() - start >= 6) {
+      await yieldHistory(history);
+      start = Date.now();
+    }
     const storyType = asStoryType(story.story_type);
     const itemType = asItemType(story.item_type);
     // No Release or Page held leaves the Story out, as the inner join did; a rebuild between the reads does the same.
@@ -375,7 +418,7 @@ const UPCOMING_COLUMNS = `r.item_type, r.item_id, r.band_id, r.title, r.url, r.a
   r.featured_track_id, r.featured_track_title, r.featured_track_duration, r.num_streamable_tracks, r.num_tracks,
   p.name as page_name, r.artist_credit, r.tags`;
 
-function toUpcomingRow(row: UpcomingRecord): UpcomingReleaseRow | null {
+function toUpcomingRow(row: UpcomingRecord, tagCache?: Map<string, readonly FeedTag[]>): UpcomingReleaseRow | null {
   const itemType = asItemType(row.item_type);
   const releaseDate = asDate(row.release_date);
   if (itemType === null || releaseDate === null) return null;
@@ -396,7 +439,7 @@ function toUpcomingRow(row: UpcomingRecord): UpcomingReleaseRow | null {
     numTracks: row.num_tracks,
     pageName: row.page_name,
     artistCredit: row.artist_credit,
-    tags: rowTags(row.tags),
+    tags: rowTags(row.tags, tagCache),
   };
 }
 
@@ -424,7 +467,13 @@ export const TRACK_OF_HELD_ALBUM = `(r.item_type = 't' and r.album_id is not nul
   and exists (select 1 from releases al where al.item_type = 'a' and al.item_id = r.album_id))`;
 
 /** Upcoming stays bounded. Released discographies of followed Pages have no age or row cutoff (ADR-0030). */
-export async function listUpcomingReleases(db: SQLiteDatabase, now: Date, include: readonly string[] = []): Promise<readonly UpcomingReleaseRow[]> {
+export async function listUpcomingReleases(
+  db: SQLiteDatabase,
+  now: Date,
+  include: readonly string[] = [],
+  paceHistory = false,
+  tagCache?: Map<string, readonly FeedTag[]>,
+): Promise<readonly UpcomingReleaseRow[]> {
   const eligible = `select ${UPCOMING_COLUMNS}
     from releases r
     join pages p on p.band_id = r.band_id
@@ -454,9 +503,13 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date, includ
   );
   const releases: UpcomingReleaseRow[] = [];
   let processed = 0;
+  let start = Date.now();
   for (const row of rows) {
-    if (++processed % 512 === 0) await yieldHistory(false);
-    const release = toUpcomingRow(row);
+    if (++processed % 128 === 0 && Date.now() - start >= 6) {
+      await yieldHistory(paceHistory);
+      start = Date.now();
+    }
+    const release = toUpcomingRow(row, tagCache);
     if (release !== null) releases.push(release);
   }
   return releases;
@@ -540,16 +593,21 @@ export async function readOverview(db: SQLiteDatabase): Promise<OverviewView> {
  * Stories count on, with those Stories, which `onAlbums` moves onto them.
  */
 function newReleasesScope(listed: readonly ItemPair[]): StoryScope {
-  const items = storiesOfItems(listed);
   return {
-    where: `(s.item_type, s.item_id) in (select n.item_type, n.item_id from stories n where n.story_type = 'new_release')
-      or ${items.where}
-      or (s.item_type, s.item_id) in (select b.item_type, b.item_id from ${NAMED_PURCHASES}
-        and exists (select 1 from releases r where r.item_type = b.item_type and r.item_id = b.item_id and r.release_date is not null))
-      or s.id in (select id from early_track_stories)
-      or (s.item_type = 'a' and s.item_id in (select e.album_id from early_track_stories e))`,
-    params: items.params,
-    with: EARLY_TRACK_STORIES,
+    where: `(s.item_type, s.item_id) in (select item_type, item_id from wanted_items)
+      or s.id in (select id from early_track_stories)`,
+    params: [JSON.stringify(listed)],
+    with: `${EARLY_TRACK_STORIES},
+      wanted_items(item_type, item_id) as (
+        select n.item_type, n.item_id from stories n where n.story_type = 'new_release'
+        union
+        select json_extract(value, '$[0]'), json_extract(value, '$[1]') from json_each(?)
+        union
+        select b.item_type, b.item_id from ${NAMED_PURCHASES}
+          and exists (select 1 from releases r where r.item_type = b.item_type and r.item_id = b.item_id and r.release_date is not null)
+        union
+        select 'a', e.album_id from early_track_stories e
+      )`,
     onAlbums: true,
   };
 }
@@ -559,10 +617,12 @@ function newReleasesScope(listed: readonly ItemPair[]): StoryScope {
  * anchor sort) filed into weeks with their buyers, the Releases followed Fans bought, and the Drops.
  */
 export async function readNewReleases(db: SQLiteDatabase, options: { readonly now: Date; readonly include?: readonly string[] }): Promise<NewReleasesView> {
-  const upcoming = await listUpcomingReleases(db, options.now, options.include);
+  const tagCache = new Map<string, readonly FeedTag[]>();
+  const upcoming = await listUpcomingReleases(db, options.now, options.include, true, tagCache);
+  if (historyDelay()) await yieldHistory();
   const drops = await listDrops(db);
   const listed = [...upcoming, ...drops.map((drop) => drop.release)].map((release): ItemPair => [release.itemType, release.itemId]);
-  const stories = await loadStoryRows(db, await reachedByWalk(db, newReleasesScope(listed)));
+  const stories = await loadStoryRows(db, await reachedByWalk(db, newReleasesScope(listed)), undefined, tagCache);
   const input = { stories, upcoming, drops, now: options.now };
   if (stories.length + upcoming.length + drops.length < 512) return newReleasesOf(input);
   // A full history can occupy several frames. Give queued presses a turn between chunks,

@@ -7,6 +7,7 @@ export function historyReads(read: () => Promise<void>) {
   let reading = false;
   let pending = false;
   let next = 0;
+  let extra = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   function request() {
@@ -15,7 +16,7 @@ export function historyReads(read: () => Promise<void>) {
       pending = true;
       return;
     }
-    const wait = Math.max(next - Date.now(), next ? historyDelay() : 0);
+    const wait = Math.max(next - Date.now(), next ? historyDelay(extra) : 0);
     if (wait <= 0) run();
     else timer = setTimeout(() => {
       timer = null;
@@ -31,7 +32,11 @@ export function historyReads(read: () => Promise<void>) {
     void read().finally(() => {
       reading = false;
       const end = Date.now();
-      next = end + Math.max(0, Math.min(4000, end - start));
+      const cost = Math.max(0, end - start);
+      next = end + Math.min(4000, cost);
+      // A large SQLite result can land during the next flick. Give expensive
+      // rereads more room between gestures without holding up a first visit.
+      extra = Math.min(800, cost);
       if (pending) request();
     });
   }

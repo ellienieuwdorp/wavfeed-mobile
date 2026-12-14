@@ -294,6 +294,10 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
     };
   });
   const [StickyHeaderComponent] = useState(() => stuckIn(bands, pushed));
-  const stickyHeaderIndices = useMemo(() => items.flatMap((item, at) => (item.kind === 'week' ? [at] : [])), [items]);
+  const stickyHeaderIndices = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < items.length; i++) if (items[i]?.kind === 'week') out.push(i);
+    return out;
+  }, [items]);
   return { bands: { stickyHeaderIndices, StickyHeaderComponent }, fill: glassBar && pushed ? <PushedFill bands={bands} /> : null };
 }

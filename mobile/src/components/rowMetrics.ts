@@ -27,8 +27,8 @@ export function rowMetrics(minHeight: number) {
         size.row = height;
       } else {
         const previous = heights.get(key) ?? size[which];
+        if (Math.abs(height - previous) < 0.5) return false;
         heights.set(key, height);
-        if (previous === height) return false;
       }
       offsets = [0];
       return true;

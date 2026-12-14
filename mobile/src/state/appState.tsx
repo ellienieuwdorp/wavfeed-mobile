@@ -7,12 +7,13 @@
  */
 import { useIsFocused } from 'expo-router';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, startTransition, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import type { BandcampSession } from '@/bandcamp/session';
 import type { BandcampDocument } from '@/bandcamp/wire';
 import { StoreFailed } from '@/components/Failed';
 import { Replaying } from '@/components/Replaying';
+import { historyDelay, yieldHistory } from '@/lib/historyIdle';
 import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import type { GatherReason } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
@@ -56,7 +57,6 @@ export type AppState = {
   readonly session: BandcampSession;
   readonly gather: ReturnType<typeof useScreenGather>;
   readonly setGather: (state: GatherState) => void;
-  readonly version: number;
   readonly invalidate: () => void;
   readonly putRaw: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
   readonly putRawFoldLater: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
@@ -65,6 +65,12 @@ export type AppState = {
   /** The sharing provider's `track`, bound while it is mounted; null unbinds. */
   readonly bindTally: (track: TallyTrack | null) => void;
 };
+
+/** Only live queries and notification fact readers follow Projection folds; other consumers stay quiet across sync ticks. */
+const VersionContext = createContext(0);
+export function useStoreVersion(): number {
+  return useContext(VersionContext);
+}
 
 /** A progress tick or an unrelated fold must not wake every menu, swipe and heart on every mounted tab. */
 type RowState = Pick<AppState, 'db' | 'session' | 'putRaw' | 'invalidate'> & {
@@ -192,8 +198,8 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   }, [db, asked, version]);
 
   const value = useMemo(() => db && ({
-    db, session: bandcampSession, gather: screen, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally,
-  }), [db, screen, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally]);
+    db, session: bandcampSession, gather: screen, setGather, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally,
+  }), [db, screen, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally]);
 
   if (failed) {
     const reopen = () => {
@@ -210,7 +216,9 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
   return (
     <AppStateContext value={value}>
-      <DetailContext value={shown}><RowContext value={rows}>{children}</RowContext></DetailContext>
+      <VersionContext value={version}>
+        <DetailContext value={shown}><RowContext value={rows}>{children}</RowContext></DetailContext>
+      </VersionContext>
     </AppStateContext>
   );
 }
@@ -241,7 +249,7 @@ type Live<T> =
   | { readonly status: 'error'; readonly error: unknown };
 
 /**
- * Re-runs `read` whenever the Projection folds and at once when `key` changes; `null` until the first answer. A
+ * Re-runs `read` when `key` changes and, outside key-only mode, on Projection folds; `null` until the first answer. A
  * rejection from a removed store is dropped; any other is reported as `query_failed`, wrapped if not an object, and
  * thrown while drawing unless a newer read replaced it, for the tab's boundary (ARCH-2). `key` is one value so the
  * effect's dependencies stay static for the React Compiler (TECH-12).
@@ -250,10 +258,11 @@ export function useLiveQuery<T>(
   read: (db: SQLiteDatabase) => Promise<T>,
   key: string | number | null = null,
   visibleBehindSheet = false,
-  mode: 'live' | 'history' = 'live',
+  mode: 'live' | 'history' | 'key' = 'live',
 ): T | null {
-  const { db, version: live } = useAppState();
-  const version = useFollowedVersion(live, visibleBehindSheet);
+  const { db } = useAppState();
+  const live = useStoreVersion();
+  const version = useFollowedVersion(mode === 'key' ? 0 : live, visibleBehindSheet);
   const [answer, setAnswer] = useState<Live<T>>({ status: 'loading' });
   const readNow = useEffectEvent(read);
   // A new visit, store or release day bypasses any old history read.
@@ -261,15 +270,25 @@ export function useLiveQuery<T>(
   const history = useRef<ReturnType<typeof historyReads> | null>(null);
   useEffect(() => {
     let alive = true;
+    let hasAnswer = false;
+    const still = () => alive;
     const run = () => readNow(db).then(
-      (value) => {
-        if (alive) setAnswer({ status: 'ok', value });
+      async (value) => {
+        if (!still()) return;
+        if (mode === 'history' && hasAnswer) {
+          if (historyDelay() > 0) await yieldHistory(true);
+          if (!still()) return;
+          startTransition(() => setAnswer({ status: 'ok', value }));
+          return;
+        }
+        hasAnswer = true;
+        setAnswer({ status: 'ok', value });
       },
       (thrown: unknown) => {
         if (removed.has(db)) return;
         const error = typeof thrown === 'object' && thrown !== null ? thrown : new Error(String(thrown));
         reportCode('query_failed', error);
-        if (alive) setAnswer({ status: 'error', error });
+        if (still()) setAnswer({ status: 'error', error });
       },
     );
     if (mode === 'history') history.current = historyReads(run);

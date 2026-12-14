@@ -36,16 +36,18 @@ import type {
 } from '../domain/types';
 import { aheadFrom } from '../domain/upcoming';
 import { asRecord, readId, readText } from '../domain/wire';
+import { historyDelay } from '../lib/historyIdle';
 import { reportCode } from '../tally/errors';
 import { foldFeedTrackRead, foldPageTrackRead, foldTrackPage } from './drops';
 import { BUSY_TIMEOUT_MS, type FoldConnection, withFoldLock } from './foldLock';
 import { announcementSet, catalogDiscovery, conflictingCatalogAlbums, evidenceSet, pageMatches, publication } from './projectionEvidence';
-import { countForProjection, listForProjection, type RawDocument } from './rawDocuments';
+import { countForProjection, listRawForProjection, toRawDocument, type RawDocument } from './rawDocuments';
 import { completeSnapshot, invalidateSnapshot } from './snapshots';
 
 export const FOLD_BATCH_SIZE = 50;
-/** A fold beside a running gather commits after about this long, far inside `BUSY_TIMEOUT_MS` (PERF-2). */
-export const FOLD_STRETCH_MS = 250;
+const LIVE_FOLD_BATCH_SIZE = 10;
+/** A fold beside a running gather commits after about this long so input and reads stay responsive (PERF-2). */
+export const FOLD_STRETCH_MS = 50;
 /** The launch replay, which nothing waits on but the screen, commits about once a second, the progress a kill loses. */
 export const REPLAY_STRETCH_MS = 1000;
 
@@ -845,6 +847,7 @@ async function foldStretches(db: SQLiteDatabase, { stretchMs, connection, onProg
   const tally = emptyTally();
   const counted = onProgress === undefined ? null : await countForProjection(db);
   let folded = 0;
+  const batchSize = connection === 'own' ? LIVE_FOLD_BATCH_SIZE : FOLD_BATCH_SIZE;
   for (let more = true; more; ) {
     more = false;
     await withFoldLock(
@@ -854,15 +857,16 @@ async function foldStretches(db: SQLiteDatabase, { stretchMs, connection, onProg
         const statements = statementsFor(txn);
         try {
           const started = Date.now();
-          let batch = await listForProjection(txn, FOLD_BATCH_SIZE);
+          let batch = await listRawForProjection(txn, batchSize);
           while (batch.length > 0 && !more) {
-            for (const doc of batch) {
+            for (const row of batch) {
+              const doc = toRawDocument(row);
               tallyDocument(tally, await foldDocument({ db: txn, run: statements.run }, doc));
               folded += 1;
               more = Date.now() - started >= stretchMs;
               if (more) break;
             }
-            if (!more) batch = await listForProjection(txn, FOLD_BATCH_SIZE);
+            if (!more) batch = await listRawForProjection(txn, batchSize);
           }
         } finally {
           await statements.finalize();
@@ -872,6 +876,12 @@ async function foldStretches(db: SQLiteDatabase, { stretchMs, connection, onProg
     );
     // oxlint-disable-next-line typescript/no-unnecessary-condition -- withFoldLock's callback sets more, which narrowing cannot see
     if (more && counted !== null) onProgress?.(counted.held - counted.waiting + folded, counted.held);
+    // Let queued touch, scroll and tap events run between live fold stretches, pacing further while scrolling.
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- withFoldLock's callback sets more, which narrowing cannot see
+    if (more && connection === 'own') {
+      const pause = Math.min(120, historyDelay());
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
   }
   return { ...tally, skipped: { ...tally.skipped } };
 }

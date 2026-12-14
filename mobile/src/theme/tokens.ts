@@ -62,9 +62,17 @@ export const ON_ART = {
   mark: ART_FACE + 2 * ART_EDGE,
 } as const;
 
+const ripples = new Map<string, { color: string; foreground?: boolean; borderless?: boolean; radius?: number }>();
+
 /** A Material state layer's ripple for a bounded surface, or for an icon button's 40dp circle when `radius` is given. */
 export function ripple(colour: string, radius?: number) {
-  return radius === undefined ? { color: colour, foreground: true } : { color: colour, borderless: true, radius };
+  const key = radius === undefined ? colour : `${colour}:${radius}`;
+  let config = ripples.get(key);
+  if (config === undefined) {
+    config = radius === undefined ? { color: colour, foreground: true } : { color: colour, borderless: true, radius };
+    ripples.set(key, config);
+  }
+  return config;
 }
 
 /** A pressed row's fill: the system grey flash on iOS; Android draws the ripple instead. */
@@ -87,8 +95,8 @@ export const SCROLL_PRESS_DELAY_MS = 120;
 /** Start playback feedback sooner while leaving the first movement of a scroll unlit. */
 export const PLAY_PRESS_DELAY_MS = 60;
 
-/** Material's level-3 elevation, a FAB's at rest: New releases' filter button on Android. */
-export const FAB_SHADOW = '0 1px 3px rgba(0,0,0,0.30), 0 4px 8px 3px rgba(0,0,0,0.15)';
+/** Material's level-3 elevation (6dp), drawn natively by HWUI instead of a per-frame CSS blur shadow. */
+export const FAB_ELEVATION = 6;
 
 /** Where Material's full-height sheet stops below the status bar, so a sheet taller than the window is capped there. */
 export const SHEET_TOP = 24;
