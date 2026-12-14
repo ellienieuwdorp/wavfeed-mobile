@@ -58,7 +58,7 @@ export const words = {
   full: 'Full releases only',
   all: 'Announcements and full releases',
   back: 'Back',
-  pageId: (id: string) => `Page ${id}`,
+  collectionCount: (count: number) => `${count} in your collection`,
 };
 
 export function clock(minute: number, locale?: string, hours24?: boolean) {

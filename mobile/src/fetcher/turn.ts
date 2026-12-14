@@ -10,7 +10,7 @@
 import type { BandcampSession, ListWalk, OnDocument } from '../bandcamp/session';
 import { parseReleasePage } from '../domain/parseReleasePage';
 import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHost, originOf, refusedOrDown } from '../bandcamp/wire';
-import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { COLLECTION_SUMMARY_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
@@ -203,8 +203,8 @@ async function booked<T>(ctx: Ctx, family: BackoffFamily, answer: BandcampAnswer
   return answer;
 }
 
-async function probeIdentity(ctx: Ctx): Promise<BandcampAnswer<Identity>> {
-  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal));
+async function probeIdentity(ctx: Ctx, includePurchases = false) {
+  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal, includePurchases));
 }
 
 /** `step` names a request whose failure fails the turn; the lists' failures do not. */
@@ -272,7 +272,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const before = await sink.readGatherState();
   await sink.patchGatherState({ lastTurnAt: ctx.now(), phase: 'probing' });
 
-  const probe = await probeIdentity(ctx);
+  const probe = await probeIdentity(ctx, true);
   if (probe.kind === 'logged_out') {
     // The probe answered, so no failure stands; `gather_finished` reads `lastError` as this turn's.
     await sink.patchGatherState({
@@ -288,7 +288,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return (await settle(ctx, 'probe', probe, 'probe')) === 'pending' ? 'out_of_budget' : 'failed';
   }
 
-  const identity = probe.value;
+  const { purchases, ...identity } = probe.value;
   const otherFan = before.identity !== null && before.identity.fanId !== identity.fanId;
   try {
     await sink.patchGatherState({
@@ -310,6 +310,11 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return 'paused';
   }
 
+  if (purchases && !otherFan) {
+    await store(ctx, {
+      endpoint: COLLECTION_SUMMARY_ENDPOINT, payload: { fanId: identity.fanId, purchases }, fetchedAt: new Date(ctx.now()).toISOString(),
+    });
+  }
   const state = await sink.readGatherState();
   const held = await sink.readWalk();
   const walkPending = !state.initialWalkDone || held?.kind === 'feed_walk';

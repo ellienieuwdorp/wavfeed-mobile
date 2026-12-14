@@ -359,3 +359,13 @@ test('an installed repair resumes at its cursor and keeps its estimate separate 
   assert.equal(rig.cursors[1], repair.olderThan);
   assert.equal(rig.gather.repair, null);
 });
+
+test('a gather keeps purchases separate from identity and refuses a different Fan’s purchases', async () => {
+  rig.probe = ok({ ...FAN, purchases: ['a12'] });
+  await turn();
+  assert.deepEqual(rig.gather.identity, FAN);
+  rig.probe = ok({ ...FAN, fanId: FAN.fanId + 1, purchases: ['a44'] });
+  await turn();
+  const documents = await rig.db.getAllAsync<{payload: string}>("select payload from raw_documents where endpoint = 'collection_summary'");
+  assert.deepEqual(documents.map(({ payload }) => JSON.parse(payload)), [{ fanId: FAN.fanId, purchases: ['a12'] }]);
+});
