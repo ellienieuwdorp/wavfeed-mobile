@@ -2,8 +2,8 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { parseFollowingBands } from '../../domain/parseFollowingBands';
-import { COLLECTION_SUMMARY_ENDPOINT, FOLLOWING_BANDS_ENDPOINT } from '../../domain/endpoints';
-import { IDENTITY_KEY, PURCHASES_KEY } from '../../store/kv';
+import { COLLECTION_ITEMS_ENDPOINT, FOLLOWING_BANDS_ENDPOINT } from '../../domain/endpoints';
+import { GATHER_KEY, IDENTITY_KEY } from '../../store/kv';
 import { words } from './copy';
 
 type Followed = {
@@ -11,20 +11,22 @@ type Followed = {
 };
 
 export async function followedPages(db: SQLiteDatabase) {
-  // Match the Fan's purchases to locally known publishers. A Feed buyer may be somebody else.
+  // Use the publisher from the collection itself, even before a catalog or Feed has arrived.
   // Count a purchase once even when the previous wishlist snapshot still contains it.
   const rows = await db.getAllAsync<Followed>(
-    `with owned as (
-       select substr(j.value, 1, 1) item_type, cast(substr(j.value, 2) as integer) item_id
-       from raw_documents d, json_each(d.payload, '$.purchases') j
-       where d.id = (select cast(value as integer) from kv where key = ?) and d.endpoint = ?
+    `with snapshot as (
+       select json_extract(value, '$.collection') data from kv where key = ?
+     ), owned as (
+       select j.key item, min(j.value) band_id from snapshot s,
+         json_each(s.data, case when json_extract(s.data, '$.fetchedAt') is null then '$.pending' else '$.published' end) page
+       join raw_documents d on d.id = page.value, json_each(d.payload, '$.purchases') j
+       where d.endpoint = ?
          and json_extract(d.payload, '$.fanId') = (select json_extract(value, '$.fanId') from kv where key = ?)
+       group by j.key having min(j.value) = max(j.value)
      ), music as (
-       select coalesce(r.band_id, w.band_id) band_id, 1 bought from owned o
-       left join releases r using (item_type, item_id)
-       left join wishlist_items w using (item_type, item_id)
+       select band_id, 1 bought from owned
        union all
-       select band_id, 0 from wishlist_items where (item_type, item_id) not in (select item_type, item_id from owned)
+       select band_id, 0 from wishlist_items where item_type || item_id not in (select item from owned)
      ), totals as (
        select band_id, sum(bought) owned, count(*) - sum(bought) wishlisted from music group by band_id
      )
@@ -33,7 +35,7 @@ export async function followedPages(db: SQLiteDatabase) {
      from follows f join pages p using (band_id)
      left join totals t using (band_id)
      where trim(p.name) <> '' order by coalesce(t.owned + t.wishlisted, 0) desc, p.name collate nocase, f.band_id`,
-    [PURCHASES_KEY, COLLECTION_SUMMARY_ENDPOINT, IDENTITY_KEY],
+    [GATHER_KEY, COLLECTION_ITEMS_ENDPOINT, IDENTITY_KEY],
   );
   // Recover missing addresses for same-name Pages from the latest stored follow walk, without replaying history.
   const missing = new Map(rows.filter((row) => row.duplicates > 1 && !row.url).map((row) => [row.id, row]));

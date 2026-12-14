@@ -257,6 +257,8 @@ export async function readDue(db: AppState['db'], now: number, wake: 'foreground
   // A short trip away from the app must not strand half a catalog until the next timer.
   if (state?.identity?.username && !complete(state.followsStatus ?? 'pending') &&
       elapsed(state.followsAskedAt ?? null, at, GATHER_INTERVAL_MS)) return 'due';
+  // The first foreground return after upgrading can have fresh follows and no collection index.
+  if (state?.identity && state.collection == null && !backedOff(await readBackoff(db, 'collection'), at)) return 'due';
   if (state?.repair != null) return 'walk';
   if (backedOff(await readBackoff(db, 'band_details'), at)) return 'no';
   return (await catalogCoverage(db)).remaining > 0 ? 'due' : 'no';

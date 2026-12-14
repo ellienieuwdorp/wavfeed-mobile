@@ -75,6 +75,7 @@ test('a rebuilt wishlist is confirmed by the next automatic turn despite a recen
       let asks = 0;
       const unexpected = async (): Promise<never> => { throw new Error('unexpected request'); };
       const session: GatherSession = {
+        fetchCollectionPage: async () => ({ kind: 'ok', value: { purchases: {}, next: null } }),
         probeIdentity: async () => ({ kind: 'ok', value: identity }),
         pokeFeedPage: async () => ({ kind: 'ok', value: { endpoint: 'fan_feed_page', payload: { url: '/diggerfan/feed', status: 200, bytes: 0 }, fetchedAt } }),
         fetchFeedUpdates: async () => ({

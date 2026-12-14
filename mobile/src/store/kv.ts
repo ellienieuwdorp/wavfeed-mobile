@@ -12,7 +12,6 @@ export type StoredIdentity = {
   readonly avatarUrl: string | null;
 };
 
-export const PURCHASES_KEY = 'latestPurchases';
 export const IDENTITY_KEY = 'identity';
 export const WALK_KEY = 'walk';
 export const GATHER_KEY = 'gather';

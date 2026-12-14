@@ -159,22 +159,21 @@ test('Page ranking combines confirmed purchases with wishlist items once, scoped
   await db.execAsync(`
     insert into pages(band_id, name, first_seen_at, last_seen_at) values (1,'A','',''),(2,'B','','');
     insert into follows values (1,'',''),(2,'','');
-    insert into releases(item_type,item_id,band_id,url,title,first_seen_at,last_seen_at) values
-      ('a',1,2,'','','',''),('t',1,2,'','','',''),('a',2,1,'','','','');
     insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,''), ('a',2,1,''), ('a',3,2,''), ('a',4,1,'');`);
-  async function snapshot(purchases: string[]) {
-    await sink.putRaw({ endpoint: 'collection_summary', fetchedAt: new Date().toISOString(), payload: { fanId: 7, purchases } });
+  async function snapshot(purchases: Record<string, number>) {
+    const { id } = await sink.putRaw({ endpoint: 'collection_items', fetchedAt: new Date().toISOString(), payload: { fanId: 7, purchases } });
+    await sink.patchGatherState({ collection: { fanId: 7, askedAt: 1, fetchedAt: 1, next: null, pending: [], published: [id] } });
     return followedPages(db);
   }
-  const both = await snapshot(['a1', 't1', 't9']);
+  const both = await snapshot({ a1: 2, t1: 2, t9: 9 });
   assert.deepEqual(both.map((p) => [p.name, p.owned, p.wishlisted]), [['B', 2, 1], ['A', 0, 2]]);
   assert.ok(both[0]);
   assert.equal(pageDetail(both[0]), '2 in your collection · 1 on your wishlist');
   assert.equal(pageDetail(both[0], words.full), words.full);
-  const cleared = await snapshot([]);
+  const cleared = await snapshot({});
   assert.equal(cleared[0]?.name, 'A');
   assert.equal(cleared[0].owned, 0);
-  assert.deepEqual(await snapshot(['a1', 't1', 't9']), both);
+  assert.deepEqual(await snapshot({ a1: 2, t1: 2, t9: 9 }), both);
   await writeKv(db, IDENTITY_KEY, { fanId: 8 });
   assert.deepEqual(await followedPages(db), cleared);
 });
