@@ -10,19 +10,18 @@
  */
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
-import { FlatList } from 'react-native';
-import { createAnimatedComponent } from 'react-native-reanimated';
 
 import { useAppBar, useAppBarAtRest } from '@/components/AppBar';
 import { Discovery } from '@/components/discovery/Discovery';
-import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
-import { useListFilter, useReleaseCells } from '@/components/filter/FilterEase';
+import { EmptyState } from '@/components/EmptyState';
+import { useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
 import { useDockClearance } from '@/components/player/Dock';
 import type { RowRelease } from '@/components/playable';
 import { keyedRows } from '@/components/rowData';
-import { MIN_HEIGHT, ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
+import { ReleaseWindow } from '@/components/ReleaseWindow';
+import { ReleaseRow } from '@/components/ReleaseRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { UpcomingShelf, type ShelfCard } from '@/components/UpcomingShelf';
 import { useWeekBands, WeekHead } from '@/components/WeekHead';
@@ -70,9 +69,6 @@ function render({ item }: { item: Item }) {
       return <ReleaseRow release={item.release} day={null} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} from={item.from} rule={item.rule} />;
   }
 }
-
-// Keep the filter's cell renderer. Reanimated's FlatList replaces it.
-const ReleaseList = createAnimatedComponent(FlatList<string>);
 
 export default function NewReleases() {
   const clearance = useDockClearance();
@@ -126,7 +122,6 @@ export default function NewReleases() {
       const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
       released = narrowSections(sections, (placed) => kept.has(placed.key));
     }
-    const days = new Map<number, string>();
     for (const section of released) {
       if (section.kind === 'gap') {
         list.push({ key: section.key, kind: 'gap', text: section.label });
@@ -140,14 +135,10 @@ export default function NewReleases() {
         if (placed.kind === 'drop') {
           const { tracksOut, numTracks } = placed;
           // A Drop draws no day line either; its label says the day it is out (the author's request of 2026-10-15).
-          const heardDay = outOnPhrase(placed.releaseDay, at);
-          list.push({ key: placed.key, kind: 'drop', release: placed.release, heardDay, tracksOut, numTracks, from: placed.newestTrackId, rule });
+          list.push({ key: placed.key, kind: 'drop', release: placed.release, get heardDay() { return outOnPhrase(placed.releaseDay, at); }, tracksOut, numTracks, from: placed.newestTrackId, rule });
         } else {
           // A released row draws no day, its week head dates it; the label still says it (amended by the author 2026-10-14).
-          const stamp = placed.date.getTime();
-          const heardDay = days.get(stamp) ?? dayLabel(placed.date, at);
-          days.set(stamp, heardDay);
-          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay, rule });
+          list.push({ key: placed.key, kind: 'release', release: placed.release, get heardDay() { return dayLabel(placed.date, at); }, rule });
         }
       });
     }
@@ -155,26 +146,15 @@ export default function NewReleases() {
     return list;
   }, [view, sections, filtered, applied, day, selection, visit, db]);
 
-  const cells = useReleaseCells(MIN_HEIGHT);
   const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
 
-  return appBar.wrap(
-    <ReleaseList
-      key={visit?.id ?? 'ordinary'}
-      maintainVisibleContentPosition={visit ? { minIndexForVisible: 0 } : undefined}
-      {...listProps}
-      {...ROW_LIST}
-      {...cells}
-      {...bands}
-      {...appBar.scroll}
-      contentInsetAdjustmentBehavior="automatic"
-      ListFooterComponent={filtered !== null && loaded && !isActive(settings) && source === view
+  return (
+    <ReleaseWindow key={visit?.id ?? 'ordinary'} {...listProps} appBar={appBar} bands={bands} visit={!!visit} bottom={32 + clearance}
+      footer={filtered !== null && loaded && !isActive(settings) && source === view
         ? <Discovery tab="releases" empty={empty} />
         : empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
-      ListFooterComponentStyle={EMPTY_PLACE}
-      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
     />
   );
 }

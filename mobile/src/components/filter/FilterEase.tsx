@@ -263,11 +263,11 @@ type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRe
  * A FlatList's `CellRendererComponent` for a vertical list the filter narrows. It passes on `onFocusCapture`, which
  * moves the list's render window to a cell keyboard focus enters; ViewProps does not type it, so it goes by spread.
  */
-export function FilterEaseCell({ children, style, onLayout, onFocusCapture }: CellRendererProps) {
+export function FilterEaseCell({ children, style, onLayout, onFocusCapture, onTouchStart }: Partial<CellRendererProps> & Pick<ViewProps, 'onTouchStart'>) {
   const on = useArmed();
   const landing = useLanding('releases');
   return (
-    <Animated.View style={style} onLayout={onLayout} {...{ onFocusCapture }} entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
+    <Animated.View style={style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }} entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
       {children}
     </Animated.View>
   );

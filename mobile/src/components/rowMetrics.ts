@@ -17,16 +17,21 @@ export function rowMetrics(minHeight: number) {
   let offsets = [0];
   return {
     measure(this: void, key: string, height: number) {
-      if (!(height > 0) || heights.get(key) === height) return;
+      if (!(height > 0) || heights.get(key) === height) return false;
       const which = kind(key);
       // The title and credit are single lines. Learn the current text scale
       // from the row, while an individual week heading can wrap independently.
       if (which === 'row') {
         // Adjacent cells can round to different physical pixels.
-        if (Math.abs(height - size.row) < 0.5) return;
+        if (Math.abs(height - size.row) < 0.5) return false;
         size.row = height;
-      } else heights.set(key, height);
+      } else {
+        const previous = heights.get(key) ?? size[which];
+        heights.set(key, height);
+        if (previous === height) return false;
+      }
       offsets = [0];
+      return true;
     },
     layout(this: void, keys: ArrayLike<string> | null | undefined, index: number) {
       if (keys && keys !== list) {

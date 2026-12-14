@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { scrollingHistory, yieldHistory } from '../lib/historyIdle';
 import { historyReads } from './historyReads';
 
 test('a busy release list finishes its view, reads the latest version once and cancels on exit', async (t) => {
@@ -50,5 +51,30 @@ test('a long read cannot put off its successor indefinitely or outlive a change 
   reads.stop();
   await Promise.resolve();
   t.mock.timers.tick(4000);
+  assert.equal(runs, 2);
+});
+
+test('flings defer a trailing read and a running history chunk, while new visits and unrelated reads proceed', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  let runs = 0;
+  let continued = false;
+  const reads = historyReads(async () => { runs++; });
+  scrollingHistory();
+  reads.request();
+  await Promise.resolve();
+  reads.request();
+  assert.equal(runs, 1);
+  const chunk = yieldHistory().then(() => { continued = true; });
+  const unrelated = yieldHistory(false);
+  t.mock.timers.tick(250);
+  await unrelated;
+  scrollingHistory();
+  reads.request();
+  t.mock.timers.tick(200);
+  await Promise.resolve();
+  assert.equal(runs, 1);
+  assert.equal(continued, false);
+  t.mock.timers.tick(201);
+  await chunk;
   assert.equal(runs, 2);
 });
