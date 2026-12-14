@@ -1,7 +1,7 @@
 /** Search and choose individual alerts without changing who the Fan follows (ADR-0031). */
 import { Image } from 'expo-image';
-import { useState } from 'react';
-import { ActivityIndicator, FlatList, Platform, Pressable, TextInput, View } from 'react-native';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, Pressable, TextInput, View } from 'react-native';
 
 import { discoveryCopy } from '@/components/discovery/copy';
 import { checkAgain } from '@/components/discovery/guidance';
@@ -9,6 +9,7 @@ import { Glyph } from '@/components/Glyph';
 import { Group, GroupFoot } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
 import { WideButton } from '@/components/WideButton';
+import { complete } from '@/fetcher/sink';
 import { fanInitials } from '@/lib/format';
 import { useAppState } from '@/state/appState';
 import { gatherRunning, useSyncRunning } from '@/state/gather';
@@ -49,7 +50,8 @@ export function Pages({ list, bottom, pages, setPage }: {
   const app = useAppState();
   const busy = useSyncRunning();
   const { rows, count, retryQuery } = list;
-  const incomplete = app.gather.followsStatus !== 'complete' && app.gather.followsStatus !== 'complete-empty';
+  const incomplete = !complete(app.gather.followsStatus);
+  const results = useRef<FlatList>(null);
   const canRetry = !busy && app.gather.lastError !== 'other_fan';
   const retry = () => {
     if (rows === false) retryQuery();
@@ -72,30 +74,11 @@ export function Pages({ list, bottom, pages, setPage }: {
     void setPage(id, mode).catch(() => setFailed(id));
   };
   return (
-    <>
-      <View style={{ marginHorizontal: 16, marginTop: 10, paddingHorizontal: 14, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: c.surface, borderRadius: 16 }}>
-        <Glyph name="search" size={20} colour={c.sub} />
-        <TextInput
-          accessibilityLabel={words.search} placeholder={rows && rows.length ? words.searchCount(rows.length) : words.search} placeholderTextColor={c.sub}
-          style={{ flex: 1, color: c.ink, fontSize: 16, minHeight: 48, paddingVertical: 8 }}
-          maxFontSizeMultiplier={SCALE_CAP.row} autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing"
-          value={query} onChangeText={setQuery} onFocus={holdOrder}
-        />
-      </View>
-      {rows && rows.length > 0 && incomplete ? (
-        <View style={{ marginHorizontal: 20, paddingTop: 8, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <Type style={{ flex: 1, color: c.sub }}>{busy ? discoveryCopy.checking : words.incomplete}</Type>
-          {canRetry ? (
-            <Pressable accessibilityRole="button" onPress={retry} style={{ minHeight: 44, justifyContent: 'center' }}>
-              <Type style={{ color: c.accentText }}>{discoveryCopy.recheck}</Type>
-            </Pressable>
-          ) : null}
-        </View>
-      ) : null}
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <FlatList
-        initialNumToRender={count} windowSize={3}
+        ref={results} style={{ flex: 1 }} initialNumToRender={count} windowSize={3}
         onScrollBeginDrag={holdOrder} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingTop: 12, paddingBottom: bottom, gap: 4 }}
+        contentContainerStyle={{ paddingVertical: 10, gap: 4 }}
         data={matches} keyExtractor={(item) => item.id}
         ListEmptyComponent={rows === null ? <ActivityIndicator /> : rows && rows.length ? <GroupFoot text={words.noResults} /> : (
           <>
@@ -121,6 +104,27 @@ export function Pages({ list, bottom, pages, setPage }: {
           );
         }}
       />
-    </>
+      <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: Math.max(10, bottom) }}>
+        <View style={{ paddingLeft: 14, paddingRight: 6, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: c.surface, borderRadius: 24 }}>
+          <Glyph name="search" size={20} colour={c.sub} />
+          <TextInput
+            accessibilityLabel={words.search} placeholder={rows && rows.length ? words.searchCount(rows.length) : words.search} placeholderTextColor={c.sub}
+            style={{ flex: 1, color: c.ink, fontSize: 16, minHeight: 48, paddingVertical: 8, paddingRight: 6 }}
+            maxFontSizeMultiplier={SCALE_CAP.row} autoCorrect={false} autoCapitalize="none" clearButtonMode="while-editing"
+            returnKeyType="search" value={query} onFocus={holdOrder}
+            onChangeText={(text) => {
+              setQuery(text);
+              results.current?.scrollToOffset({ offset: 0, animated: false });
+            }}
+          />
+          {rows && rows.length > 0 && incomplete && canRetry ? (
+            <Pressable accessibilityRole="button" accessibilityLabel={discoveryCopy.recheck} onPress={retry}
+              style={{ width: 44, height: 44, justifyContent: 'center', alignItems: 'center' }}>
+              <Glyph name="refresh" size={20} colour={c.accentText} />
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
