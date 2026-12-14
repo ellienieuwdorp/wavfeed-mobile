@@ -167,17 +167,19 @@ export function Separator({ pull }: { pull: Pull }) {
   const progress = useContext(Progress);
   const fill = progress?.fill;
   const visible = progress?.visible;
-  // Hidden native tabs keep the fill without redrawing two SVG paths on every frame.
-  const phase = useIsFocused() ? progress?.phase : undefined;
+  const signal = progress?.signal;
+  const phase = progress?.phase;
   const level = progress?.level;
   const emphasis = progress?.emphasis;
-  // Both strokes follow the same path, including the part of the wave ahead of the fill.
+  // Only the gesture and its rebound belong to this particular tab.
   const curve = useDerivedValue(() => {
     const distance = drag.get();
+    const release = reduce ? 0 : handoff.get();
+    if (distance === 0 && release === 0 && signal) return signal.get();
     const active = !reduce && phase !== undefined && (visible?.get() ?? 0) > 0;
     const touch = reduce ? 0.5 : Math.max(0, Math.min(1, finger.get() / width));
     return waveform(
-      width, distance, touch, armed.get(), reduce ? 0 : handoff.get(),
+      width, distance, touch, armed.get(), release,
       active ? fill?.get() ?? 0 : 0, active ? phase.get() : RELEASE_PHASE,
       active ? level?.get() ?? 0 : 0, active ? emphasis?.get() ?? 0 : 0,
     );
