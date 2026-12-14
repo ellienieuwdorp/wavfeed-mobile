@@ -155,7 +155,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       const list = keyedRows(rows, ({ item }) => item);
       return { data: list.data.map((_, index) => list.renderItem({ index })) };
     } },
-    '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
+    '@/components/ReleaseWindow': {}, '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
     '@/copy': copy, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
     '@/domain/newReleases': newReleases, '@/theme/tokens': { useTokens: () => ({ c: {} }) },
   });

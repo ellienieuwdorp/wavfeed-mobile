@@ -28,6 +28,7 @@ import type { ItemType, StoryType } from '../domain/types';
 import { aheadFrom, handoffFloor, UPCOMING_MAX_RELEASES } from '../domain/upcoming';
 import { GATHER_INTERVAL_MS } from '../fetcher/cadence';
 import type { GatherState, WalkState } from '../fetcher/sink';
+import { historyDelay, yieldHistory } from '../lib/historyIdle';
 import { DAY_MS } from '../lib/time';
 import { noticeShelf } from './noticeShelf';
 import { trackIds } from './drops';
@@ -224,10 +225,6 @@ function toReleasePart(row: ReleaseRecord): ReleasePart | null {
   };
 }
 
-function yieldToInput(): Promise<void> {
-  return new Promise((resume) => setTimeout(resume, 0));
-}
-
 // Expo otherwise constructs every Story object in a single JS callback. Bring
 // across ordered groups from one SQLite snapshot and unpack between input events.
 async function historyStories(db: SQLiteDatabase, sql: string, params: SQLiteBindValue[]) {
@@ -244,7 +241,7 @@ async function historyStories(db: SQLiteDatabase, sql: string, params: SQLiteBin
   for (const { batch } of groups) {
     stories.push(...JSON.parse(batch) as StoryRecord[]);
     if (Date.now() - start >= 6) {
-      await yieldToInput();
+      await yieldHistory();
       start = Date.now();
     }
   }
@@ -272,7 +269,7 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
   const fanIds = new Set<number>();
   let processed = 0;
   for (const story of stories) {
-    if (++processed % 2048 === 0) await yieldToInput();
+    if (++processed % 2048 === 0) await yieldHistory(!!scope.onAlbums);
     const album = moved.get(story.story_id);
     if (album) [story.item_type, story.item_id] = album;
     const itemType = asItemType(story.item_type);
@@ -285,6 +282,7 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
   const releases = new Map<number, ReleasePart>();
   const keys = [...items.values()];
   for (let offset = 0; offset < keys.length; offset += 512) {
+    if (scope.onAlbums && historyDelay()) await yieldHistory();
     const releaseRows = await db.getAllAsync<ReleaseRecord>(
       `select r.item_type, r.item_id, r.band_id, r.title, r.url, r.art_id, r.release_date, r.label,
               r.featured_track_id, r.featured_track_title, r.featured_track_duration, r.num_streamable_tracks, r.num_tracks,
@@ -307,7 +305,7 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
 
   const rows: FeedStoryRow[] = [];
   for (const story of stories) {
-    if (++processed % 1024 === 0) await yieldToInput();
+    if (++processed % 1024 === 0) await yieldHistory(!!scope.onAlbums);
     const storyType = asStoryType(story.story_type);
     const itemType = asItemType(story.item_type);
     // No Release or Page held leaves the Story out, as the inner join did; a rebuild between the reads does the same.
@@ -457,7 +455,7 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date, includ
   const releases: UpcomingReleaseRow[] = [];
   let processed = 0;
   for (const row of rows) {
-    if (++processed % 512 === 0) await yieldToInput();
+    if (++processed % 512 === 0) await yieldHistory(false);
     const release = toUpcomingRow(row);
     if (release !== null) releases.push(release);
   }
@@ -573,9 +571,12 @@ export async function readNewReleases(db: SQLiteDatabase, options: { readonly no
   let start = Date.now();
   for (;;) {
     const step = steps.next();
-    if (step.done) return step.value;
+    if (step.done) {
+      if (historyDelay()) await yieldHistory();
+      return step.value;
+    }
     if (Date.now() - start >= 6) {
-      await yieldToInput();
+      await yieldHistory();
       start = Date.now();
     }
   }

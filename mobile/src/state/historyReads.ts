@@ -1,5 +1,7 @@
 /** A large history can take longer to read than the interval between folds (ADR-0030). Finish one complete
  * view, give input up to one read's worth of quiet time, then take the newest version once. */
+import { historyDelay } from '../lib/historyIdle';
+
 export function historyReads(read: () => Promise<void>) {
   let stopped = false;
   let reading = false;
@@ -13,9 +15,12 @@ export function historyReads(read: () => Promise<void>) {
       pending = true;
       return;
     }
-    const wait = next - Date.now();
+    const wait = Math.max(next - Date.now(), next ? historyDelay() : 0);
     if (wait <= 0) run();
-    else timer = setTimeout(run, wait);
+    else timer = setTimeout(() => {
+      timer = null;
+      request();
+    }, wait);
   }
 
   function run() {
