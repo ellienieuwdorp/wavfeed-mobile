@@ -10,3 +10,10 @@ export function followedPages(db: SQLiteDatabase) {
      where trim(p.name) <> '' order by wishlisted desc, p.name collate nocase, f.band_id`,
   );
 }
+
+type Followed = Awaited<ReturnType<typeof followedPages>>[number];
+
+export function selectedFirst(rows: Followed[], selected: object, order?: Map<string, number>) {
+  const rank = (id: string) => order?.get(id) ?? Number.MAX_SAFE_INTEGER;
+  return [...rows].sort((a, b) => Number(b.id in selected) - Number(a.id in selected) || (order ? rank(a.id) - rank(b.id) : 0));
+}

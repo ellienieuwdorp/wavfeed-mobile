@@ -51,6 +51,8 @@ export const words = {
   count: (n: number) => n === 1 ? '1 page selected' : `${n} pages selected`,
   pageHelp: 'Pick artists and labels for release alerts.',
   search: 'Search pages you follow',
+  searchCount: (n: number) => n === 1 ? 'Search 1 page' : `Search ${n} pages`,
+  incomplete: 'Some pages may be missing.',
   empty: 'No pages to show yet. Pages you follow on Bandcamp appear here as wavfeed finds them.',
   noResults: 'No matching pages.',
   failedPages: 'Couldn’t read the pages you follow.',
