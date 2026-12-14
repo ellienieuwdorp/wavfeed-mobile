@@ -2,8 +2,8 @@
  * The New releases view's two halves: the Upcoming band (not out yet) and the released weeks, which include the catalog of followed Pages,
  * the Releases followed Fans bought, and the Drops of Upcoming Releases on their days.
  */
-import type { FeedElement, FeedItem, UpcomingRelease } from './views';
-import { assembleFeed, buildFeedItem, buildSignal, groupByItem, hasFan, itemKey } from './assemble';
+import type { FeedItem, UpcomingRelease } from './views';
+import { addStories, buildFeedItem, buildSignal, compareSortKeys, elementSortKey, hasFan, itemKey, type ElementSortKey } from './assemble';
 import type { DropRow, FeedStoryRow, UpcomingReleaseRow } from './rows';
 import { byReleaseDateAsc, upcomingRelease } from './upcoming';
 
@@ -105,7 +105,7 @@ function placedOn(element: FeedItem): Date {
  * A bought Release with no release day stays out. A Drop sits on its own day beside them, unless the Release's own row is on that day.
  */
 function* buildNewReleases(
-  elements: readonly FeedElement[],
+  elements: readonly { item: FeedItem; key: ElementSortKey }[],
   releases: readonly UpcomingReleaseRow[],
   now: Date,
   drops: readonly DropRow[],
@@ -116,9 +116,8 @@ function* buildNewReleases(
   const dated: DatedEntry[] = [];
   /** Each Release's own row by its key, and where it sits: local midnight when on its release day. */
   const drawn = new Map<string, number>();
-  for (const element of elements) {
+  for (const { item: element } of elements) {
     if (++work % 192 === 0) yield;
-    if (element.kind !== 'item') continue;
     if (notOutYet(element, now)) continue;
     const date = placedOn(element);
     dated.push({ kind: 'release', key: `item:${element.itemType}:${element.itemId}`, date, release: withSignal(element, stories) });
@@ -205,10 +204,23 @@ export type NewReleasesInput = {
  * the weeks.
  */
 export function* releaseSteps(input: NewReleasesInput): Generator<void, NewReleasesView> {
-  const byItem = groupByItem(input.stories);
-  yield;
-  const announced = input.stories.filter((row) => row.storyType === 'new_release');
-  const { elements } = assembleFeed(announced, { types: ['new_release'], sort: 'anchor' });
+  const byItem = new Map<string, FeedStoryRow[]>();
+  for (let i = 0; i < input.stories.length; i += 512) {
+    addStories(byItem, input.stories.slice(i, i + 512));
+    yield;
+  }
+  // Announcements cannot form a Fan burst (ADR-0005). Reuse the groups needed
+  // for buyers, and calculate each anchor and tie-break once, between yields.
+  const elements: { item: FeedItem; key: ElementSortKey }[] = [];
+  let work = 0;
+  for (const rows of byItem.values()) {
+    if (++work % 192 === 0) yield;
+    const announced = rows.filter((row) => row.storyType === 'new_release');
+    if (!announced.length) continue;
+    const item = buildFeedItem(announced);
+    elements.push({ item, key: elementSortKey(item, 'anchor') });
+  }
+  elements.sort((a, b) => compareSortKeys(a.key, b.key));
   yield;
   return yield* buildNewReleases(elements, input.upcoming, input.now, input.drops, byItem);
 }

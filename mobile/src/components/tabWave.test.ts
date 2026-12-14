@@ -57,7 +57,8 @@ test('waiting on a manual refresh keeps the full pulse at a fixed history fracti
   let tick: Frame = () => assert.fail('inactive clock');
   const imports: Record<string, unknown> = {
     react: {
-      createContext: () => null, useCallback: (f: Frame) => f, useRef: (current: number) => ({ current }),
+      createContext: () => null, useMemo: (make: () => unknown) => make(),
+      useCallback: (f: Frame) => f, useRef: (current: number) => ({ current }),
       useEffect: (run: () => void) => run(),
     },
     'react-native': { useWindowDimensions: () => ({ width: 402 }) },

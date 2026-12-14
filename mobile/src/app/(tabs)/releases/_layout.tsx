@@ -29,7 +29,7 @@ export default function Layout() {
   const { visit } = useReleaseFilter();
   const answer = useLiveQuery(async (store) => ready ? ({
     visit, view: await readNewReleases(store, { now: new Date(), include: visit?.keys }),
-  }) : null, `${ready}:${releaseDate}:${visit?.id ?? ''}`, filtersOpen);
+  }) : null, `${ready}:${releaseDate}:${visit?.id ?? ''}`, filtersOpen, 'history');
   useEffect(() => {
     if (answer !== null) publishView(db, answer.view, answer.visit);
   }, [db, answer]);

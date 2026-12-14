@@ -31,6 +31,7 @@ import type { FilterSettings } from './filterSettings';
 import type * as ReleaseFilter from './releaseFilter';
 import * as standing from './standing';
 import { keyedRows } from '../components/rowData';
+import * as historyReads from './historyReads';
 import * as gatherSink from './gatherSink';
 import * as land from './land';
 import * as mountedScreens from './mountedScreens';
@@ -49,7 +50,6 @@ function load(file: string, imports: Record<string, unknown>) {
   return module.exports;
 }
 
-/** The route's params, as New releases reads them. */
 type FilterRig = { params: { people?: string } };
 
 const settle = () => new Promise<void>((done) => setImmediate(done));
@@ -121,7 +121,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/Failed': {}, '@/components/Replaying': {},
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
     '@/tally/errors': { reportCode: () => assert.fail('query failed') },
-    '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './land': land,
+    '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './historyReads': historyReads, './land': land,
     './mountedScreens': mountedScreens, './storeHandle': { ...storeHandle, openSharedStore: async () => db },
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
