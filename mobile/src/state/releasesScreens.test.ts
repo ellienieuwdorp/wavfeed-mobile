@@ -20,7 +20,7 @@ import { readNewReleases } from '@/store/queries';
 import * as endpoints from '@/domain/endpoints';
 import * as releaseFilter from '@/domain/releaseFilter';
 import { CRUMBS_PAGE_ENDPOINT, type BandcampDocument } from '@/bandcamp/wire';
-import { EMPTY_GATHER_STATE } from '@/fetcher/sink';
+import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 
 import { BAND_ID, bandDetailsPayload, discographyItem, feedPayload, followingBandsFirstPage, PREORDER_ITEM_ID, PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload } from '../../test/fixtures';
 import { testDb } from '../../test/nodeDb';
@@ -58,7 +58,8 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const screenSlots: Slot[] = [];
   const providerSlots: Slot[] = [];
   let slots = screenSlots;
-  const context = { Provider: Symbol('AppStateProvider') };
+  const context = Symbol('AppStateProvider');
+  let detail: GatherState = EMPTY_GATHER_STATE;
   let rowValue: unknown;
   let contextValue: AppState | null = null;
   let focused = true;
@@ -106,9 +107,10 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       return (...args: unknown[]) => (at.value as typeof fn)(...args);
     },
   };
-  const element = (type: unknown, props: Element['props'] & { value?: AppState }) => {
-    if (type === context.Provider && props.value) {
+  const element = (type: unknown, props: Element['props'] & { value?: AppState | GatherState | { standing: string } }) => {
+    if (type === context && props.value) {
       if ('version' in props.value) contextValue = props.value;
+      else if ('storiesSoFar' in props.value) detail = props.value;
       else rowValue = props.value;
     }
     return { type, props };
@@ -191,6 +193,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       return (result.props.children?.find((child) => child?.type === 'FlatList') ?? result).props.data;
     },
     rows: () => rowValue,
+    detail: () => detail,
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
     launch(path: string, gone: boolean) { route = path; settled = gone; dirty = true; },
@@ -243,18 +246,22 @@ async function mountedUpcoming(t: TestContext) {
   return { db, at };
 }
 
-test('sync progress keeps the row context stable while a change of standing reaches it', async (t) => {
+test('progress updates reach the header without waking screens or rows until standing changes', async (t) => {
   const { at } = await mountedUpcoming(t);
   await at.read();
-  const first = at.rows();
-  assert.ok(first);
-  at.app().setGather({ ...at.app().gather, storiesSoFar: 100 });
+  const identity = { fanId: 25, username: 'test' };
+  at.app().setGather({ ...at.detail(), identity, pausedReason: null });
   await at.read();
-  assert.equal(at.app().gather.storiesSoFar, 100);
-  assert.equal(at.rows(), first);
-  at.app().setGather({ ...at.app().gather, identity: { fanId: 25, username: 'test' }, pausedReason: null });
+  const app = at.app(), rows = at.rows();
+  app.setGather({ ...at.detail(), identity: { ...identity }, storiesSoFar: 100, phase: 'walking' });
   await at.read();
-  assert.notEqual(at.rows(), first);
+  assert.equal(at.detail().storiesSoFar, 100);
+  assert.equal(at.app(), app);
+  assert.equal(at.rows(), rows);
+  app.setGather({ ...at.detail(), pausedReason: 'logged_out' });
+  await at.read();
+  assert.equal(at.app().gather.pausedReason, 'logged_out');
+  assert.notEqual(at.rows(), rows);
 });
 
 test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesced writes and an unfocused screen respect their gates', async (t) => {

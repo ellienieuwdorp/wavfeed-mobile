@@ -5,7 +5,7 @@ import { useWindowDimensions, View } from 'react-native';
 import { copy, releasesCount } from '@/copy';
 import { useSampleRefresh } from '@/dev/sampleRefresh';
 import { useNow } from '@/lib/useNow';
-import { useAppState, useLiveQuery } from '@/state/appState';
+import { useGatherDetail, useLiveQuery } from '@/state/appState';
 import { useGatherProgress, useRecentStage, useSyncRunning } from '@/state/gather';
 import { readStoredWalk } from '@/state/gatherSink';
 import { useRefresh } from '@/state/refresh';
@@ -23,7 +23,7 @@ const Status = createContext<GatherStatus | null>(null);
 /** One read and one clock for every tab, including both sizes of the collapsing title. */
 export function TabStatusProvider({ children }: { children: ReactNode }) {
   const { revision, withHistory, batch } = useGatherProgress();
-  const { gather } = useAppState();
+  const gather = useGatherDetail();
   const running = useSyncRunning();
   const held = useLiveQuery(async (db) => ({
     walk: gather.initialWalkDone ? null : await readStoredWalk(db),

@@ -27,9 +27,9 @@ export function useProgress(fraction: number | null, recent: boolean) {
   const advance = useCallback(({ timeSincePreviousFrame }: FrameInfo) => {
     'worklet';
     const dt = Math.min(timeSincePreviousFrame ?? 0, 50);
-    const speed = 0.055 + (0.46 + 0.21 * emphasis.get()) * level.get();
+    const speed = 0.515 + 0.21 * emphasis.get();
     phase.set((phase.get() + dt * speed / 1000) % 1);
-  }, [emphasis, level, phase]);
+  }, [emphasis, phase]);
   const clock = useFrameCallback(advance, false);
   const band = !reduce && fraction !== null && fraction < 1 ? Math.floor(fraction * 40) : null;
   const moving = band !== null;
@@ -40,19 +40,20 @@ export function useProgress(fraction: number | null, recent: boolean) {
     return () => clock.setActive(false);
   }, [clock, moving, phase]);
 
-  const wasRecent = useRef(false);
-  // Small history updates share a band. Let long waits settle into a lower, slower wave.
+  // The head check holds history's fraction still. Keep its pulse moving for
+  // the entire check, then soften the narrow wave without slowing the clock.
   useEffect(() => {
-    const resuming = wasRecent.current && !recent;
-    wasRecent.current = recent;
     if (band === null) {
       level.set(reduce ? 0 : withTiming(0, { duration: 230 }));
       return;
     }
-    if (resuming) return;
+    if (recent) {
+      level.set(withTiming(1, { duration: 220 }));
+      return;
+    }
     level.set(withSequence(
       withTiming(1, { duration: 220 }),
-      withDelay(recent ? 1800 : 850, withTiming(0.38, { duration: 1900 })),
+      withDelay(850, withTiming(0.6, { duration: 1900 })),
     ));
   }, [band, level, recent, reduce]);
   const previous = useRef(fraction);

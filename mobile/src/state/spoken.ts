@@ -16,7 +16,9 @@ export function noticeLifetime(screenReader: boolean, confirmation = false): num
   return confirmation ? CONFIRMATION_LIFETIME_MS : NOTICE_LIFETIME_MS;
 }
 
-function walking(state: GatherState): boolean {
+type Milestone = Pick<GatherState, 'identity' | 'initialWalkDone' | 'pausedReason'>;
+
+function walking(state: Milestone): boolean {
   return state.identity !== null && !state.initialWalkDone && state.pausedReason === null;
 }
 
@@ -24,7 +26,7 @@ function walking(state: GatherState): boolean {
  * The line for the step from `before` to `after`, when the first walk ends or pauses there. Only a walk that was running
  * says anything, so the state first read from the store, with no Fan before it, stays quiet.
  */
-export function catchUpMilestone(before: GatherState, after: GatherState): string | null {
+export function catchUpMilestone<T extends Milestone>(before: Milestone, after: T): string | null {
   if (!walking(before) || after.identity === null) return null;
   if (after.initialWalkDone) return copy.catchUp.finished;
   if (after.pausedReason !== null) return copy.catchUp.paused;

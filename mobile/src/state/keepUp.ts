@@ -27,7 +27,7 @@ export function readKeepUp(db: SQLiteDatabase): Promise<boolean | null> {
 }
 
 /** While the switch is on and a Fan that is not the Demo is signed in. */
-export function wakesWanted(answer: boolean | null, gather: GatherState): boolean {
+export function wakesWanted(answer: boolean | null, gather: Pick<GatherState, 'identity' | 'pausedReason'>): boolean {
   return keepsUp(answer) && standingOf(gather.identity, gather.pausedReason) === 'connected';
 }
 
