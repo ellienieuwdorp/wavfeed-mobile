@@ -5,7 +5,8 @@
  */
 import { router, useNavigation } from 'expo-router';
 import { useLayoutEffect } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
@@ -20,7 +21,6 @@ import { feedRead } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
 import { Invitation } from '@/notifications/ui/Invitation';
 import { useLiveQuery } from '@/state/appState';
-import { useRefresh } from '@/state/refresh';
 import { readCurated } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
 
@@ -43,23 +43,21 @@ export default function Feed() {
   useLayoutEffect(() => {
     if (loaded) feedRead();
   }, [loaded]);
-  const refresh = useRefresh('feed');
   const appBar = useAppBar();
   const openReleases = useOpenReleases();
   const empty =
     curated !== null && curated.newFromPages.length === 0 && curated.boughtByFollowed.length === 0 && curated.inTheirOwnWords.length === 0;
 
-  return (
-    <ScrollView
+  return appBar.wrap(
+    <Animated.ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
-      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     >
       <ScreenHeader />
       <Invitation ready={loaded} />
       {curated !== null && !empty ? (
-        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 4 }}>
+        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 8 }}>
           {curated.newFromPages.length > 0 ? (
             <View>
               {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
@@ -98,6 +96,6 @@ export default function Feed() {
         </FirstLoadLanding>
       ) : null}
       {curated !== null ? <Discovery tab="feed" empty={empty} /> : null}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }

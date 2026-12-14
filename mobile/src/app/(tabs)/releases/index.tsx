@@ -10,7 +10,8 @@
  */
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
-import { FlatList, RefreshControl } from 'react-native';
+import { FlatList } from 'react-native';
+import { createAnimatedComponent } from 'react-native-reanimated';
 
 import { useAppBar, useAppBarAtRest } from '@/components/AppBar';
 import { Discovery } from '@/components/discovery/Discovery';
@@ -34,7 +35,6 @@ import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
 import { useAppState } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
 import { endLink, followLink, useReleaseFilter } from '@/state/releaseFilter';
-import { useRefresh } from '@/state/refresh';
 
 type Row = RowRelease & { readonly buyers: readonly FanRef[] };
 
@@ -71,11 +71,13 @@ function render({ item }: { item: Item }) {
   }
 }
 
+// Keep the filter's cell renderer. Reanimated's FlatList replaces it.
+const ReleaseList = createAnimatedComponent(FlatList<string>);
+
 export default function NewReleases() {
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  const refresh = useRefresh('releases');
   const { db } = useAppState();
   const { loaded, saved, settings, view, visit, selection } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased (components/filter/FilterEase.tsx).
@@ -150,8 +152,8 @@ export default function NewReleases() {
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
 
-  return (
-    <FlatList
+  return appBar.wrap(
+    <ReleaseList
       key={visit?.id ?? 'ordinary'}
       maintainVisibleContentPosition={visit ? { minIndexForVisible: 0 } : undefined}
       {...listProps}
@@ -165,7 +167,6 @@ export default function NewReleases() {
         : empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
       ListFooterComponentStyle={EMPTY_PLACE}
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
-      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     />
   );
 }

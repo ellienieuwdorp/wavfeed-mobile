@@ -349,6 +349,7 @@ export const copy = {
     account: 'Checking account',
     lists: 'Checking lists',
     feed: 'Checking feed',
+    recent: 'Latest activity',
     dates: 'Release dates',
     catalog: 'Checking pages',
     finding: (step: number, total: number) => `Finding start ${step}/${total}`,

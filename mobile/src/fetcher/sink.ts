@@ -150,11 +150,11 @@ export type GatherSink = {
   markSwept(bandId: number, nowMs: number, ok: boolean): Promise<void>;
   afterDocuments(): Promise<void>;
   /** Undated Releases whose page is due a visit, newest Story first (ADR-0011). */
-  readUndatedReleases(nowMs: number, limit: number): Promise<readonly UndatedRelease[]>;
+  readUndatedReleases(nowMs: number, limit: number, keys?: readonly ReleaseKey[]): Promise<readonly UndatedRelease[]>;
   /** Upcoming Releases whose page is due a read again, for a Drop. */
-  readUpcomingDue(nowMs: number, limit: number, only?: ReleaseKey): Promise<readonly DueRelease[]>;
+  readUpcomingDue(nowMs: number, limit: number, only?: ReleaseKey, keys?: readonly ReleaseKey[]): Promise<readonly DueRelease[]>;
   /** Track pages a Drop still owes, which date it. */
-  readOwedTrackPages(nowMs: number, limit: number, albumId?: number): Promise<readonly OwedTrackPage[]>;
+  readOwedTrackPages(nowMs: number, limit: number, albumId?: number, keys?: readonly ReleaseKey[]): Promise<readonly OwedTrackPage[]>;
   markReleasePageAttempt(key: ReleaseKey, outcome: ReleasePageOutcome, nowMs: number): Promise<void>;
   readReminderChecks(nowMs: number, only?: ReleaseKey): Promise<readonly DueRelease[]>;
   readReleaseDateCounts(): Promise<ReleaseDateCounts>;

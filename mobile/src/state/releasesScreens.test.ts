@@ -137,7 +137,8 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/filter/FilterButton': { FILTERS_ROUTE: '/filters' }, '@/lib/useNow': clock, '@/store/queries': { readNewReleases },
   }).default as () => unknown;
   const screen = load(file, {
-    react: hooks, 'react/jsx-runtime': jsx, 'react-native': { FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
+    react: hooks, 'react/jsx-runtime': jsx, 'react-native': { FlatList: 'FlatList' },
+    'react-native-reanimated': { createAnimatedComponent: (component: unknown) => component },
     'expo-router': {
       useLocalSearchParams: () => filter.params,
       useNavigation: () => ({ setParams: (params: { people?: string }) => { filter.params = { ...filter.params, ...params }; dirty = true; } }),
@@ -146,7 +147,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     // The beat and the easing are timing, stood in as useDeferredValue is: the list applies the settings at once.
     '@/components/filter/FilterEase': { FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
     '@/state/releaseFilter': store,
-    '@/components/AppBar': { useAppBar: () => ({ scroll: {} }) },
+    '@/components/AppBar': { useAppBar: () => ({ scroll: {}, wrap: (list: unknown) => list }) },
     '@/components/EmptyState': {}, '@/components/discovery/Discovery': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/rowData': { keyedRows: (rows: Item[]) => {
       const list = keyedRows(rows, ({ item }) => item);
@@ -154,7 +155,6 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     } },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
     '@/copy': copy, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
-    '@/state/refresh': { useRefresh: () => ({ refreshing: false, onRefresh: () => {} }) },
     '@/domain/newReleases': newReleases, '@/theme/tokens': { useTokens: () => ({ c: {} }) },
   });
   const render = () => {

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import Svg, { Path } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { coverGone, endLaunch, holdLaunch, launchFinished, useLaunchReady } from '@/lib/launch';
@@ -50,7 +51,7 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
 // A native dialog sits above every React view. Mount first-run questions only after the cover is gone.
 export function LaunchCover({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
-  const { c, dark } = useTokens();
+  const { c } = useTokens();
   const hasFan = useAppState().gather.identity !== null;
   const [returning] = useState(hasFan);
   const waitForPlayer = returning && playerInAccessory();
@@ -129,16 +130,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }]}
     >
       <StatusBar style="light" />
-      {/* Expo Go can expose this view before the large cutout arrives. Keep the
-          native mark on blue until the mask can shape the page-coloured backing. */}
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: displayed ? c.bg : light.accent, justifyContent: 'center', alignItems: 'center' }, backing]}>
-        {!displayed ? (
-          <Image
-            source={dark ? require('../../../assets/images/splash-icon-dark.png') : require('../../../assets/images/splash-icon.png')}
-            style={{ width: 100, height: 46 }}
-          />
-        ) : null}
-      </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, backing]} />
       <Animated.View
         style={[{
           borderWidth: extent, borderColor: light.accent, justifyContent: 'center', alignItems: 'center',
@@ -148,6 +140,16 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       >
         <Image source={WINDOW} priority="high" allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
       </Animated.View>
+      {/* Expo Go can show the first commit before the cutout decodes. Draw the
+          splash mark directly so the rectangular image bounds are never visible. */}
+      {!displayed ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: light.accent, justifyContent: 'center', alignItems: 'center' }]}>
+          <Svg width={100} height={46} viewBox="-48 252 1120 516">
+            <Path d="M0 300C176 300 160 720 288 720C408 720 408 448 512 448C616 448 616 720 736 720C864 720 848 300 1024 300"
+              fill="none" stroke={c.bg} strokeWidth={96} strokeLinecap="round" />
+          </Svg>
+        </View>
+      ) : null}
     </View>
   );
 }
