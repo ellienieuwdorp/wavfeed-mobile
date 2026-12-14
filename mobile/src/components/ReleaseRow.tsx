@@ -8,8 +8,8 @@
  * Drop's row starts at the Track `from` names.
  */
 import { memo, type ReactNode } from 'react';
-import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import Reanimated from 'react-native-reanimated';
 
 import { creditText, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
 import { BodyPress, usePressMotion } from '@/player/motion';
@@ -154,7 +154,7 @@ function RowLight({ release, rule }: { release: RowRelease; rule: boolean }) {
     <>
       {live ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }]} /> : null}
       {ios && live ? <View pointerEvents="none" style={[styles.cover, { backgroundColor: c.bg }]} /> : null}
-      {ios && rule && !live ? <Animated.View pointerEvents="none" style={[styles.rule, { backgroundColor: c.border }, swiped]} /> : null}
+      {ios && rule && !live ? <Reanimated.View pointerEvents="none" style={[styles.rule, { backgroundColor: c.border }, swiped]} /> : null}
     </>
   );
 }
@@ -169,7 +169,6 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
   const play = usePlay();
   const { width } = useWindowDimensions();
   const { progress, onPressIn, onPressOut } = usePressMotion();
-  const lit = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) }));
   const credit = creditOf(release);
   const count = tracksOutPhrase(tracksOut, numTracks);
   const badge = tracksOutBadge(tracksOut, numTracks);
@@ -231,7 +230,7 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
             <WishlistSwipe release={release} width={width}>
               <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={RELEASE_ROW}>
                 <RowLight release={release} rule={rule} />
-                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }, lit]} />
+                <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track, opacity: progress }]} />
                 {art}
                 <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
                   {lines}

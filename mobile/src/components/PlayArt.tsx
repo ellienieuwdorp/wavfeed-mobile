@@ -8,9 +8,8 @@
  * (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9,
  * FLOW-13).
  */
-import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
 import { hueFor, releaseArtUrl } from '@/lib/format';
@@ -111,8 +110,13 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
   const { progress, onPressIn, onPressOut } = usePressMotion();
   const body = useContext(BodyPress);
   const reduced = useReduceMotion();
-  const lift = useAnimatedStyle(() => ({ transform: [{ scale: reduced ? 1 : 1 - (1 - PRESS_SCALE) * (progress.get() + (body?.get() ?? 0)) }] }));
-  const shade = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get() + (body?.get() ?? 0)) * PRESS_SHADE }));
+  const { lift, shade } = useMemo(() => {
+    const held = body ? Animated.add(progress, body) : progress;
+    return {
+      lift: reduced ? undefined : { transform: [{ scale: Animated.add(1, Animated.multiply(held, PRESS_SCALE - 1)) }] },
+      shade: { opacity: Animated.multiply(held, PRESS_SHADE) },
+    };
+  }, [body, progress, reduced]);
   const taken = useTakenBySwipe();
   const glyph = pause ? 'pause' : 'play';
   return (
