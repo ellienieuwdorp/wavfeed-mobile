@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
 import { DAY_S, FAN, session, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
+import { followedPages } from '../notifications/ui/followed';
 import { writeKv } from '../store/kv';
 import { createGatherSink, GATHER_KEY, replayAtLaunch } from '../state/gatherSink';
 import { type GatherState } from './sink';
@@ -223,6 +224,22 @@ describe('the order of a turn', () => {
     rig.asked = [];
     await turn(600_000, 'timer');
     assert.deepEqual(firsts(), ['wishlist', 'follows', 'feed']);
+  });
+
+  test('a returning Fan can finish a partial follow list even if the Feed fails', async () => {
+    rig.followed = Array.from({ length: 14 }, (_, i) => i + 1);
+    rig.listsComplete = false;
+    await turn();
+    assert.equal(rig.gather.initialWalkDone, true);
+    assert.equal((await followedPages(rig.db)).length, 14);
+    rig.followed = Array.from({ length: 360 }, (_, i) => i + 1);
+    rig.listsComplete = true;
+    rig.refuseFeed = () => ({ kind: 'unreachable' });
+    rig.asked = [];
+    assert.equal((await turn(120_000, 'refresh')).outcome, 'failed');
+    assert.equal((await followedPages(rig.db)).length, 360);
+    assert.deepEqual(rig.asked, ['follows', 'feed']);
+    assert.equal(rig.gather.followsStatus, 'complete');
   });
 
   test('a caught-up turn whose feed fails asks for no list after it (ADR-0017)', async () => {

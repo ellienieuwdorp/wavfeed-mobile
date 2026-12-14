@@ -1,11 +1,7 @@
 /** A recent feed poll alone cannot establish that the catalogs behind a roundup were checked (ADR-0031). */
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { GatherState, ListStatus } from '@/fetcher/sink';
-
-export function complete(status: ListStatus) {
-  return status === 'complete' || status === 'complete-empty';
-}
+import { complete, type GatherState } from '@/fetcher/sink';
 
 export async function coverage(db: SQLiteDatabase, state: GatherState) {
   if (!state.initialWalkDone || state.lastError || state.repair || !complete(state.followsStatus) ||

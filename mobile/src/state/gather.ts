@@ -12,9 +12,9 @@ import { AppState as NativeAppState } from 'react-native';
 
 import { isDemoFan } from '@/demo/fan';
 import { backedOff } from '@/fetcher/backoff';
-import { dueFrom, type Due } from '@/fetcher/cadence';
+import { dueFrom, elapsed, GATHER_INTERVAL_MS, type Due } from '@/fetcher/cadence';
 import { useGatherSchedule } from '@/fetcher/schedule';
-import type { GatherSink, GatherState, PausedReason, WalkState } from '@/fetcher/sink';
+import { complete, type GatherSink, type GatherState, type PausedReason, type WalkState } from '@/fetcher/sink';
 import { runGatherTurn, type Batch, type GatherReason, type TurnSummary } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { listeners } from '@/lib/listeners';
@@ -255,6 +255,8 @@ export async function readDue(db: AppState['db'], now: number, wake: 'foreground
   const due = dueFrom(walkHeld || (connected && state?.initialWalkDone !== true), state?.lastTurnAt ?? null, at);
   if (due !== 'no' || wake === 'background' || !connected) return due;
   // A short trip away from the app must not strand half a catalog until the next timer.
+  if (state?.identity?.username && !complete(state.followsStatus ?? 'pending') &&
+      elapsed(state.followsAskedAt ?? null, at, GATHER_INTERVAL_MS)) return 'due';
   if (state?.repair != null) return 'walk';
   if (backedOff(await readBackoff(db, 'band_details'), at)) return 'no';
   return (await catalogCoverage(db)).remaining > 0 ? 'due' : 'no';
