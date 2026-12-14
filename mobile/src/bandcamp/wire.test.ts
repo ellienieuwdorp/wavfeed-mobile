@@ -34,3 +34,16 @@ test('reads each answer the probe can get', () => {
   ];
   for (const [name, answer, expected] of cases) assert.deepEqual(readProbe(answer), expected, name);
 });
+
+test('only a gather extracts explicit purchases for the matching Fan', () => {
+  const probe = (owner: number, include: boolean) => readProbe(wire(200, JSON_TYPE, JSON.stringify({
+    fan_id: 7, collection_summary: { fan_id: owner, tralbum_lookup: {
+      t2: { purchased: 1 }, a2: { purchased: true, extra: 'unneeded' }, a8: { purchased: false },
+      a3: { purchased: null }, a4: { purchased: 'false' }, a5: {}, a6: null, 'a-1': { purchased: true }, a0: { purchased: true },
+    } },
+  })), include);
+  const identity = { fanId: 7, username: null };
+  assert.deepEqual(probe(7, false), { kind: 'ok', value: identity });
+  assert.deepEqual(probe(8, true), { kind: 'ok', value: identity });
+  assert.deepEqual(probe(7, true), { kind: 'ok', value: { ...identity, purchases: ['a2', 't2'] } });
+});

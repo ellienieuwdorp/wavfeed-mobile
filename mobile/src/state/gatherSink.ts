@@ -9,7 +9,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Identity } from '@/bandcamp/wire';
-import { BAND_DETAILS_ENDPOINT } from '@/domain/endpoints';
+import { BAND_DETAILS_ENDPOINT, COLLECTION_SUMMARY_ENDPOINT } from '@/domain/endpoints';
 import type { SkippedCounts } from '@/domain/types';
 import { asRecord } from '@/domain/wire';
 import { type Backoff, type BackoffFamily, NO_BACKOFF } from '@/fetcher/backoff';
@@ -17,7 +17,7 @@ import { EMPTY_GATHER_STATE, ForeignFanError, type GatherSink, type GatherState,
 import { DEPTH_PROBE_MAX } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { fanAvatarUrl } from '@/lib/format';
-import { deleteKv, GATHER_KEY, IDENTITY_KEY, readKv, type StoredIdentity, WALK_KEY, writeKv } from '@/store/kv';
+import { deleteKv, GATHER_KEY, IDENTITY_KEY, PURCHASES_KEY, readKv, type StoredIdentity, WALK_KEY, writeKv } from '@/store/kv';
 import { feedAnswerSpans, insertRawDocument } from '@/store/rawDocuments';
 import { markSwept, readSweepDue } from '@/store/queries';
 import {
@@ -175,7 +175,12 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
 
   return {
     async putRaw(doc) {
-      const { deduped } = await insertRawDocument(db, doc);
+      const { id, deduped } = await insertRawDocument(db, doc);
+      // A collection can return to an earlier, deduplicated answer after a removal (ADR-0031).
+      if (doc.endpoint === COLLECTION_SUMMARY_ENDPOINT && await readKv<number>(db, PURCHASES_KEY) !== id) {
+        await writeKv(db, PURCHASES_KEY, id);
+        invalidate();
+      }
       if (doc.endpoint === BAND_DETAILS_ENDPOINT) {
         const payload = asRecord(doc.payload);
         if (typeof payload?.bandId === 'number') details.set(payload.bandId, payload.bandDetails);

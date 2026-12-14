@@ -49,7 +49,10 @@ export function parseFollowingBands(payload: unknown): ParsedFollowingBands {
     const name = readText(entry, 'name') ?? readText(entry, 'band_name');
     if (!name) return;
     const image = readId(entry, 'image_id');
-    pages.set(id, { bandId: id, name, imageId: image && image > 0 ? image : null, url: null, genreId: null });
+    const host = asRecord(entry.url_hints)?.subdomain;
+    const url = typeof host === 'string' && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(host)
+      ? `https://${host}.bandcamp.com` : null;
+    pages.set(id, { bandId: id, name, imageId: image && image > 0 ? image : null, url, genreId: null });
   }
   let terminal: boolean;
   if (batch.kind === 'first') {

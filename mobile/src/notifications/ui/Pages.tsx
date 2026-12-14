@@ -20,7 +20,7 @@ import type { NotificationState } from '../context';
 import type { PageMode } from '../types';
 import { Options, Row } from './Rows';
 import { words } from './copy';
-import { selectedFirst } from './followed';
+import { pageDetail, selectedFirst } from './followed';
 import { portrait, PORTRAIT, useFirstPortraits, type usePageList } from './pageImages';
 
 const modes = [
@@ -90,10 +90,10 @@ export function Pages({ list, bottom, pages, setPage }: {
             ) : null}
           </>
         )}
-        renderItem={({ item: { id, name, url, duplicates, imageId, wishlisted } }) => {
+        renderItem={({ item }) => {
+          const { id, name, imageId } = item;
           const { key: value, label: mode } = modes.find(({ key }) => key === pages[id]) ?? modes[2];
-          const status = value !== 'off' ? mode : wishlisted ? words.wishlistCount(wishlisted) : undefined;
-          const detail = duplicates > 1 ? [url, words.pageId(id), status].filter(Boolean).join(' · ') : status;
+          const detail = pageDetail(item, value === 'off' ? undefined : mode);
           return (
             <Group>
               <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}

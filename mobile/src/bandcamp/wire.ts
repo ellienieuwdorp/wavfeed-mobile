@@ -82,7 +82,7 @@ export function parseJson(text: string): unknown {
 }
 
 /** The identity probe's answer: JSON with a numeric `fan_id` is signed in, any other readable answer signed out. */
-export function readProbe(wire: Wire | null): BandcampAnswer<Identity> {
+export function readProbe(wire: Wire | null, includePurchases = false): BandcampAnswer<Identity & { purchases?: string[] }> {
   if (wire === null) return { kind: 'unreachable' };
   if (refusedOrDown(wire.status)) return errorOf(wire);
   if (!wire.ok || !wire.contentType.includes('json')) return { kind: 'logged_out' };
@@ -94,7 +94,16 @@ export function readProbe(wire: Wire | null): BandcampAnswer<Identity> {
   const username = [body.username, summary?.username].find(
     (value): value is string => typeof value === 'string' && value !== '',
   );
-  return { kind: 'ok', value: { fanId, username: username ?? null } };
+  const identity = { fanId, username: username ?? null };
+  const lookup = asRecord(summary?.tralbum_lookup);
+  if (!includePurchases || !lookup || (summary?.fan_id !== undefined && summary.fan_id !== fanId)) return { kind: 'ok', value: identity };
+  // Only the gathering probe needs this extract. Keep account details and unrelated fields out of it (ADR-0031).
+  const purchases = Object.keys(lookup).filter((key) => {
+    if (!/^[at][1-9]\d*$/.test(key) || !Number.isSafeInteger(Number(key.slice(1)))) return false;
+    const bought = asRecord(lookup[key])?.purchased;
+    return bought === true || bought === 1;
+  }).sort();
+  return { kind: 'ok', value: { ...identity, purchases } };
 }
 
 export function formBody(fields: Readonly<Record<string, string>>): string {

@@ -7,6 +7,7 @@ import { followingBandsFirstPage } from '../../../test/fixtures';
 import { testDb } from '../../../test/nodeDb';
 import { DEMO_FAN_ID } from '../../demo/fan';
 import { FOLLOWING_BANDS_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../../domain/endpoints';
+import { createGatherSink } from '../../state/gatherSink';
 import { saveSignIn } from '../../state/signIn';
 import { IDENTITY_KEY, writeKv } from '../../store/kv';
 import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../store/projection';
@@ -17,7 +18,7 @@ import { summary } from './choices';
 import { clock, words } from './copy';
 import { fridayChoices, roundupTimes } from '../calendar';
 import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
-import { followedPages, selectedFirst } from './followed';
+import { followedPages, pageDetail, selectedFirst } from './followed';
 
 test('a fresh sign-in or Demo replacement offers setup once, never for a different Fan or a reconnect', async (t) => {
   for (const demo of [false, true]) {
@@ -149,4 +150,48 @@ test('Tokyo offers real local choices, preserves Saturday on restore and advance
   assert.equal(after.ranges[0]?.date.getMonth(), 2);
   assert.deepEqual(fridayChoices(now, { ...friday, minute: 1080 }), options);
   assert.equal(fridayChoices(new Date(2028, 0), friday), undefined);
+});
+
+test('Page ranking combines confirmed purchases with wishlist items once, scoped to this Fan', async (t) => {
+  const db = await testDb(t);
+  await writeKv(db, IDENTITY_KEY, { fanId: 7 });
+  const sink = createGatherSink({ db, setGather() {}, invalidate() {} });
+  await db.execAsync(`
+    insert into pages(band_id, name, first_seen_at, last_seen_at) values (1,'A','',''),(2,'B','','');
+    insert into follows values (1,'',''),(2,'','');
+    insert into releases(item_type,item_id,band_id,url,title,first_seen_at,last_seen_at) values
+      ('a',1,2,'','','',''),('t',1,2,'','','',''),('a',2,1,'','','','');
+    insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,''), ('a',2,1,''), ('a',3,2,''), ('a',4,1,'');`);
+  async function snapshot(purchases: string[]) {
+    await sink.putRaw({ endpoint: 'collection_summary', fetchedAt: new Date().toISOString(), payload: { fanId: 7, purchases } });
+    return followedPages(db);
+  }
+  const both = await snapshot(['a1', 't1', 't9']);
+  assert.deepEqual(both.map((p) => [p.name, p.owned, p.wishlisted]), [['B', 2, 1], ['A', 0, 2]]);
+  assert.ok(both[0]);
+  assert.equal(pageDetail(both[0]), '2 in your collection · 1 on your wishlist');
+  assert.equal(pageDetail(both[0], words.full), words.full);
+  const cleared = await snapshot([]);
+  assert.equal(cleared[0]?.name, 'A');
+  assert.equal(cleared[0].owned, 0);
+  assert.deepEqual(await snapshot(['a1', 't1', 't9']), both);
+  await writeKv(db, IDENTITY_KEY, { fanId: 8 });
+  assert.deepEqual(await followedPages(db), cleared);
+});
+
+test('same-name Pages show the Bandcamp address from either follow batch, even in an older store', async (t) => {
+  const db = await testDb(t);
+  const profile = (band_id: number, subdomain: string) => ({ band_id, name: 'Echo', url_hints: { subdomain } });
+  const batches = [
+    { item_cache: { following_bands: { 3: profile(3, 'echo') } }, following_bands: { item_count: 3 } },
+    { followeers: [profile(4, 'echo-2'), profile(5, 'not/a/host')], more_available: false },
+  ];
+  for (const [index, followingBands] of batches.entries()) {
+    await insertRawDocument(db, { endpoint: FOLLOWING_BANDS_ENDPOINT, fetchedAt: new Date().toISOString(), payload: { page: index + 1, followingBands } });
+  }
+  await fold(db);
+  const pages = await followedPages(db);
+  assert.deepEqual(pages.map((row) => pageDetail(row)), ['echo.bandcamp.com', 'echo-2.bandcamp.com', undefined]);
+  await db.execAsync('update pages set url = null');
+  assert.deepEqual(await followedPages(db), pages);
 });

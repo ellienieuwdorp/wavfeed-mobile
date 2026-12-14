@@ -66,7 +66,6 @@ import {
   FORM_CONTENT_TYPE,
   formBody,
   HTML_ACCEPT,
-  type Identity,
   isFetchableTarget,
   JSON_ACCEPT,
   JSON_CONTENT_TYPE,
@@ -342,12 +341,12 @@ export class BandcampSession {
     }
   }
 
-  async probeIdentity(signal?: AbortSignal): Promise<BandcampAnswer<Identity>> {
+  async probeIdentity(signal?: AbortSignal, includePurchases = false) {
     const wire = await this.ask(`${this.baseUrl}${COLLECTION_SUMMARY_PATH}`, {
       headers: { Accept: JSON_ACCEPT },
       credentials: 'include',
     }, signal);
-    return readProbe(wire);
+    return readProbe(wire, includePurchases);
   }
 
   /**
