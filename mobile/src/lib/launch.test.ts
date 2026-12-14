@@ -36,6 +36,9 @@ test('Welcome still needs both layout and its mark, and finishing never re-arms 
   assert.equal(launch.useLaunchReady(false, '/welcome'), true);
   assert.equal(launch.useLaunchReady(true, '/'), false);
   launch.endLaunch();
+  assert.equal(launch.useLaunchSettled(), false);
+  launch.coverGone();
+  assert.equal(launch.useLaunchSettled(), true);
   assert.equal(launch.launchFinished(), true);
   assert.equal(launch.useLaunchReady(true, '/'), true);
 });

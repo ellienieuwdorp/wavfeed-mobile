@@ -6,6 +6,7 @@ import { useSyncExternalStore } from 'react';
 import { listeners } from './listeners';
 
 let finished = false;
+let settled = false;
 
 const { subscribe, notify } = listeners();
 let laidOut = false;
@@ -45,6 +46,17 @@ export function holdLaunch(): void {
 
 export function launchFinished(): boolean {
   return finished;
+}
+
+// Hiding the native splash starts the wave. Background tabs can warm once the cover unmounts.
+export function useLaunchSettled(): boolean {
+  return useSyncExternalStore(subscribe, () => settled);
+}
+
+export function coverGone(): void {
+  if (settled) return;
+  settled = true;
+  notify();
 }
 
 export function endLaunch(): void {

@@ -3,6 +3,7 @@ import { useRootNavigationState } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { useLaunchSettled } from '@/lib/launch';
 import { dayKey, useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { useAppState } from '@/state/appState';
@@ -40,6 +41,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const owner = !SAMPLE_MODE && standingOf(gather.identity, gather.pausedReason) === 'connected'
     ? gather.identity?.fanId ?? null : null;
   useTaps(owner);
+  const settled = useLaunchSettled();
   const now = useNow();
   const day = dayKey(now);
   const offset = now.getTimezoneOffset();
@@ -54,21 +56,28 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const refresh = () => { void read().catch(() => undefined); };
-    const resume = () => { refresh(); void reconcile(db); };
-    resume();
+    refresh();
     const unsubscribe = changes.subscribe(refresh);
-    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') resume(); });
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
     return () => { unsubscribe(); sub.remove(); };
-  }, [db, read, day, offset]);
+  }, [read, day, offset]);
 
   useEffect(() => {
-    if (!wantsFacts || owner === null) return;
+    if (!settled) return;
+    const resume = () => { void reconcile(db); };
+    resume();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') resume(); });
+    return () => sub.remove();
+  }, [db, owner, day, offset, settled]);
+
+  useEffect(() => {
+    if (!settled || !wantsFacts || owner === null) return;
     let active = true;
     void readFacts(db, Date.now()).then((facts) => {
       if (active) setMusic({ owner, facts });
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [db, owner, version, wantsFacts]);
+  }, [db, owner, version, wantsFacts, settled]);
 
   const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = true) => {
     if (owner === null) return;

@@ -7,7 +7,7 @@ import { AppState, Platform, StyleSheet, useWindowDimensions, View } from 'react
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { endLaunch, holdLaunch, launchFinished, useLaunchReady } from '@/lib/launch';
+import { coverGone, endLaunch, holdLaunch, launchFinished, useLaunchReady } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
@@ -114,6 +114,10 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     start();
     return () => cancelAnimation(elapsed);
   }, [elapsed, gone, ready, reduce, returning, timedOut, waitForPlayer, waiting]);
+
+  useEffect(() => {
+    if (gone) coverGone();
+  }, [gone]);
 
   if (gone) return children;
   if (timedOut && !ready) return null;
