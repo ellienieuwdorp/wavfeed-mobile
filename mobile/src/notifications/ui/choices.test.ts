@@ -17,7 +17,7 @@ import { summary } from './choices';
 import { clock, words } from './copy';
 import { fridayChoices, roundupTimes } from '../calendar';
 import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
-import { followedPages } from './followed';
+import { followedPages, selectedFirst } from './followed';
 
 test('a fresh sign-in or Demo replacement offers setup once, never for a different Fan or a reconnect', async (t) => {
   for (const demo of [false, true]) {
@@ -80,6 +80,8 @@ test('the first follow batch and continuations populate the picker before a Swee
   assert.deepEqual(ranked.map((row) => [row.name, row.imageId, row.wishlisted]), [
     ['Coda', null, 2], ['Band 14', 40118822, 1], ['Band 12', 40118822, 0],
   ]);
+  assert.deepEqual(selectedFirst(ranked, { 12: 'all' }).map((row) => row.id), ['12', '21', '14']);
+  assert.deepEqual(selectedFirst(ranked, {}, new Map([['14', 0], ['12', 1]])).map((row) => row.id), ['14', '12', '21']);
   await writeKv(db, PROJECTION_VERSION_KEY, 12);
   await db.execAsync('delete from pages');
   assert.equal(await ensureProjectionVersion(db), true);

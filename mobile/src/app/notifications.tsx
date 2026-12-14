@@ -19,6 +19,7 @@ import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } 
 import { Controls } from '@/notifications/ui/Controls';
 import { words } from '@/notifications/ui/copy';
 import { Pages } from '@/notifications/ui/Pages';
+import { usePageList } from '@/notifications/ui/pageImages';
 import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { standingOf } from '@/state/standing';
@@ -111,6 +112,7 @@ function Screen({ setup }: { setup: boolean }) {
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
   const saved = setup && failure === 'delayed';
   const p = setup ? draft : preferences;
+  const list = usePageList(p.pages, pages);
   const active = setup ? optedIn : !p.paused && (optedIn || selected(p) || p.paused === false);
   const enabled = loaded && permission === 'granted' && active;
   const blocked = permission === 'denied';
@@ -190,7 +192,7 @@ function Screen({ setup }: { setup: boolean }) {
             <Modal statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => openPages(false)}>
               <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
                 <Header back={() => openPages(false)} />
-                <Pages bottom={bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
+                <Pages list={list} bottom={bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
                   setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
                 } : setPage} />
               </View>

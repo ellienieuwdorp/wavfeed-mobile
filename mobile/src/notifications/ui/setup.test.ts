@@ -80,6 +80,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       '@/notifications/ui/copy': { words },
       '@/notifications/ui/Controls': { Controls: 'controls' },
       '@/notifications/ui/Pages': { Pages: 'pages' },
+      '@/notifications/ui/pageImages': { usePageList: () => ({}) },
       'expo-status-bar': {},
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
@@ -165,4 +166,36 @@ test('Usage waits through Connect, background consent, setup and permission unti
   render();
   await setImmediate();
   assert.deepEqual(routes, ['/notifications?setup=1', '/usage']);
+});
+
+test('the first screen reveals portraits together, with a deadline for missing responses', () => {
+  let timeout: (() => void) | undefined;
+  let shown = false;
+  const modules: Record<string, unknown> = {
+    react: {
+      useState: () => [shown, () => { shown = true; }],
+      useRef: (current: unknown) => ({ current }),
+      useEffect: (run: () => void) => run(),
+    },
+  };
+  const exports = {} as typeof import('./pageImages');
+  compile(new URL('./pageImages.ts', import.meta.url)).runInNewContext({
+    exports, require: (id: string) => modules[id] ?? {},
+    setTimeout: (callback: () => void, ms: number) => {
+      assert.ok(ms > 0 && ms < 500);
+      timeout = callback;
+    },
+  });
+  const rows = [null, 11, 12, 13].map((imageId, i) => ({ id: String(i), imageId }));
+  const first = exports.useFirstPortraits(rows, 3);
+  first.finish('1');
+  first.finish('1');
+  first.finish('3');
+  assert.equal(shown, false);
+  first.finish('2');
+  assert.equal(shown, true);
+  shown = false;
+  timeout?.();
+  assert.equal(shown, true);
+  assert.equal(exports.useFirstPortraits(rows, 3).ready, true);
 });
