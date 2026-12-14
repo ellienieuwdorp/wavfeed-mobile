@@ -4,7 +4,8 @@
  * not drawn; all three empty draw the view's empty state.
  */
 import { router, useNavigation } from 'expo-router';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
@@ -16,7 +17,6 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
 import { useNow } from '@/lib/useNow';
 import { useLiveQuery } from '@/state/appState';
-import { useRefresh } from '@/state/refresh';
 import { readCurated } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
 
@@ -35,18 +35,16 @@ export default function Feed() {
   const clearance = useDockClearance();
   const now = useNow();
   const curated = useLiveQuery((db) => readCurated(db));
-  const refresh = useRefresh('feed');
   const appBar = useAppBar();
   const openReleases = useOpenReleases();
   const empty =
     curated !== null && curated.newFromPages.length === 0 && curated.boughtByFollowed.length === 0 && curated.inTheirOwnWords.length === 0;
 
-  return (
-    <ScrollView
+  return appBar.wrap(
+    <Animated.ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
-      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
     >
       <ScreenHeader />
       {curated !== null && !empty ? (
@@ -93,6 +91,6 @@ export default function Feed() {
           <EmptyState skeleton="feed" filling={copy.empty.fillingCurated} nothing={copy.empty.curated} />
         </View>
       ) : null}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }

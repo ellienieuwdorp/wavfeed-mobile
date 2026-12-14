@@ -6,7 +6,8 @@ import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
@@ -26,7 +27,6 @@ import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { turnRunning } from '@/state/gather';
 import { patchGather, readStoredIdentity } from '@/state/gatherSink';
-import { useRefresh } from '@/state/refresh';
 import { standingOf } from '@/state/standing';
 import { countRawDocuments } from '@/store/rawDocuments';
 import { readOverview } from '@/store/queries';
@@ -96,10 +96,8 @@ export default function Settings() {
   const { gather } = app;
   const now = useNow();
   const clearance = useDockClearance();
-  const appBar = useAppBar();
   const scheme = useAppearanceChoice();
   const [signingOut, setSigningOut] = useState(false);
-  const refresh = useRefresh('settings');
   const identity = useLiveQuery(readStoredIdentity) ?? null;
   const connect = () => router.push(connectHref('settings'));
   const usage = useSharing();
@@ -161,6 +159,7 @@ export default function Settings() {
   // not happen. The row shows a spinner and takes no press while it runs. Bandcamp's art and Fan faces that expo-image
   // keeps on disk go too, so nothing gathered outlives the press (finding PRIV-3, the privacy page).
   const [removing, setRemoving] = useState(false);
+  const appBar = useAppBar(null, signingOut || removing);
   const remove = () => {
     setRemoving(true);
     void (async () => {
@@ -318,10 +317,9 @@ export default function Settings() {
     </>
   );
 
-  return (
-    <ScrollView
+  return appBar.wrap(
+    <Animated.ScrollView
       {...appBar.scroll}
-      refreshControl={refresh.enabled && !signingOut && !removing ? <RefreshControl {...refresh} /> : undefined}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: 40 + clearance }}
     >
@@ -342,6 +340,6 @@ export default function Settings() {
       {usageGroup}
       <GroupHead label={s.aboutHead} />
       {ios ? iosActions : androidActions}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }

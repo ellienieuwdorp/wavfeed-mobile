@@ -9,6 +9,7 @@ import { AppBarFrame, BAR } from '@/components/AppBar';
 import { TabStatus } from '@/components/TabStatus';
 import { copy } from '@/copy';
 import { WithDock } from '@/components/player/Dock';
+import { useRefresh } from '@/state/refresh';
 import { scaledSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
@@ -37,6 +38,7 @@ export function useBarCover(pushed: boolean): Animated.AnimatedInterpolation<num
 export type Pushed = { readonly name: string; readonly title: string };
 
 export function TabStack({ tab, pushed = [] }: { tab: keyof typeof copy.views; pushed?: readonly Pushed[] }) {
+  const refresh = useRefresh(tab);
   const title = copy.views[tab];
   const raised = tab === 'settings';
   const filter = tab === 'releases';
@@ -49,7 +51,7 @@ export function TabStack({ tab, pushed = [] }: { tab: keyof typeof copy.views; p
     <View style={{ flex: 1, backgroundColor: background }}>
       <WithDock page={background} filter={filter}>
         <Stack
-          screenLayout={({ route, children }) => (route.name !== 'index' ? children : <AppBarFrame tab={tab} status={(count) => <TabStatus tab={tab} count={count} />} background={background}>{children}</AppBarFrame>)}
+          screenLayout={({ route, children }) => (route.name !== 'index' ? children : <AppBarFrame refresh={refresh} tab={tab} status={(count) => <TabStatus tab={tab} count={count} />} background={background}>{children}</AppBarFrame>)}
           screenOptions={{
             headerShown: false,
             headerLargeTitle: false,

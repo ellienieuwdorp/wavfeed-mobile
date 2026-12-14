@@ -1,12 +1,14 @@
 /** The expanded tab title and the compact bar that takes over on scroll. Both hold the same trailing status. */
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, Platform, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { copy } from '@/copy';
+import type { useRefresh } from '@/state/refresh';
 import { largeTitleSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
+import { PullSpace, PullSurface, usePullWave } from './PullWave';
 import { Type } from './Type';
 
 const ios = Platform.OS === 'ios';
@@ -26,6 +28,9 @@ const WORDS = [-6, -2] as const;
 const AWAY = -1000;
 
 type Frame = {
+  wrap: (list: ReactElement) => ReactElement;
+  onScroll: ReturnType<typeof usePullWave>['onScroll'];
+  setBlocked: (blocked: boolean) => void;
   tab: keyof typeof copy.views;
   status: (count: number | null) => ReactNode;
   count: number | null;
@@ -42,11 +47,13 @@ const FrameContext = createContext<Frame | null>(null);
 
 type List = { getNativeScrollRef: () => unknown };
 
-/** What a tab's list spreads on itself: the ref that ties the bar to its scroll,. */
-export function useAppBar(count: number | null = null) {
+/** The native driver follows the title while the pull reads the same scroll events on the UI thread. */
+export function useAppBar(count: number | null = null, blocked = false) {
   const frame = useContext(FrameContext);
   const setCount = frame?.setCount;
   useEffect(() => setCount?.(count), [count, setCount]);
+  const setBlocked = frame?.setBlocked;
+  useEffect(() => setBlocked?.(blocked), [blocked, setBlocked]);
   const offset = frame?.scroll;
   const ref = useCallback(
     (list: List | null) => {
@@ -56,7 +63,10 @@ export function useAppBar(count: number | null = null) {
     },
     [offset],
   );
-  return { scroll: frame === null ? {} : { ref } };
+  return {
+    wrap: frame?.wrap ?? ((list: ReactElement) => list),
+    scroll: frame === null ? {} : { ref, onScroll: frame.onScroll, scrollEventThrottle: 16, overScrollMode: 'never' as const },
+  };
 }
 
 /** What replaces a tab's scrolled list, its screen having thrown, starts at the top and sends no scroll event. */
@@ -82,6 +92,10 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
   const { c, type } = useTokens();
   const { fontScale } = useWindowDimensions();
   const setSubtitle = frame?.setSubtitle;
+  const scroll = frame?.scroll;
+  const pin = useMemo(() => ios ? scroll?.interpolate({
+    inputRange: [-insets.top - 1, -insets.top], outputRange: [-1, 0], extrapolateRight: 'clamp',
+  }) : undefined, [insets.top, scroll]);
   useEffect(() => setSubtitle?.(subtitle), [setSubtitle, subtitle]);
   if (frame === null) return null;
   // iOS supplies the top inset and starts the scroll offset at its negative.
@@ -91,12 +105,15 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
       onLayout={(e) => frame.whole.setValue(Math.max(e.nativeEvent.layout.height - inset - BAR, SOONEST) - (ios ? insets.top : 0))}
       style={{ paddingTop: inset + TITLE_TOP }}
     >
-      <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 16 }}>
-        <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
-          allowFontScaling={!ios}
-          style={{ flexShrink: 1, color: c.ink, ...(ios ? { fontSize: largeTitleSize(fontScale), fontWeight: '700', letterSpacing: -0.7 } : { fontSize: type.viewTitle, lineHeight: TITLE_LINE }) }}>{copy.views[frame.tab]}</Type>
-        {frame.status(frame.count)}
-      </View>
+      <Animated.View style={pin ? { transform: [{ translateY: pin }] } : undefined}>
+        <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 16 }}>
+          <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+            allowFontScaling={!ios}
+            style={{ flexShrink: 1, color: c.ink, ...(ios ? { fontSize: largeTitleSize(fontScale), fontWeight: '700', letterSpacing: -0.7 } : { fontSize: type.viewTitle, lineHeight: TITLE_LINE }) }}>{copy.views[frame.tab]}</Type>
+          {frame.status(frame.count)}
+        </View>
+      </Animated.View>
+      {ios ? null : <PullSpace />}
       {children}
     </View>
   );
@@ -131,17 +148,19 @@ function CollapsedBar({ frame, background, fill }: { frame: Frame; background: s
 }
 
 /** The bar belongs to the root screen, so a pushed screen covers it. */
-export function AppBarFrame({ tab, status, background, children }: { tab: Frame['tab']; status: Frame['status']; background: string; children: ReactNode }) {
+export function AppBarFrame({ refresh, tab, status, background, children }: { refresh: ReturnType<typeof useRefresh>; tab: Frame['tab']; status: Frame['status']; background: string; children: ReactNode }) {
   const [count, setCount] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const [fill, setFill] = useState<ReactNode>(null);
   const { top } = useSafeAreaInsets();
   const [{ scroll, whole }] = useState(() => ({ scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }), whole: new Animated.Value(SOONEST, { useNativeDriver: true }) }));
-  const frame = { tab, status, count, setCount, subtitle, setSubtitle, setFill, scroll, whole };
+  const [blocked, setBlocked] = useState(false);
+  const pull = usePullWave(refresh, blocked, TITLE_TOP);
+  const frame = { wrap: pull.wrap, onScroll: pull.onScroll, setBlocked, tab, status, count, setCount, subtitle, setSubtitle, setFill, scroll, whole };
   return (
     <FrameContext value={frame}>
       <View style={{ flex: 1 }}>
-        {children}
+        <PullSurface pull={pull}>{children}</PullSurface>
         <CollapsedBar frame={frame} background={background} fill={fill} />
       </View>
     </FrameContext>
