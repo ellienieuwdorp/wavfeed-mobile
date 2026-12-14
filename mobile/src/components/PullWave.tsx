@@ -195,21 +195,24 @@ export function Separator({ pull }: { pull: Pull }) {
     return { d: curve.get(), strokeOpacity, strokeWidth };
   });
   const ink = useAnimatedProps(() => ({ d: curve.get() }));
+  // SVG redraws its whole surface when the path changes. Expand once for a drag,
+  // then keep both strokes inside the header strip throughout the gather.
+  const surface = useAnimatedStyle(() => ({ height: drag.get() > 0 ? height / 2 : BASE * 2 }));
   const clip = useAnimatedStyle(() => ({
     width: width * (fill?.get() ?? 0),
     opacity: visible?.get() ?? 0,
   }));
   return (
-    <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
-      style={{ position: 'absolute', top: -BASE, left: 0 }}>
-      <Svg width={width} height={height / 2}>
+    <Animated.View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
+      style={[{ position: 'absolute', top: -BASE, left: 0, width }, surface]}>
+      <Svg width={width} height="100%">
         <Stroke stroke={c.accent} strokeLinecap="round" fill="none" animatedProps={track} />
       </Svg>
-      <Animated.View style={[{ position: 'absolute', top: 0, left: 0, overflow: 'hidden' }, clip]}>
-        <Svg width={width} height={height / 2}>
+      <Animated.View style={[{ position: 'absolute', top: 0, bottom: 0, left: 0, overflow: 'hidden' }, clip]}>
+        <Svg width={width} height="100%">
           <Stroke stroke={c.accent} strokeWidth={INK_WIDTH} strokeLinecap="round" fill="none" animatedProps={ink} />
         </Svg>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 }

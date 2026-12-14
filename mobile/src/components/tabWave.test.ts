@@ -15,6 +15,8 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
     visible: fixed(1), fill: fixed(0.4), phase: { get: () => phase },
     level: fixed(1), emphasis: fixed(0), signal: { get: path },
   };
+  const styles: (() => { height?: number })[] = [];
+  const surfaces = () => styles.map((style) => style().height).filter((height) => height !== undefined);
   const strokes: (() => { d: string })[] = [];
   const imports: Record<string, unknown> = {
     react: { createContext: () => null, useContext: () => progress },
@@ -24,7 +26,7 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
       createAnimatedComponent: () => null,
       useDerivedValue: (get: () => string) => ({ get }),
       useAnimatedProps: (props: () => { d: string }) => strokes.push(props),
-      useAnimatedStyle: () => null,
+      useAnimatedStyle: (style: () => { height?: number }) => styles.push(style),
     },
     'expo-router': { useIsFocused: () => focused },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
@@ -41,7 +43,11 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
   for (phase of [0, 0.25, 0.5]) {
     for (const stroke of strokes) assert.equal(stroke().d, path());
   }
+  assert.deepEqual(surfaces(), [20, 20]);
   distance = 50;
+  assert.deepEqual(surfaces(), [437, 20]);
   for (const stroke of strokes.slice(0, 2)) assert.notEqual(stroke().d, path());
   for (const stroke of strokes.slice(2)) assert.equal(stroke().d, path());
+  distance = 0;
+  assert.deepEqual(surfaces(), [20, 20]);
 });
