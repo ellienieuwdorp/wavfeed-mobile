@@ -62,8 +62,19 @@ export function complete(status: ListStatus) {
   return status === 'complete' || status === 'complete-empty';
 }
 
+/** Raw Document ids for the last complete collection and a resumable replacement (ADR-0031). */
+export type Collection = {
+  fanId: number;
+  askedAt: number;
+  fetchedAt: number | null;
+  next: string | null;
+  pending: number[];
+  published: number[];
+};
+
 /** Epoch milliseconds, but `newestStoryDate` is unix seconds. `not_connected` means no probe has answered as a Fan. */
 export type GatherState = {
+  readonly collection: Collection | null;
   readonly identity: Identity | null;
   readonly pausedReason: PausedReason | null;
   readonly lastError: GatherFailure | null;
@@ -98,6 +109,7 @@ export type GatherState = {
 };
 
 export const EMPTY_GATHER_STATE: GatherState = {
+  collection: null,
   identity: null,
   pausedReason: null,
   lastError: null,
@@ -123,7 +135,7 @@ export const EMPTY_GATHER_STATE: GatherState = {
 };
 
 export type GatherSink = {
-  putRaw(doc: BandcampDocument): Promise<{ deduped: boolean }>;
+  putRaw(doc: BandcampDocument): Promise<{ id: number; deduped: boolean }>;
   readWalk(): Promise<WalkState | null>;
   /** Feed answers with entries landed since `sinceMs` whose oldest Story is older than `below`. */
   readFeedSamples(sinceMs: number, below: number): Promise<readonly StorySample[]>;

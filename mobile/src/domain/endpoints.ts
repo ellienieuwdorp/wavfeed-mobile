@@ -3,7 +3,7 @@
  */
 import type { ItemType } from './types';
 
-export const COLLECTION_SUMMARY_ENDPOINT = 'collection_summary';
+export const COLLECTION_ITEMS_ENDPOINT = 'collection_items';
 export const FEED_PAGE_ENDPOINT = 'fan_feed_page';
 export const FEED_UPDATES_ENDPOINT = 'fan_dash_feed_updates';
 export const WISHLIST_ITEMS_ENDPOINT = 'wishlist_items';
@@ -13,7 +13,7 @@ export const BAND_DETAILS_ENDPOINT = 'band_details';
 export const FOLLOWING_BANDS_ENDPOINT = 'following_bands';
 
 export type Endpoint =
-  | typeof COLLECTION_SUMMARY_ENDPOINT
+  | typeof COLLECTION_ITEMS_ENDPOINT
   | typeof FEED_PAGE_ENDPOINT
   | typeof FEED_UPDATES_ENDPOINT
   | typeof WISHLIST_ITEMS_ENDPOINT

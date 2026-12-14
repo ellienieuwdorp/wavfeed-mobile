@@ -10,11 +10,12 @@
 import type { BandcampSession, ListWalk, OnDocument } from '../bandcamp/session';
 import { parseReleasePage } from '../domain/parseReleasePage';
 import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHost, originOf, refusedOrDown } from '../bandcamp/wire';
-import { COLLECTION_SUMMARY_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { COLLECTION_ITEMS_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { DAY_MS } from '../lib/time';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
-import { complete as listComplete, ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
+import { complete as listComplete, ForeignFanError, type Collection, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
 
 export type GatherSession = Pick<
   BandcampSession,
@@ -22,6 +23,7 @@ export type GatherSession = Pick<
   | 'pokeFeedPage'
   | 'fetchFeedUpdates'
   | 'fetchFollowingBands'
+  | 'fetchCollectionPage'
   | 'fetchWishlistItems'
   | 'fetchBandDetails'
   | 'fetchReleasePage'
@@ -203,8 +205,8 @@ async function booked<T>(ctx: Ctx, family: BackoffFamily, answer: BandcampAnswer
   return answer;
 }
 
-async function probeIdentity(ctx: Ctx, includePurchases = false) {
-  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal, includePurchases));
+async function probeIdentity(ctx: Ctx): Promise<BandcampAnswer<Identity>> {
+  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal));
 }
 
 /** `step` names a request whose failure fails the turn; the lists' failures do not. */
@@ -272,7 +274,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const before = await sink.readGatherState();
   await sink.patchGatherState({ lastTurnAt: ctx.now(), phase: 'probing' });
 
-  const probe = await probeIdentity(ctx, true);
+  const probe = await probeIdentity(ctx);
   if (probe.kind === 'logged_out') {
     // The probe answered, so no failure stands; `gather_finished` reads `lastError` as this turn's.
     await sink.patchGatherState({
@@ -288,7 +290,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return (await settle(ctx, 'probe', probe, 'probe')) === 'pending' ? 'out_of_budget' : 'failed';
   }
 
-  const { purchases, ...identity } = probe.value;
+  const identity = probe.value;
   const otherFan = before.identity !== null && before.identity.fanId !== identity.fanId;
   try {
     await sink.patchGatherState({
@@ -310,11 +312,6 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return 'paused';
   }
 
-  if (purchases && !otherFan) {
-    await store(ctx, {
-      endpoint: COLLECTION_SUMMARY_ENDPOINT, payload: { fanId: identity.fanId, purchases }, fetchedAt: new Date(ctx.now()).toISOString(),
-    });
-  }
   const state = await sink.readGatherState();
   const held = await sink.readWalk();
   const walkPending = !state.initialWalkDone || held?.kind === 'feed_walk';
@@ -322,6 +319,8 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   // Once complete, routine follow refreshes keep their usual place after the poll.
   const recover = state.initialWalkDone && !listComplete(state.followsStatus);
   if (recover && (await runFollows(ctx, identity, state)) === 'paused') return 'paused';
+  const firstCollection = state.collection?.fetchedAt == null;
+  if (state.initialWalkDone && firstCollection) await runCollection(ctx, identity, state);
   let swept = 0;
   if (walkPending) {
     const firstCatalog = async () => {
@@ -342,6 +341,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   if (ctx.feedReadAt !== null) await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
 
   if (!walkPending && (await runLists(ctx, identity, recover)) === 'paused') return 'paused';
+  if (state.initialWalkDone && !firstCollection) await runCollection(ctx, identity, state);
   if (!outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
   if (!outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
   if (state.repair !== null && feed === 'done') {
@@ -599,6 +599,39 @@ async function runList(
   return answer.kind === 'unreachable' ? 'unreachable' : 'go';
 }
 
+// Foreground only. Publish the initial pages as they arrive. Later reads replace the list only at the end (ADR-0031).
+async function runCollection(ctx: Ctx, { fanId }: Identity, state: GatherState) {
+  if (ctx.reason === 'background' || outOfBudget(ctx)) return;
+  const previous = state.collection?.fanId === fanId ? state.collection : null;
+  if (previous && (!elapsed(previous.fetchedAt, ctx.now(), DAY_MS) ||
+      (!ctx.bypassListAttemptGate && !elapsed(previous.askedAt, ctx.now(), GATHER_INTERVAL_MS)))) return;
+  if (backedOff(await ctx.sink.readBackoff('collection'), ctx.now())) return;
+  let index: Collection = previous ?? { fanId, askedAt: ctx.now(), fetchedAt: null, next: null, pending: [], published: [] };
+  for (let page = 0; page < 2 && !outOfBudget(ctx); page += 1) {
+    const answer = await booked(ctx, 'collection', await ctx.session.fetchCollectionPage(fanId, index.next, ctx.signal));
+    const at = ctx.now();
+    if (answer.kind !== 'ok') {
+      await ctx.sink.patchGatherState({ collection: { ...index, askedAt: at } });
+      break;
+    }
+    const { purchases, next } = answer.value;
+    const { id } = await ctx.sink.putRaw({
+      endpoint: COLLECTION_ITEMS_ENDPOINT, payload: { fanId, purchases }, fetchedAt: new Date(at).toISOString(),
+    });
+    // A looping continuation cannot grow the stored page list indefinitely.
+    if (next !== null && index.pending.includes(id)) {
+      await ctx.sink.patchGatherState({ collection: { ...index, askedAt: at, pending: [], next: null } });
+      break;
+    }
+    const pages = [...index.pending, id];
+    index = next === null
+      ? { fanId, askedAt: at, fetchedAt: at, published: pages, pending: [], next }
+      : { ...index, askedAt: at, pending: pages, next };
+    await ctx.sink.patchGatherState({ collection: index });
+    if (next === null) break;
+  }
+}
+
 async function runFollows(ctx: Ctx, identity: Identity, state: GatherState, firstCatalog?: () => Promise<void>): Promise<Step> {
   const { fanId, username } = identity;
   const fetchedAt = listComplete(state.followsStatus) ? state.followsFetchedAt : null;
@@ -622,6 +655,7 @@ async function runLists(ctx: Ctx, identity: Identity, checkedFollows: boolean, f
     if (checkedFollows) return;
     checkedFollows = true;
     await runFollows(ctx, identity, state, firstCatalog);
+    if (!state.initialWalkDone) await runCollection(ctx, identity, state);
   };
 
   if (listDue(ctx, state.wishlistFetchedAt, state.wishlistAskedAt) && canContinue()) {

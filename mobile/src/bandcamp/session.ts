@@ -22,6 +22,7 @@ import { Platform } from 'react-native';
 import { catalogBandId, catalogLink } from '../domain/catalogAddress';
 import { utf8Bytes } from '../domain/hash';
 import { followBatch, parseFollowingBands } from '../domain/parseFollowingBands';
+import { collectionPage, type CollectionPage } from './collection';
 import { parseWishlistItems } from '../domain/parseWishlistItems';
 import { asCount, asRecord } from '../domain/wire';
 import { SAMPLE_MODE } from '../dev/sampleMode';
@@ -57,6 +58,7 @@ import {
   type BandcampDocument,
   COLLECT_ITEM_ENDPOINT,
   COLLECT_ITEM_PATH,
+  COLLECTION_ITEMS_PATH,
   COLLECTION_SUMMARY_PATH,
   CRUMBS_PAGE_ENDPOINT,
   DEFAULT_BANDCAMP_BASE_URL,
@@ -66,6 +68,7 @@ import {
   FORM_CONTENT_TYPE,
   formBody,
   HTML_ACCEPT,
+  type Identity,
   isFetchableTarget,
   JSON_ACCEPT,
   JSON_CONTENT_TYPE,
@@ -341,12 +344,12 @@ export class BandcampSession {
     }
   }
 
-  async probeIdentity(signal?: AbortSignal, includePurchases = false) {
+  async probeIdentity(signal?: AbortSignal): Promise<BandcampAnswer<Identity>> {
     const wire = await this.ask(`${this.baseUrl}${COLLECTION_SUMMARY_PATH}`, {
       headers: { Accept: JSON_ACCEPT },
       credentials: 'include',
     }, signal);
-    return readProbe(wire, includePurchases);
+    return readProbe(wire);
   }
 
   /**
@@ -457,6 +460,20 @@ export class BandcampSession {
       token = next;
     }
     return { kind: 'ok', value: { pages, seen: ids.size, complete } };
+  }
+
+  async fetchCollectionPage(fanId: number, cursor: string | null, signal?: AbortSignal): Promise<BandcampAnswer<CollectionPage>> {
+    const token = cursor ?? `${Math.floor(Date.now() / 1000)}::a::`;
+    const wire = await this.ask(`${this.baseUrl}${COLLECTION_ITEMS_PATH}`, {
+      method: 'POST',
+      headers: { Accept: JSON_ACCEPT, 'Content-Type': JSON_CONTENT_TYPE },
+      body: JSON.stringify({ fan_id: fanId, older_than_token: token, count: 250 }),
+      credentials: 'include',
+    }, signal);
+    if (!wire) return { kind: 'unreachable' };
+    if (!wire.ok) return errorOf(wire);
+    const page = collectionPage(fanId, token, parseJson(wire.text));
+    return page ? { kind: 'ok', value: page } : errorOf(wire);
   }
 
   async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal, canContinue?: () => boolean): Promise<BandcampAnswer<ListWalk>> {

@@ -360,12 +360,39 @@ test('an installed repair resumes at its cursor and keeps its estimate separate 
   assert.equal(rig.gather.repair, null);
 });
 
-test('a gather keeps purchases separate from identity and refuses a different Fan’s purchases', async () => {
-  rig.probe = ok({ ...FAN, purchases: ['a12'] });
+test('existing follows gain collection counts before a failed poll, without a catalog or background fetch', async (t) => {
+  rig.followed = [1, 2];
+  const collection = t.mock.method(session, 'fetchCollectionPage', async () => ok({ purchases: { a10: 2, t10: 2 }, next: null }));
+  await turn(60_000, 'background');
+  assert.equal(collection.mock.callCount(), 0);
+  rig.refuseFeed = () => ({ kind: 'unreachable' });
+  assert.equal((await turn()).outcome, 'failed');
+  assert.deepEqual((await followedPages(rig.db)).map((row) => [row.id, row.owned]), [['2', 2], ['1', 0]]);
   await turn();
-  assert.deepEqual(rig.gather.identity, FAN);
-  rig.probe = ok({ ...FAN, fanId: FAN.fanId + 1, purchases: ['a44'] });
+  assert.equal(collection.mock.callCount(), 1);
+  rig.probe = ok({ ...FAN, fanId: FAN.fanId + 1 });
+  rig.clock += DAY_S * 1000;
+  assert.equal((await turn()).outcome, 'paused');
+  assert.equal(collection.mock.callCount(), 1);
+});
+
+test('a large collection resumes, deduplicates overlaps and retains the complete read during a failed replacement', async (t) => {
+  rig.followed = [2];
+  const pages = t.mock.method(session, 'fetchCollectionPage', async (_fan: number, cursor: string | null) => {
+    if (!cursor) return ok({ purchases: { a1: 2 }, next: 'second' });
+    if (cursor === 'second') return ok({ purchases: { a1: 2, t1: 2 }, next: 'last' });
+    return ok({ purchases: { a2: 2 }, next: null });
+  });
+  const count = async () => (await followedPages(rig.db))[0]?.owned;
   await turn();
-  const documents = await rig.db.getAllAsync<{payload: string}>("select payload from raw_documents where endpoint = 'collection_summary'");
-  assert.deepEqual(documents.map(({ payload }) => JSON.parse(payload)), [{ fanId: FAN.fanId, purchases: ['a12'] }]);
+  assert.equal(await count(), 2);
+  assert.equal(pages.mock.callCount(), 2);
+  await turn(60_000, 'refresh');
+  assert.equal(await count(), 3);
+  rig.clock += DAY_S * 1000;
+  pages.mock.mockImplementation(async () => ({ kind: 'error' as const, status: 429 }));
+  await turn();
+  await turn(60_000, 'refresh');
+  assert.equal(pages.mock.callCount(), 4);
+  assert.equal(await count(), 3);
 });

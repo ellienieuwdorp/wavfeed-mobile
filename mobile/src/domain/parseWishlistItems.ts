@@ -12,7 +12,7 @@ export class WishlistItemsPayloadError extends Error {
 }
 
 /** The record (`tralbum_*`) is what a heart is drawn for; the collection entry (`item_*`) is the fallback. */
-function readKey(entry: Record<string, unknown>): { readonly itemType: ItemType; readonly itemId: number } | undefined {
+export function collectionKey(entry: Record<string, unknown>): { readonly itemType: ItemType; readonly itemId: number } | undefined {
   const tralbumType = asTralbumType(readText(entry, 'tralbum_type'));
   const tralbumId = readId(entry, 'tralbum_id');
   if (tralbumType !== undefined && tralbumId !== undefined) return { itemType: tralbumType, itemId: tralbumId };
@@ -70,7 +70,7 @@ export function parseWishlistItems(payload: unknown): ParsedWishlistItems {
   const seen = new Set<string>();
   for (const raw of entries) {
     const entry = asRecord(raw);
-    const key = entry === undefined ? undefined : readKey(entry);
+    const key = entry === undefined ? undefined : collectionKey(entry);
     if (entry === undefined || key === undefined) {
       skipped.unparsable += 1;
       continue;

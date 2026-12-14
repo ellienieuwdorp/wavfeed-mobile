@@ -7,7 +7,7 @@ import { type BandcampAnswer, REFUSAL_STATUSES } from '../bandcamp/wire';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '../lib/time';
 
 /** `feed`: the probe, the feed page and the feed. */
-export type BackoffFamily = 'feed' | 'band_details' | 'release_page';
+export type BackoffFamily = 'feed' | 'collection' | 'band_details' | 'release_page';
 
 export type Backoff = {
   readonly openUntil: number;

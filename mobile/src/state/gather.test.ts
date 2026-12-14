@@ -58,6 +58,7 @@ function servedPage(olderThan: number, entryAt = purchaseAt): BandcampAnswer<Fee
 }
 
 const session: GatherSession = {
+  fetchCollectionPage: async () => ({ kind: 'ok', value: { purchases: {}, next: null } }),
   async probeIdentity() {
     turns += 1;
     events.push('probe');
@@ -479,7 +480,10 @@ test('a poll hides nothing, even with the clock set back since the first walk', 
 
 test('a short return recovers missing follows without retrying a recent attempt or waking in background', async () => {
   const now = Date.now();
-  await patchGather(app(), { initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'incomplete' });
+  await patchGather(app(), {
+    initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'incomplete',
+    collection: { fanId: FAN.fanId, askedAt: now, fetchedAt: null, next: null, pending: [], published: [] },
+  });
   assert.equal(await readDue(db, now, 'background'), 'no');
   assert.equal(await readDue(db, now), 'due');
   await patchGather(app(), { followsAskedAt: now });
@@ -509,4 +513,14 @@ test('opening resumes the missing discographies after a short background turn an
   assert.deepEqual(asked, ids);
   await gather('refresh');
   assert.deepEqual(asked, ids);
+});
+
+test('an upgrade with a current Feed and follows gathers a missing collection once in the foreground', async () => {
+  const now = Date.now();
+  await patchGather(app(), { initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'complete', followsFetchedAt: now });
+  assert.equal(await readDue(db, now, 'background'), 'no');
+  assert.equal(await readDue(db, now), 'due');
+  feed = [];
+  await gather('open');
+  assert.equal(await readDue(db, Date.now()), 'no');
 });
