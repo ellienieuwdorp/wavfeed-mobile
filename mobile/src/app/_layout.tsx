@@ -42,7 +42,7 @@ installHandler();
 /** A render error bypasses the global handler, so the root boundary reports it (src/tally/errors.ts). */
 export const ErrorBoundary = AppFailed;
 
-const UNCOUNTED = new Set(['/usage', '/filters', '/notifications', '/page']);
+const UNCOUNTED = new Set(['/usage', '/filters', '/notifications', '/notifications/pages', '/page']);
 
 /**
  * One `screen_viewed` per pathname change while sharing is on; the ask itself is never counted, it shows only before a
