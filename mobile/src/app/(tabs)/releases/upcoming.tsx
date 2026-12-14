@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { useDockClearance } from '@/components/player/Dock';
+import { keyedRows } from '@/components/rowData';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { useWeekBands, WeekHead } from '@/components/WeekHead';
 import { copy, onDayPhrase, outOnPhrase } from '@/copy';
@@ -76,14 +77,13 @@ export default function UpcomingReleases() {
     return list;
   }, [view, applied, day]);
 
+  const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands, fill } = useWeekBands(items, true);
 
   return (
     <>
       <FlatList
-        data={items}
-        keyExtractor={(i) => i.key}
-        renderItem={render}
+        {...listProps}
         CellRendererComponent={FilterEaseCell}
         {...ROW_LIST}
         {...bands}

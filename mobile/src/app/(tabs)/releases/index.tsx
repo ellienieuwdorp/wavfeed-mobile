@@ -20,6 +20,7 @@ import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
 import { useDockClearance } from '@/components/player/Dock';
 import type { RowRelease } from '@/components/playable';
+import { keyedRows } from '@/components/rowData';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { UpcomingShelf, type ShelfCard } from '@/components/UpcomingShelf';
@@ -145,6 +146,7 @@ export default function NewReleases() {
     return list;
   }, [view, sections, filtered, applied, day, selection, visit, db]);
 
+  const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
 
@@ -152,9 +154,7 @@ export default function NewReleases() {
     <FlatList
       key={visit?.id ?? 'ordinary'}
       maintainVisibleContentPosition={visit ? { minIndexForVisible: 0 } : undefined}
-      data={items}
-      keyExtractor={(i) => i.key}
-      renderItem={render}
+      {...listProps}
       CellRendererComponent={FilterEaseCell}
       {...ROW_LIST}
       {...bands}

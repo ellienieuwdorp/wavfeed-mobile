@@ -12,14 +12,14 @@ import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewSt
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 
 import { creditText, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
-import type { FanRef } from '@/domain/views';
 import { BodyPress, usePressMotion } from '@/player/motion';
-import { ripple, rowText, SCROLL_PRESS_DELAY_MS, type, useTokens } from '@/theme/tokens';
+import { ripple, rowText, PLAY_PRESS_DELAY_MS, type, useTokens } from '@/theme/tokens';
 import { useMembership } from '@/wishlist/state';
 
 import { AvatarStack } from './AvatarStack';
-import { PlayArt, useArtState, useInTransport } from './PlayArt';
-import { creditOf, usePlay, type RowRelease } from './playable';
+import { PlayArt, useArtState } from './PlayArt';
+import { creditOf, useInTransport, usePlay, type RowRelease } from './playable';
+import { sameRow, type RowProps } from './rowData';
 import { heardRow, type HeardRow, type SpokenActions } from './rowActions';
 import { RowMenu } from './RowMenu';
 import { Type } from './Type';
@@ -55,23 +55,6 @@ const RULE_LEFT = type.gutter + ART.size + GAP;
  * filter change does not hold New releases for most of a second.
  */
 export const ROW_LIST = { strictMode: true, removeClippedSubviews: false, windowSize: 5 } as object;
-
-type RowProps = {
-  release: RowRelease;
-  /** The eyebrow, "13 Oct" from onDayPhrase, in the full Upcoming list only; null in the released weeks. */
-  day: string | null;
-  /** The day as the label says it: "Wed 7" from dayLabel, "out Tue 13 Oct" with its weekday. */
-  heardDay: string;
-  /** The Tracks of a Drop or an Upcoming Release that play, and how many it has: the "1/4" badge on the art's corner. */
-  tracksOut?: number | null;
-  numTracks?: number | null;
-  /** The people you follow who bought it, as the faces. */
-  buyers: readonly FanRef[];
-  /** The Track a press starts at; the first that streams when absent. */
-  from?: string | null;
-  /** The iOS hairline under the row; false above a week head or anything else that is not a row. */
-  rule: boolean;
-};
 
 /**
  * The faces' press area reaches 44pt tall on iOS and 48dp on Android, centred on the row's two lines, and out to the
@@ -116,7 +99,7 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, onPressIn
       onLongPress={onLongPress}
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       hitSlop={{ left: GAP }}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -141,7 +124,7 @@ function IosBody({ onPress, onLongPress, onPressIn, onPressOut, style, children 
       onLongPress={onLongPress}
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       hitSlop={{ left: GAP }}
       accessible={false}
       style={style}
@@ -181,10 +164,6 @@ const styles = StyleSheet.create({
   rule: { position: 'absolute', left: RULE_LEFT, right: 0, bottom: 0, height: StyleSheet.hairlineWidth },
 });
 
-/**
- * Memoised: a list hands its rows the view's own Release objects and plain values, so when a filter change rebuilds the
- * list's items a row still standing skips its render (the author's request of 2026-10-14).
- */
 export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule }: RowProps) {
   const { c } = useTokens();
   const play = usePlay();
@@ -264,4 +243,4 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
       </RowMenu>
     </BodyPress.Provider>
   );
-});
+}, sameRow);

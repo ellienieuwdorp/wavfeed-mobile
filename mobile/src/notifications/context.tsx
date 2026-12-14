@@ -1,11 +1,11 @@
 /** One shared choice and permission state for setup, Settings, Pages and wishlist actions (ADR-0031). */
 import { createContext, useContext } from 'react';
 
-import type { PageMode, Preferences, ReleaseFact } from './types';
+import type { ReminderAlbums } from '@/wishlist/reminders';
+import type { PageMode, Preferences } from './types';
 
-export type NotificationState = {
+export type NotificationState = Pick<ReminderAlbums, 'facts' | 'checkedAt'> & {
   preferences: Preferences;
-  facts: readonly ReleaseFact[];
   loaded: boolean;
   permission: 'granted' | 'denied' | 'undetermined' | 'unavailable';
   update: (patch: Partial<Preferences>) => Promise<void>;

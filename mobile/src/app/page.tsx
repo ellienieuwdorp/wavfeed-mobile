@@ -10,6 +10,7 @@ import { ScreenFailed } from '@/components/Failed';
 import { Glyph } from '@/components/Glyph';
 import { Notice } from '@/components/Notice';
 import { MiniPlayer } from '@/components/player/MiniPlayer';
+import { keyedRows } from '@/components/rowData';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { OnPage } from '@/components/RowMenu';
 import { Type } from '@/components/Type';
@@ -120,8 +121,7 @@ function Browser({ bandId }: { bandId: string | null }) {
       <OnPage value={true}>
         <FlatList
           {...ROW_LIST}
-          data={page ? sections(page) : []}
-          renderItem={render}
+          {...keyedRows(page ? sections(page) : [], render)}
           ListHeaderComponent={page ? <Profile page={page} /> : undefined}
           ListEmptyComponent={page === null ? <ActivityIndicator style={{ marginTop: 40 }} /> : (
             <Type style={{ padding: type.gutter, color: c.sub, fontSize: type.body }}>{!page ? pageCopy.missing : page.catalogReadAt ? pageCopy.empty : pageCopy.notHeld}</Type>

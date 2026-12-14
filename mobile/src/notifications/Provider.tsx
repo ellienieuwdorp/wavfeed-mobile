@@ -7,6 +7,7 @@ import { useLaunchSettled } from '@/lib/launch';
 import { dayKey, useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { useAppState } from '@/state/appState';
+import { reminderAlbums, type ReminderAlbums } from '@/wishlist/reminders';
 import { standingOf } from '@/state/standing';
 
 import { NotificationContext, type NotificationState } from './context';
@@ -18,7 +19,7 @@ import { editChoices, reconcile, takeTap } from './runtime';
 import { NO_REMINDERS, pageChoices, type Preferences, type ReleaseFact } from './types';
 
 const initial = { loaded: false, preferences: NO_REMINDERS, permission: 'unavailable' as NotificationState['permission'] };
-const empty: readonly ReleaseFact[] = [];
+const empty = new Map<string, ReleaseFact>();
 
 function useTaps(owner: number | null) {
   const { db } = useAppState();
@@ -47,7 +48,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const offset = now.getTimezoneOffset();
   const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
   const wantsFacts = snapshot.owner === owner && !snapshot.preferences.paused && snapshot.preferences.wishlist !== 'off';
-  const [music, setMusic] = useState({ owner: null as number | null, facts: empty });
+  const [music, setMusic] = useState<ReminderAlbums>({ owner: null, facts: empty, checkedAt: 0 });
   const read = useCallback(async () => {
     if (owner === null) return;
     const [preferences, status] = await Promise.all([readPreferences(db), permission()]);
@@ -73,8 +74,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!settled || !wantsFacts || owner === null) return;
     let active = true;
-    void readFacts(db, Date.now()).then((facts) => {
-      if (active) setMusic({ owner, facts });
+    const checkedAt = Date.now();
+    void readFacts(db, checkedAt).then((facts) => {
+      if (active) setMusic((old) => reminderAlbums(old, owner, checkedAt, facts));
     }).catch(() => undefined);
     return () => { active = false; };
   }, [db, owner, version, wantsFacts, settled]);
@@ -87,6 +89,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const value = useMemo<NotificationState>(() => ({
     ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
     facts: owner === music.owner ? music.facts : empty,
+    checkedAt: owner === music.owner ? music.checkedAt : 0,
     update: (patch) => edit(() => patch, false),
     request: async () => {
       if (owner === null) return;

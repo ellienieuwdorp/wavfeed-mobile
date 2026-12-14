@@ -29,6 +29,8 @@ import type { AppState } from './appState';
 import * as filterSettings from './filterSettings';
 import type { FilterSettings } from './filterSettings';
 import type * as ReleaseFilter from './releaseFilter';
+import * as standing from './standing';
+import { keyedRows } from '../components/rowData';
 import * as gatherSink from './gatherSink';
 import * as land from './land';
 import * as mountedScreens from './mountedScreens';
@@ -57,6 +59,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const providerSlots: Slot[] = [];
   let slots = screenSlots;
   const context = { Provider: Symbol('AppStateProvider') };
+  let rowValue: unknown;
   let contextValue: AppState | null = null;
   let focused = true;
   let filtersOpen = false;
@@ -104,7 +107,10 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     },
   };
   const element = (type: unknown, props: Element['props'] & { value?: AppState }) => {
-    if (type === context.Provider) contextValue = props.value ?? null;
+    if (type === context.Provider && props.value) {
+      if ('version' in props.value) contextValue = props.value;
+      else rowValue = props.value;
+    }
     return { type, props };
   };
   const jsx = { jsx: element, jsxs: element };
@@ -113,7 +119,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/components/Failed': {}, '@/components/Replaying': {},
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
     '@/tally/errors': { reportCode: () => assert.fail('query failed') },
-    '@/wishlist/membership': {}, './gatherSink': gatherSink, './land': land,
+    '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './land': land,
     './mountedScreens': mountedScreens, './storeHandle': { ...storeHandle, openSharedStore: async () => db },
   });
   const clock = load('../lib/useNow.ts', { react: hooks });
@@ -142,6 +148,10 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/state/releaseFilter': store,
     '@/components/AppBar': { useAppBar: () => ({ scroll: {} }) },
     '@/components/EmptyState': {}, '@/components/discovery/Discovery': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
+    '@/components/rowData': { keyedRows: (rows: Item[]) => {
+      const list = keyedRows(rows, ({ item }) => item);
+      return { data: list.data.map((_, index) => list.renderItem({ index })) };
+    } },
     '@/components/ReleaseRow': { ROW_LIST: {} }, '@/components/ScreenHeader': {}, '@/components/UpcomingShelf': {}, '@/components/WeekHead': { useWeekBands: () => ({}) },
     '@/copy': copy, '@/lib/useNow': clock, '@/lib/weekSections': weekSections, '@/state/appState': state,
     '@/state/refresh': { useRefresh: () => ({ refreshing: false, onRefresh: () => {} }) },
@@ -180,6 +190,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
       // Upcoming draws the bar's fill after its list, so its root holds the list.
       return (result.props.children?.find((child) => child?.type === 'FlatList') ?? result).props.data;
     },
+    rows: () => rowValue,
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
     launch(path: string, gone: boolean) { route = path; settled = gone; dirty = true; },
@@ -231,6 +242,20 @@ async function mountedUpcoming(t: TestContext) {
   t.after(at.unmount);
   return { db, at };
 }
+
+test('sync progress keeps the row context stable while a change of standing reaches it', async (t) => {
+  const { at } = await mountedUpcoming(t);
+  await at.read();
+  const first = at.rows();
+  assert.ok(first);
+  at.app().setGather({ ...at.app().gather, storiesSoFar: 100 });
+  await at.read();
+  assert.equal(at.app().gather.storiesSoFar, 100);
+  assert.equal(at.rows(), first);
+  at.app().setGather({ ...at.app().gather, identity: { fanId: 25, username: 'test' }, pausedReason: null });
+  await at.read();
+  assert.notEqual(at.rows(), first);
+});
 
 test('a preview page refreshes mounted Upcoming facts; duplicate pages, coalesced writes and an unfocused screen respect their gates', async (t) => {
   const { db, at } = await mountedUpcoming(t);

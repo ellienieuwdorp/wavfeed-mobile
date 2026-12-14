@@ -9,8 +9,7 @@ import { announce } from '@/lib/a11y';
 import { useNotifications } from '@/notifications/context';
 import { words } from '@/notifications/ui/copy';
 import { storeItemType, type PlayableRelease } from '@/player/transport';
-import { useAppState } from '@/state/appState';
-import { standingOf } from '@/state/standing';
+import { useRowState } from '@/state/appState';
 import { noticeLifetime, NOTICE_LIFETIME_MS } from '@/state/spoken';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
@@ -21,16 +20,16 @@ import { eligibleAlbum, watching } from './reminders';
 const size = Platform.OS === 'ios' ? 44 : 48;
 
 function useAction(key: string) {
-  const { db, gather } = useAppState();
-  const { facts, preferences, watch } = useNotifications();
+  const { db, standing } = useRowState();
+  const { facts, checkedAt, preferences, watch } = useNotifications();
   const [openedAt] = useState(Date.now);
   const listen = useCallback((listener: () => void) => subscribe(db, listener), [db]);
   const confirmed = () => membershipOf(db, key) === 'on' && intentOf(db, key) === null;
   const on = useSyncExternalStore(listen, confirmed);
-  if (!on || preferences.paused || preferences.wishlist === 'off' || !key.startsWith('a:') || standingOf(gather.identity, gather.pausedReason) !== 'connected') return null;
-  const fact = facts.find((item) => item.key === key);
+  if (!on || preferences.paused || preferences.wishlist === 'off' || !key.startsWith('a:') || standing !== 'connected') return null;
+  const fact = facts.get(key);
   const enabled = watching(preferences, key);
-  if (!fact || !eligibleAlbum(fact, Math.max(openedAt, gather.lastTurnAt ?? 0), preferences.watches[key])) return null;
+  if (!fact || !eligibleAlbum(fact, Math.max(openedAt, checkedAt), preferences.watches[key])) return null;
   const lifetime = wishlistLifetime(db);
   return {
     enabled,
@@ -70,7 +69,7 @@ export function WishlistReminder({ release }: { release: Pick<PlayableRelease, '
 /** Android keeps Undo until it expires or is closed. A new line replaces the suggestion. */
 export function useReminderOffer(occupied: boolean, screenReader: boolean) {
   const { preferences } = useNotifications();
-  const { db } = useAppState();
+  const { db } = useRowState();
   const [pending, setPending] = useState<{ key: string; active: () => boolean } | null>(null);
   const offer = useCallback((album: string) => {
     if (preferences.wishlist === 'ask') setPending({ key: album, active: wishlistLifetime(db).active });
