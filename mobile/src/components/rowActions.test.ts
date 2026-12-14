@@ -11,7 +11,7 @@ import { heardRow, heardWishlist, PLAY_ACTION, playAction, spokenActions, type R
 
 function menu(ran: string[], enabled: Partial<Record<string, boolean>> = {}): RowAction[] {
   const item = (key: string, label: string): RowAction => ({ key, label, enabled: enabled[key] ?? true, run: () => ran.push(key) });
-  return [item(PLAY_ACTION, copy.rowMenu.play), item('wishlist', copy.rowMenu.add), item('open', copy.rowMenu.open), item('share', copy.rowMenu.share)];
+  return [item(PLAY_ACTION, copy.rowMenu.play), item('wishlist', copy.rowMenu.add), item('open', copy.rowMenu.open), item('share', copy.rowMenu.share), item('copy', copy.rowMenu.copy)];
 }
 
 const act = (actionName: string) => ({ nativeEvent: { actionName } });
@@ -34,6 +34,7 @@ test('every item that takes a press is offered under its menu label, play left t
     { name: 'wishlist', label: copy.rowMenu.add },
     { name: 'open', label: copy.rowMenu.open },
     { name: 'share', label: copy.rowMenu.share },
+    { name: 'copy', label: copy.rowMenu.copy },
     { name: 'bought_by', label: copy.boughtBy.title },
   ]);
   spoken.onAccessibilityAction(act('bought_by'));
@@ -44,7 +45,7 @@ test('a row that names nobody offers no Bought by', () => {
   const spoken = spokenActions(menu([]), [], () => assert.fail('nobody to open'));
   assert.deepEqual(
     spoken.accessibilityActions.map((a) => a.name),
-    ['wishlist', 'open', 'share'],
+    ['wishlist', 'open', 'share', 'copy'],
   );
   spoken.onAccessibilityAction(act('bought_by'));
 });
@@ -54,10 +55,14 @@ test('an action runs its own item, and a greyed item is neither offered nor run'
   const spoken = spokenActions(menu(ran, { wishlist: false, open: false }), [], () => undefined);
   assert.deepEqual(
     spoken.accessibilityActions.map((a) => a.name),
-    ['share'],
+    ['share', 'copy'],
   );
-  for (const name of ['share', 'wishlist', 'open', PLAY_ACTION, 'activate']) spoken.onAccessibilityAction(act(name));
-  assert.deepEqual(ran, ['share']);
+  for (const name of ['share', 'copy', 'wishlist', 'open', PLAY_ACTION, 'activate']) spoken.onAccessibilityAction(act(name));
+  assert.deepEqual(ran, ['share', 'copy']);
+});
+
+test('the copy item puts the artist, a spaced hyphen and the title on the clipboard', () => {
+  assert.equal(copy.rowMenu.copyText('Jay Mitta', 'Tatizo Pesa'), 'Jay Mitta - Tatizo Pesa');
 });
 
 test('the iOS row says the heart it hides when on, and nothing when off or not asked yet', () => {
