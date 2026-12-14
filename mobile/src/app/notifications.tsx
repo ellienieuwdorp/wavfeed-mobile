@@ -192,7 +192,7 @@ function Screen({ setup }: { setup: boolean }) {
             <Modal statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => openPages(false)}>
               <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
                 <Header back={() => openPages(false)} />
-                <Pages list={list} bottom={bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
+                <Pages list={list} bottom={insets.bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
                   setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
                 } : setPage} />
               </View>
