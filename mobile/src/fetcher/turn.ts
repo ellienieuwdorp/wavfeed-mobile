@@ -13,7 +13,8 @@ import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHo
 import { COLLECTION_ITEMS_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import { DAY_MS } from '../lib/time';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
-import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
+import { backedOff, booked } from './backoff';
+import { readBandDetails } from './bandDetails';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
 import { complete as listComplete, ForeignFanError, type Collection, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
 
@@ -38,8 +39,8 @@ export type GatherOptions = {
   readonly now: () => number;
   readonly reason: GatherReason;
   readonly budgetMs: number;
-  /** A new pull may retry incomplete lists; its chain continuations retain the attempt gate. */
-  readonly bypassListAttemptGate?: boolean;
+  /** Only the first turn of a pull gets a priority probe and may retry incomplete lists. */
+  readonly freshPull?: boolean;
   /** Ends the turn at its next step, with any request on the wire withdrawn. */
   readonly signal?: AbortSignal;
   /** The pause before the feed's one retry; a timer unless a test passes its own clock. */
@@ -95,7 +96,7 @@ type Ctx = {
   readonly reason: GatherReason;
   readonly signal: AbortSignal | undefined;
   readonly budgetMs: number;
-  readonly bypassListAttemptGate: boolean;
+  readonly freshPull: boolean;
   deadline: number;
   /** When this turn's last feed answer landed: `lastSuccessAt` once the feed step ends `done` or `pending`. */
   feedReadAt: number | null;
@@ -139,7 +140,7 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
     reason: options.reason,
     signal: options.signal,
     budgetMs: options.budgetMs,
-    bypassListAttemptGate: options.bypassListAttemptGate ?? options.reason === 'refresh',
+    freshPull: options.freshPull ?? options.reason === 'refresh',
     deadline: options.now() + options.budgetMs,
     feedReadAt: null,
     wait: options.wait ?? ((ms) => pause(ms, options.signal)),
@@ -197,16 +198,8 @@ function withdrawn(ctx: Ctx, answer: Refusal): boolean {
   return answer.kind === 'unreachable' && ctx.signal?.aborted === true;
 }
 
-/** Books an answer in its family's back-off, in the store before the turn asks again. */
-async function booked<T>(ctx: Ctx, family: BackoffFamily, answer: BandcampAnswer<T>): Promise<BandcampAnswer<T>> {
-  const held = await ctx.sink.readBackoff(family);
-  const next = afterAnswer(held, family, answer, ctx.now());
-  if (next !== held) await ctx.sink.writeBackoff(family, next);
-  return answer;
-}
-
-async function probeIdentity(ctx: Ctx): Promise<BandcampAnswer<Identity>> {
-  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal));
+async function probeIdentity(ctx: Ctx, press = false): Promise<BandcampAnswer<Identity>> {
+  return booked(ctx, 'feed', await ctx.session.probeIdentity({ signal: ctx.signal, press }));
 }
 
 /** `step` names a request whose failure fails the turn; the lists' failures do not. */
@@ -274,7 +267,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const before = await sink.readGatherState();
   await sink.patchGatherState({ lastTurnAt: ctx.now(), phase: 'probing' });
 
-  const probe = await probeIdentity(ctx);
+  const probe = await probeIdentity(ctx, ctx.freshPull);
   if (probe.kind === 'logged_out') {
     // The probe answered, so no failure stands; `gather_finished` reads `lastError` as this turn's.
     await sink.patchGatherState({
@@ -563,7 +556,7 @@ async function finishWalk(ctx: Ctx, walk: WalkState): Promise<FeedEnd> {
 /** Incomplete reads stay due, with automatic attempts spaced by the gather cadence. */
 function listDue(ctx: Ctx, fetchedAt: number | null, askedAt: number | null): boolean {
   return elapsed(fetchedAt, ctx.now(), LIST_INTERVAL_MS) &&
-    (ctx.bypassListAttemptGate || elapsed(askedAt, ctx.now(), GATHER_INTERVAL_MS));
+    (ctx.freshPull || elapsed(askedAt, ctx.now(), GATHER_INTERVAL_MS));
 }
 
 /** Publish the first batch before paging. Only a complete snapshot can attest to an empty list (ADR-0031). */
@@ -604,7 +597,7 @@ async function runCollection(ctx: Ctx, { fanId }: Identity, state: GatherState) 
   if (ctx.reason === 'background' || outOfBudget(ctx)) return;
   const previous = state.collection?.fanId === fanId ? state.collection : null;
   if (previous && (!elapsed(previous.fetchedAt, ctx.now(), DAY_MS) ||
-      (!ctx.bypassListAttemptGate && !elapsed(previous.askedAt, ctx.now(), GATHER_INTERVAL_MS)))) return;
+      (!ctx.freshPull && !elapsed(previous.askedAt, ctx.now(), GATHER_INTERVAL_MS)))) return;
   if (backedOff(await ctx.sink.readBackoff('collection'), ctx.now())) return;
   let index: Collection = previous ?? { fanId, askedAt: ctx.now(), fetchedAt: null, next: null, pending: [], published: [] };
   for (let page = 0; page < 2 && !outOfBudget(ctx); page += 1) {
@@ -815,11 +808,10 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
   for (const bandId of due) {
     if (outOfBudget(ctx)) break;
     ctx.onBatch?.({ phase: 'sweeping', done: asked, total: due.length });
+    const answer = await readBandDetails(session, sink, bandId, ctx.now, { signal: ctx.signal });
+    if (!answer) break;
     asked += 1;
-    const answer = await session.fetchBandDetails(bandId, ctx.signal);
-    if (answer.kind !== 'ok' && withdrawn(ctx, answer)) break;
     const at = ctx.now();
-    await booked(ctx, 'band_details', answer);
 
     if (answer.kind === 'ok') {
       if (answer.value.kind === 'details') {

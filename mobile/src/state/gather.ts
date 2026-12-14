@@ -186,7 +186,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
         changes.notify();
       },
       // A manual pull retries due lists once; continuing its feed walk retains the attempt gate.
-      bypassListAttemptGate: reason === 'refresh' && turn === 0,
+      freshPull: reason === 'refresh' && turn === 0,
     }).then((summary) => noteUnreached(sink, summary, startedAt)).finally(() => {
       running = null;
     });

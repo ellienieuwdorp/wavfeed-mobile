@@ -195,7 +195,7 @@ function SignIn({ visit }: { visit: Visit }) {
     setPhase((old) => old.kind === 'checking' ? old.previous : old);
     const active = signInCheck((signal) => {
       setPhase((old) => old.kind === 'checking' ? old : { kind: 'checking', previous: old });
-      return session.probeIdentity(signal);
+      return session.probeIdentity({ signal, press: true });
     }, receive, () => setPhase({ kind: 'saveFailed' }));
     checks.current = active;
     const subscription = AppState.addEventListener('change', active.changed);

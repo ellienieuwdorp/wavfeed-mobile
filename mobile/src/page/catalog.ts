@@ -4,7 +4,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { BandcampSession } from '@/bandcamp/session';
 import { isDemoFan } from '@/demo/fan';
 import { parseBandDetails } from '@/domain/parseBandDetails';
-import { afterAnswer, backedOff } from '@/fetcher/backoff';
+import { readBandDetails } from '@/fetcher/bandDetails';
 import type { AppState } from '@/state/appState';
 import { createGatherSink } from '@/state/gatherSink';
 
@@ -26,13 +26,8 @@ async function readOnce(app: Request, bandId: string): Promise<Outcome> {
   );
   if (!page) return 'unavailable';
   const sink = createGatherSink(app);
-  const family = 'band_details';
-  if (backedOff(await sink.readBackoff(family), Date.now())) return 'failed';
-  const answer = await app.session.fetchBandDetails(Number(bandId));
-  const held = await sink.readBackoff(family);
-  const next = afterAnswer(held, family, answer, Date.now());
-  if (held !== next) await sink.writeBackoff(family, next);
-  if (answer.kind !== 'ok') return 'failed';
+  const answer = await readBandDetails(app.session, sink, Number(bandId), Date.now, { press: true });
+  if (answer?.kind !== 'ok') return 'failed';
   if (answer.value.kind === 'gone') return 'unavailable';
   await app.putRaw(answer.value.document);
   return parseBandDetails(answer.value.document.payload).skipped.unparsable ? 'failed' : 'loaded';
