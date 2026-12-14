@@ -6,16 +6,30 @@ import { listeners } from '@/lib/listeners';
 
 const changes = listeners();
 const stages = ['idle', 'probing', 'walking', 'lists', 'dating', 'sweeping'] as const;
-let preview: { phase: GatherState['phase']; finishedAt: number | null } | null = null;
+let preview: { phase: GatherState['phase']; finishedAt: number | null; recent?: 'feed' | 'dates' } | null = null;
 
-export const sampleRunning = () => preview?.finishedAt === null;
+export const sampleCheckingRecent = () => preview?.recent !== undefined;
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 export const useSampleRefresh = () => useSyncExternalStore(changes.subscribe, () => preview);
 
 export async function playSampleRefresh() {
+  if (preview?.finishedAt === null) {
+    if (sampleCheckingRecent()) return;
+    const held = preview;
+    for (const recent of ['feed', 'dates'] as const) {
+      preview = { ...held, recent };
+      changes.notify();
+      await wait(1100);
+    }
+    preview = held;
+    changes.notify();
+    return;
+  }
   for (const phase of stages) {
     preview = { phase, finishedAt: null };
     changes.notify();
-    await new Promise((resolve) => setTimeout(resolve, phase === 'idle' ? 350 : 770));
+    await wait(phase === 'idle' ? 350 : 950);
+    while (sampleCheckingRecent()) await wait(100);
   }
   preview = { phase: 'idle', finishedAt: Date.now() };
   changes.notify();

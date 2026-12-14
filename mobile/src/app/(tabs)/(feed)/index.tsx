@@ -48,7 +48,7 @@ export default function Feed() {
     >
       <ScreenHeader />
       {curated !== null && !empty ? (
-        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 4 }}>
+        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 8 }}>
           {curated.newFromPages.length > 0 ? (
             <View>
               {/* New releases with the people filter off, the Fan's tags and minimum kept. */}

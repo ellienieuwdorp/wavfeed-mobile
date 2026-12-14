@@ -4,7 +4,7 @@
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
@@ -89,10 +89,12 @@ function heldLine(held: Held | null, lastError: string | null): string {
 export default function Settings() {
   const { c } = useTokens();
   const app = useAppState();
-  const facts = useLiveQuery<Held>(async (db) => {
+  const focused = useIsFocused();
+  const facts = useLiveQuery<Held | null>(async (db) => {
+    if (!__DEV__ || !focused) return null;
     const o = await readOverview(db);
     return { documents: await countRawDocuments(db), stories: o.storyCount, releases: o.releaseCount, follows: o.followCount };
-  });
+  }, Number(focused));
   const { gather } = app;
   const now = useNow();
   const clearance = useDockClearance();
@@ -159,7 +161,7 @@ export default function Settings() {
   // not happen. The row shows a spinner and takes no press while it runs. Bandcamp's art and Fan faces that expo-image
   // keeps on disk go too, so nothing gathered outlives the press (finding PRIV-3, the privacy page).
   const [removing, setRemoving] = useState(false);
-  const appBar = useAppBar(null, signingOut || removing);
+  const appBar = useAppBar();
   const remove = () => {
     setRemoving(true);
     void (async () => {

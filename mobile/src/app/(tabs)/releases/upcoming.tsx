@@ -35,7 +35,7 @@ function render({ item, index }: { item: Item; index: number }) {
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'week':
-      return <WeekHead week={item.heading} range={item.detail} opens={index === 0} />;
+      return <WeekHead pushed week={item.heading} range={item.detail} opens={index === 0} />;
     case 'release':
       return <ReleaseRow release={item.release} day={item.day} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} rule={item.rule} />;
   }

@@ -2,12 +2,12 @@
 import { useNotice } from '@/components/noticeState';
 import { copy } from '@/copy';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { playSampleRefresh, sampleRunning, useSampleRefresh } from '@/dev/sampleRefresh';
+import { playSampleRefresh, sampleCheckingRecent, useSampleRefresh } from '@/dev/sampleRefresh';
 import { turnedOnHaptic } from '@/lib/haptics';
 import { useSharing } from '@/tally/Sharing';
 
 import { useAppState } from './appState';
-import { gatherRunning, useSyncRunning } from './gather';
+import { checkingRecent, useRecentStage } from './gather';
 import { readStoredGather } from './gatherSink';
 import { standingOf, unreached } from './standing';
 
@@ -15,20 +15,19 @@ export function useRefresh(tab: 'feed' | 'releases' | 'settings') {
   const { db, runGather, gather } = useAppState();
   const { show } = useNotice();
   const { track } = useSharing();
-  const running = useSyncRunning();
+  const recent = useRecentStage();
   const preview = useSampleRefresh();
-  const busy = running || preview?.finishedAt === null;
-  const enabled = standingOf(gather.identity, gather.pausedReason) === 'connected';
+  const busy = recent !== null || preview?.recent !== undefined;
+  const enabled = tab !== 'settings' && !busy && standingOf(gather.identity, gather.pausedReason) === 'connected';
   const onRefresh = () => {
-    if (!enabled || gatherRunning() || sampleRunning()) return;
+    if (!enabled || checkingRecent() || sampleCheckingRecent()) return;
     turnedOnHaptic();
     if (SAMPLE_MODE) {
       void playSampleRefresh();
       return;
     }
     const pulledAt = Date.now();
-    // The existing Tally's Settings slot keeps its wire name.
-    track({ name: 'feed_refreshed', props: { from: tab === 'settings' ? 'gather_now' : tab, hit_ceiling: false } });
+    track({ name: 'feed_refreshed', props: { from: tab, hit_ceiling: false } });
     void runGather('refresh')
       .then(async () => {
         const state = await readStoredGather(db);
@@ -36,5 +35,5 @@ export function useRefresh(tab: 'feed' | 'releases' | 'settings') {
       })
       .catch(() => undefined);
   };
-  return { enabled, busy, onRefresh };
+  return { enabled, onRefresh };
 }
