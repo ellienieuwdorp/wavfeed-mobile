@@ -4,7 +4,7 @@
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, PixelRatio, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 
@@ -91,10 +91,12 @@ function heldLine(held: Held | null, lastError: string | null): string {
 export default function Settings() {
   const { c } = useTokens();
   const app = useAppState();
-  const facts = useLiveQuery<Held>(async (db) => {
+  const focused = useIsFocused();
+  const facts = useLiveQuery<Held | null>(async (db) => {
+    if (!__DEV__ || !focused) return null;
     const o = await readOverview(db);
     return { documents: await countRawDocuments(db), stories: o.storyCount, releases: o.releaseCount, follows: o.followCount };
-  });
+  }, Number(focused));
   const { gather } = app;
   const now = useNow();
   const clearance = useDockClearance();

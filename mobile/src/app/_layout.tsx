@@ -92,7 +92,6 @@ export default function RootLayout() {
         <AppStateProvider runner={SAMPLE_MODE ? undefined : runner}>
           <SampleGate>
             <SharingProvider>
-              <GatherSchedule connecting={connecting} />
               <ScreenTally />
               <KeepUpProvider>
                 <PlayerProvider>
@@ -101,6 +100,7 @@ export default function RootLayout() {
                       <StatusBar style={dark ? 'light' : 'dark'} />
                       <GuardedStack />
                       <LaunchCover>
+                        <GatherSchedule connecting={connecting} />
                         <FirstRunAsk />
                       </LaunchCover>
                     </NoticeProvider>
