@@ -1,12 +1,11 @@
 /** Per-Fan choices survive a Projection rebuild. Each subscription starts at the press that enabled it (ADR-0031). */
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { GatherState } from '@/fetcher/sink';
+import { complete, type GatherState } from '@/fetcher/sink';
 import { listeners } from '@/lib/listeners';
 import { standingOf } from '@/state/standing';
 import { GATHER_KEY, readKv, writeKv } from '@/store/kv';
 
-import { complete } from './coverage';
 import { NO_REMINDERS, type Preferences } from './types';
 
 export const SETTINGS = 'reminders';

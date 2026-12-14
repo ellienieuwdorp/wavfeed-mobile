@@ -76,7 +76,7 @@ test('only a clean snapshot can report an empty list, including after interrupte
     return { kind: 'unreachable' };
   });
   await turn(600_000, 'refresh');
-  assert.deepEqual(status(), ['incomplete', 'pending']);
+  assert.deepEqual(status(), ['incomplete', 'complete-empty'], 'the returning Fan can finish follows before a broken wishlist');
   read.mock.restore();
   rig.clock += HOUR_MS;
   t.mock.method(session, 'fetchWishlistItems', async (_id: number, receive: (doc: BandcampDocument) => Promise<void>) => {

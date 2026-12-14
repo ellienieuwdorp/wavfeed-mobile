@@ -14,7 +14,7 @@ import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
-import { ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
+import { complete as listComplete, ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
 
 export type GatherSession = Pick<
   BandcampSession,
@@ -313,15 +313,16 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const state = await sink.readGatherState();
   const held = await sink.readWalk();
   const walkPending = !state.initialWalkDone || held?.kind === 'feed_walk';
-  // While a walk is pending the lists come first, as the sweep before the walk reads only followed Pages; a caught-up
-  // turn reads the feed first and the lists after it. An unreachable list is noted and left
-  // for the next turn; the steps behind it still run.
+  // Recover a missing follow list before a long or failed poll can strand the picker (ADR-0031).
+  // Once complete, routine follow refreshes keep their usual place after the poll.
+  const recover = state.initialWalkDone && !listComplete(state.followsStatus);
+  if (recover && (await runFollows(ctx, identity, state)) === 'paused') return 'paused';
   let swept = 0;
   if (walkPending) {
     const firstCatalog = async () => {
       if (!outOfBudget(ctx)) swept = await runSweep(ctx, 1);
     };
-    if ((await runLists(ctx, identity, firstCatalog)) === 'paused') return 'paused';
+    if ((await runLists(ctx, identity, recover, firstCatalog)) === 'paused') return 'paused';
     if (!outOfBudget(ctx)) swept += await runSweep(ctx, PRE_WALK_SWEEP - swept);
   }
 
@@ -335,7 +336,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   if (feed === 'unreachable' || feed === 'error') return 'failed';
   if (ctx.feedReadAt !== null) await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
 
-  if (!walkPending && (await runLists(ctx, identity)) === 'paused') return 'paused';
+  if (!walkPending && (await runLists(ctx, identity, recover)) === 'paused') return 'paused';
   if (!outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
   if (!outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
   if (state.repair !== null && feed === 'done') {
@@ -593,22 +594,29 @@ async function runList(
   return answer.kind === 'unreachable' ? 'unreachable' : 'go';
 }
 
-async function runLists(ctx: Ctx, identity: Identity, firstCatalog?: () => Promise<void>): Promise<Step> {
-  const { session, sink } = ctx;
+async function runFollows(ctx: Ctx, identity: Identity, state: GatherState, firstCatalog?: () => Promise<void>): Promise<Step> {
   const { fanId, username } = identity;
+  const fetchedAt = listComplete(state.followsStatus) ? state.followsFetchedAt : null;
+  if (!username || !listDue(ctx, fetchedAt, state.followsAskedAt) || outOfBudget(ctx)) return 'go';
+  await ctx.sink.patchGatherState({ phase: 'lists' });
+  return runList(ctx, 'follows', (receive) => ctx.session.fetchFollowingBands(fanId, username, receive, ctx.signal, () => !outOfBudget(ctx)),
+    !state.initialWalkDone && state.followsFetchedAt === null ? async () => {
+      await firstCatalog?.();
+      await ctx.sink.patchGatherState({ phase: 'lists' });
+    } : undefined);
+}
+
+async function runLists(ctx: Ctx, identity: Identity, checkedFollows: boolean, firstCatalog?: () => Promise<void>): Promise<Step> {
+  const { session, sink } = ctx;
+  const { fanId } = identity;
   const state = await sink.readGatherState();
   const canContinue = () => !outOfBudget(ctx);
   await sink.patchGatherState({ phase: 'lists' });
 
-  let checkedFollows = false;
   const follows = async () => {
-    if (checkedFollows || username === null || !listDue(ctx, state.followsFetchedAt, state.followsAskedAt) || !canContinue()) return;
+    if (checkedFollows) return;
     checkedFollows = true;
-    await runList(ctx, 'follows', (receive) => session.fetchFollowingBands(fanId, username, receive, ctx.signal, canContinue),
-      !state.initialWalkDone && state.followsFetchedAt === null ? async () => {
-        await firstCatalog?.();
-        await sink.patchGatherState({ phase: 'lists' });
-      } : undefined);
+    await runFollows(ctx, identity, state, firstCatalog);
   };
 
   if (listDue(ctx, state.wishlistFetchedAt, state.wishlistAskedAt) && canContinue()) {

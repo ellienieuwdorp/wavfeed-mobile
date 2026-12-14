@@ -58,6 +58,10 @@ export class ForeignFanError extends Error {
 export type GatherPhase = 'idle' | 'probing' | 'walking' | 'lists' | 'sweeping' | 'dating';
 export type ListStatus = 'pending' | 'failed' | 'incomplete' | 'complete-empty' | 'complete';
 
+export function complete(status: ListStatus) {
+  return status === 'complete' || status === 'complete-empty';
+}
+
 /** Epoch milliseconds, but `newestStoryDate` is unix seconds. `not_connected` means no probe has answered as a Fan. */
 export type GatherState = {
   readonly identity: Identity | null;

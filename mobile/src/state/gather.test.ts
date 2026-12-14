@@ -477,6 +477,19 @@ test('a poll hides nothing, even with the clock set back since the first walk', 
   assert.deepEqual(during[0], whole());
 });
 
+test('a short return recovers missing follows without retrying a recent attempt or waking in background', async () => {
+  const now = Date.now();
+  await patchGather(app(), { initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'incomplete' });
+  assert.equal(await readDue(db, now, 'background'), 'no');
+  assert.equal(await readDue(db, now), 'due');
+  await patchGather(app(), { followsAskedAt: now });
+  assert.equal(await readDue(db, now), 'no');
+  await patchGather(app(), { followsAskedAt: now - GATHER_INTERVAL_MS });
+  assert.equal(await readDue(db, now), 'due');
+  await patchGather(app(), { followsStatus: 'complete-empty', followsFetchedAt: now });
+  assert.equal(await readDue(db, now), 'no');
+});
+
 test('opening resumes the missing discographies after a short background turn and skips fresh ones', async (t) => {
   await patchGather(app(), { initialWalkDone: true, identity: FAN });
   feed = [];
