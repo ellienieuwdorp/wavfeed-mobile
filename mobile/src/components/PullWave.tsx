@@ -1,0 +1,215 @@
+/** The title stays in place during overscroll. The wave follows the pull into the header's progress line (ADR-0030). */
+import { useIsFocused } from 'expo-router';
+import { createContext, useContext, useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { Platform, View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector, type GestureTouchEvent } from 'react-native-gesture-handler';
+import Animated, {
+  Easing, useAnimatedProps, useAnimatedReaction, useAnimatedScrollHandler, useAnimatedStyle, useDerivedValue, useSharedValue, withDelay, withSequence, withSpring, withTiming,
+} from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { scheduleOnRN } from 'react-native-worklets';
+
+import { useReduceMotion } from '@/player/motion';
+import type { useRefresh } from '@/state/refresh';
+import { useTokens } from '@/theme/tokens';
+
+import { Progress, RELEASE_PHASE } from './tabProgress';
+import { BASE, INK_WIDTH, waveform } from './waveform';
+
+const ios = Platform.OS === 'ios';
+const READY = 60;
+const BACK = { mass: 1, stiffness: 625, damping: 50 };
+const Stroke = Animated.createAnimatedComponent(Path);
+
+function contract() {
+  'worklet';
+  return withTiming(0, { duration: 370, easing: Easing.inOut(Easing.quad) });
+}
+
+export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh>) {
+  const { top } = useSafeAreaInsets();
+  const focused = useIsFocused();
+  const active = enabled && focused;
+  const reduce = useReduceMotion();
+  // Let UIKit finish the current rebound. Switching off bounces mid-return snaps the rows through the wave.
+  const [returning, setReturning] = useState(false);
+  useEffect(() => {
+    if (!returning) return;
+    const timer = setTimeout(() => setReturning(false), 350);
+    return () => clearTimeout(timer);
+  }, [returning]);
+  const release = () => {
+    if (ios) setReturning(true);
+    onRefresh();
+  };
+  const drag = useSharedValue(0);
+  const atTop = useSharedValue(true);
+  const finger = useSharedValue(0);
+  const armed = useSharedValue(0);
+  const handoff = useSharedValue(0);
+  const visible = useContext(Progress)?.visible;
+  useAnimatedReaction(
+    () => (visible?.get() ?? 0) > 0,
+    (activeNow, before) => {
+      if (activeNow && !before && handoff.get() > 0) handoff.set(contract());
+    },
+  );
+  const track = (distance: number) => {
+    'worklet';
+    if ((drag.get() >= READY) !== (distance >= READY)) {
+      const ready = distance >= READY ? 1 : 0;
+      armed.set(reduce ? ready : withSpring(ready, { mass: 1, stiffness: 740, damping: 30 }));
+    }
+    drag.set(distance);
+  };
+  const finish = (accepted: boolean) => {
+    'worklet';
+    if (accepted && active && drag.get() >= READY) {
+      // Let the actual fill take over. If the JS thread is busy, the release
+      // keeps settling on the UI thread and can finish even without a gather.
+      if (!reduce) {
+        handoff.set(1);
+        handoff.set((visible?.get() ?? 0) > 0
+          ? withDelay(65, contract())
+          : withSequence(withTiming(0.7, { duration: 1100 }), contract()));
+      }
+      scheduleOnRN(release);
+    }
+    armed.set(reduce ? 0 : withSpring(0, BACK));
+    drag.set(reduce ? 0 : withSpring(0, BACK));
+  };
+  const held = useSharedValue(false);
+  useEffect(() => {
+    if (!focused || (!active && held.get())) {
+      held.set(false);
+      handoff.set(0);
+      drag.set(0);
+      armed.set(0);
+    }
+  }, [active, armed, drag, focused, handoff, held]);
+  const onScroll = useAnimatedScrollHandler({
+    onBeginDrag: () => {
+      if (ios) held.set(active);
+    },
+    onScroll: (event) => {
+      const y = event.contentOffset.y;
+      if (!ios) {
+        atTop.set(y <= 0);
+        return;
+      }
+      const distance = Math.max(0, -y - top);
+      if (held.get() && active) track(distance);
+    },
+    onEndDrag: (event) => {
+      if (!ios || !held.get() || !active) return;
+      held.set(false);
+      drag.set(Math.max(0, -event.contentOffset.y - top));
+      finish(true);
+    },
+  });
+  // iOS supplies the vertical travel. Observe the finger without competing with the list's pan.
+  const follow = (event: GestureTouchEvent) => {
+    'worklet';
+    const touch = event.allTouches[0];
+    if (touch) finger.set(touch.absoluteX);
+  };
+  const pan = ios ? Gesture.Native().onTouchesDown(follow).onTouchesMove(follow)
+    // Claim a downward pull before the native list intercepts vertical motion at the top.
+    : Gesture.Pan().enabled(active).activeOffsetY(5).failOffsetY(-5).failOffsetX([-9, 9])
+      .onTouchesDown((_event, manager) => {
+        if (!atTop.get()) manager.fail();
+      })
+      .onStart(() => held.set(true))
+      .onUpdate((event) => {
+        finger.set(event.absoluteX);
+        const dy = Math.max(0, event.translationY);
+        const distance = 0.6 * dy / (1 + dy / 580);
+        track(distance);
+      })
+      .onFinalize((_event, success) => {
+        if (!held.get()) return;
+        held.set(false);
+        finish(success);
+      });
+  // On iOS the native gesture must attach directly to the scroll view to keep tracking a sideways drag.
+  const wrap = (list: ReactElement) => ios ? <GestureDetector gesture={pan}>{list}</GestureDetector> : list;
+  return { wrap, onScroll, pan, bounces: enabled || returning, drag, armed, finger, handoff, reduce };
+}
+
+type Pull = ReturnType<typeof usePullWave>;
+const PullContext = createContext<Pull | null>(null);
+
+// A translated Android scroll view clips its title at the viewport edge. Move only the content below it.
+export function PullSpace() {
+  const gap = useContext(PullContext)?.drag;
+  const space = useAnimatedStyle(() => ({ height: gap?.get() ?? 0 }));
+  return <Animated.View style={space} />;
+}
+
+export function PullSurface({ pull, children }: { pull: Pull; children: ReactNode }) {
+  const { pan } = pull;
+  return (
+    <PullContext value={pull}>
+      {ios ? children : (
+        <GestureDetector gesture={pan}>
+          <View style={{ flex: 1 }}>{children}</View>
+        </GestureDetector>
+      )}
+    </PullContext>
+  );
+}
+
+export function Separator({ pull }: { pull: Pull }) {
+  const { c } = useTokens();
+  const { width, height } = useWindowDimensions();
+  const { drag, armed, finger, handoff, reduce } = pull;
+  const progress = useContext(Progress);
+  const fill = progress?.fill;
+  const visible = progress?.visible;
+  const signal = progress?.signal;
+  const phase = progress?.phase;
+  const level = progress?.level;
+  const emphasis = progress?.emphasis;
+  // Only the gesture and its rebound belong to this particular tab.
+  const curve = useDerivedValue(() => {
+    const distance = drag.get();
+    const release = reduce ? 0 : handoff.get();
+    if (distance === 0 && release === 0 && signal) return signal.get();
+    const active = !reduce && phase !== undefined && (visible?.get() ?? 0) > 0;
+    const touch = reduce ? 0.5 : Math.max(0, Math.min(1, finger.get() / width));
+    return waveform(
+      width, distance, touch, armed.get(), release,
+      active ? fill?.get() ?? 0 : 0, active ? phase.get() : RELEASE_PHASE,
+      active ? level?.get() ?? 0 : 0, active ? emphasis?.get() ?? 0 : 0,
+    );
+  });
+  const track = useAnimatedProps(() => {
+    const strength = Math.min(1, drag.get() / READY);
+    const ready = armed.get();
+    const active = visible?.get() ?? 0;
+    const idle = 0.55 + 0.17 * strength + 0.28 * ready;
+    const busy = 0.38 + 0.22 * Math.max(handoff.get(), emphasis?.get() ?? 0) + 0.15 * strength;
+    const strokeOpacity = Math.min(1, idle + active * (busy - idle));
+    const strokeWidth = 1.5 + 0.6 * strength + 0.65 * ready;
+    return { d: curve.get(), strokeOpacity, strokeWidth };
+  });
+  const ink = useAnimatedProps(() => ({ d: curve.get() }));
+  const clip = useAnimatedStyle(() => ({
+    width: width * (fill?.get() ?? 0),
+    opacity: visible?.get() ?? 0,
+  }));
+  return (
+    <View pointerEvents="none" accessible={false} importantForAccessibility="no-hide-descendants"
+      style={{ position: 'absolute', top: -BASE, left: 0 }}>
+      <Svg width={width} height={height / 2}>
+        <Stroke stroke={c.accent} strokeLinecap="round" fill="none" animatedProps={track} />
+      </Svg>
+      <Animated.View style={[{ position: 'absolute', top: 0, left: 0, overflow: 'hidden' }, clip]}>
+        <Svg width={width} height={height / 2}>
+          <Stroke stroke={c.accent} strokeWidth={INK_WIDTH} strokeLinecap="round" fill="none" animatedProps={ink} />
+        </Svg>
+      </Animated.View>
+    </View>
+  );
+}

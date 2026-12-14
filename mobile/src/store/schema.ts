@@ -4,6 +4,8 @@
  */
 import { deleteDatabaseAsync, openDatabaseAsync, type SQLiteDatabase } from 'expo-sqlite';
 
+import { SAMPLE_MODE } from '@/dev/sampleMode';
+
 import { BUSY_TIMEOUT_MS } from './foldLock';
 import { writeKv } from './kv';
 import { migrate } from './migrations';
@@ -11,7 +13,8 @@ import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from './projection';
 
 export type Store = { readonly db: SQLiteDatabase };
 
-export const STORE_FILE = 'wavfeed.db';
+// Expo Go can open the sample and a connected project in the same app sandbox.
+export const STORE_FILE = SAMPLE_MODE ? 'wavfeed-pull-preview.db' : 'wavfeed.db';
 
 /**
  * A store that opens but will not migrate is closed again, so the failure screen's "Try again" starts clean. Under WAL,
