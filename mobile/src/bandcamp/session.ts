@@ -213,7 +213,7 @@ function crumbPageOf(item: WishlistItem): string {
 function extractFollowingBands(html: string): Record<string, unknown> | null {
   const blob = asRecord(readJsonAttribute(html, 'blob', 'pagedata'));
   if (blob === undefined) return null;
-  const sequence = asRecord(blob.following_bands);
+  const sequence = asRecord(blob.following_bands_data) ?? asRecord(blob.following_bands);
   const cache = asRecord(asRecord(blob.item_cache)?.following_bands);
   if (sequence === undefined && cache === undefined) return null;
   return {
