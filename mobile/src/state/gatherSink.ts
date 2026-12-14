@@ -230,9 +230,9 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
       deps.onFold?.(summary.skipped);
       invalidate();
     },
-    readUndatedReleases: (nowMs, limit) => readUndatedReleases(db, limit, new Date(nowMs)),
-    readUpcomingDue: (nowMs, limit, only) => readUpcomingDue(db, limit, new Date(nowMs), only),
-    readOwedTrackPages: (nowMs, limit, albumId) => readOwedTrackPages(db, limit, new Date(nowMs), albumId),
+    readUndatedReleases: (nowMs, limit, keys) => readUndatedReleases(db, limit, new Date(nowMs), keys),
+    readUpcomingDue: (nowMs, limit, only, keys) => readUpcomingDue(db, limit, new Date(nowMs), only, keys),
+    readOwedTrackPages: (nowMs, limit, albumId, keys) => readOwedTrackPages(db, limit, new Date(nowMs), albumId, keys),
     markReleasePageAttempt: (key, outcome, nowMs) => markReleasePageAttempt(db, key, outcome, new Date(nowMs)),
     readReleaseDateCounts: () => readReleaseDateCounts(db),
   };

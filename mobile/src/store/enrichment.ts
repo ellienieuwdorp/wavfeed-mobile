@@ -41,6 +41,14 @@ function asItemType(value: string): ItemType | null {
   return value === 'a' || value === 't' ? value : null;
 }
 
+// A pull during history only spends its page allowance on Releases from the fresh answer.
+function within(keys?: readonly ReleaseKey[]) {
+  return keys === undefined ? { sql: '', args: [] } : {
+    sql: "and (r.item_type, r.item_id) in (select json_extract(value, '$.itemType'), json_extract(value, '$.itemId') from json_each(?))",
+    args: [JSON.stringify(keys.map(({ itemType, itemId }) => ({ itemType, itemId })))],
+  };
+}
+
 /**
  * Pre-orders first, then Tracks whose known album is absent; within each, newest
  * Story first, then wishlist-only Releases by when they were wished for.
@@ -49,8 +57,10 @@ export async function readUndatedReleases(
   db: SQLiteDatabase,
   limit: number,
   now: Date = new Date(),
+  keys?: readonly ReleaseKey[],
 ): Promise<readonly UndatedRelease[]> {
   if (limit <= 0) return [];
+  const scope = within(keys);
   const retryBefore = new Date(now.getTime() - RETRY_AFTER_MS).toISOString();
   const backoffBefore = new Date(now.getTime() - BACKOFF_MS).toISOString();
   const rows = await db.getAllAsync<{ item_type: string; item_id: number; url: string }>(
@@ -62,12 +72,13 @@ export async function readUndatedReleases(
      where r.release_date is null
        and ${REACHED}
        and ${ATTEMPT_OVER}
+       ${scope.sql}
      order by r.is_preorder desc,
        (r.item_type = 't' and r.album_id is not null and nullif(trim(r.album_title), '') is not null
          and not exists (select 1 from releases al where al.item_type = 'a' and al.item_id = r.album_id)) desc,
        newest_story is null, newest_story desc, wished_at desc
      limit ?`,
-    [BACKOFF_AFTER_FAILURES, backoffBefore, retryBefore, limit],
+    [BACKOFF_AFTER_FAILURES, backoffBefore, retryBefore, ...scope.args, limit],
   );
   const releases: UndatedRelease[] = [];
   for (const row of rows) {
@@ -83,8 +94,9 @@ export async function readUndatedReleases(
  * feed's leads first. A page last read as a phone is due once more unless a failure's wait runs (migration 7's mark).
  * A Track whose album is held is never due; the album's page is.
  */
-export async function readUpcomingDue(db: SQLiteDatabase, limit: number, now: Date = new Date(), only?: ReleaseKey): Promise<readonly DueRelease[]> {
+export async function readUpcomingDue(db: SQLiteDatabase, limit: number, now: Date = new Date(), only?: ReleaseKey, keys?: readonly ReleaseKey[]): Promise<readonly DueRelease[]> {
   if (limit <= 0) return [];
+  const scope = within(keys);
   const retryBefore = new Date(now.getTime() - RETRY_AFTER_MS).toISOString();
   const attemptOver = [BACKOFF_AFTER_FAILURES, new Date(now.getTime() - BACKOFF_MS).toISOString(), retryBefore];
   const rows = await db.getAllAsync<{ item_type: string; item_id: number; url: string }>(
@@ -100,12 +112,13 @@ export async function readUpcomingDue(db: SQLiteDatabase, limit: number, now: Da
        where r.release_date >= ?
          and ${REACHED_BY_FOLLOW_OR_STORY}
          and not ${TRACK_OF_HELD_ALBUM}
+         ${scope.sql}
          ${only === undefined ? '' : 'and r.item_type = ? and r.item_id = ?'}
      )
      where behind or stale or phone
      order by behind desc, page_tracks_read_at is not null, page_tracks_read_at, release_date, item_type, item_id
      limit ?`,
-    [...attemptOver, ...attemptOver, retryBefore, aheadFrom(now).toISOString(), ...(only === undefined ? [] : [only.itemType, only.itemId]), limit],
+    [...attemptOver, ...attemptOver, retryBefore, aheadFrom(now).toISOString(), ...scope.args, ...(only === undefined ? [] : [only.itemType, only.itemId]), limit],
   );
   const releases: DueRelease[] = [];
   for (const row of rows) {
@@ -128,8 +141,10 @@ export async function readOwedTrackPages(
   limit: number,
   now: Date = new Date(),
   albumId?: number,
+  keys?: readonly ReleaseKey[],
 ): Promise<readonly OwedTrackPage[]> {
   if (limit <= 0) return [];
+  const scope = within(keys);
   const retryBefore = new Date(now.getTime() - RETRY_AFTER_MS).toISOString();
   const backoffBefore = new Date(now.getTime() - BACKOFF_MS).toISOString();
   const rows = await db.getAllAsync<{ album_id: number; url: string; track_id: number }>(
@@ -143,9 +158,10 @@ export async function readOwedTrackPages(
        and ${REACHED_BY_FOLLOW_OR_STORY}
        and (a.attempted_at is null or a.attempted_at < d.read_at or (a.outcome = 'failed' and ${ATTEMPT_OVER})
          or (d.dated_by = 'read' and a.outcome in ('dated', 'undated') and a.asked_as_phone = 1))
+       ${scope.sql}
        ${albumId === undefined ? '' : 'and d.item_id = ?'}
      order by d.read_at desc, d.item_id, t.key`,
-    [aheadFrom(now).toISOString(), BACKOFF_AFTER_FAILURES, backoffBefore, retryBefore, ...(albumId === undefined ? [] : [albumId])],
+    [aheadFrom(now).toISOString(), BACKOFF_AFTER_FAILURES, backoffBefore, retryBefore, ...scope.args, ...(albumId === undefined ? [] : [albumId])],
   );
   const tracks = new Map<number, readonly TralbumTrack[]>();
   const owed = new Map<number, OwedTrackPage>();

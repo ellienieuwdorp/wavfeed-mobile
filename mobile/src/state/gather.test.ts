@@ -4,13 +4,13 @@
  * minute. The rig advances retry waits and moves the foreground state supplied by test/register.mjs (ADR-0017).
  */
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { followingBandsFirstPage, nrEntry, purchaseAt } from '../../test/fixtures';
 import { FAN, feedAnswer, ok, PAGE_SIZE, START, stories, type Story } from '../../test/gatherRig';
 import { openTestStore } from '../../test/nodeDb';
+import { chainStopped, FAILED_RETRIES, gatherOnClock, readDue, STALL_TURNS } from '../../test/runner';
 import type { FeedUpdatesPage, OnDocument } from '../bandcamp/session';
 import type { BandcampAnswer, Identity } from '../bandcamp/wire';
 import { loadDemo } from '../demo/demo';
@@ -23,14 +23,6 @@ import type { Tally } from '../tally/catalogue';
 import { GATHER_KEY, patchGather, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
 
-const stub = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === './appState' && context.parentURL?.endsWith('/state/gather.ts')) return stub('export function useAppState() {}');
-    return next(specifier, context);
-  },
-});
-const { chainStopped, FAILED_RETRIES, readDue, runner, STALL_TURNS } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string; heard?: (next: string) => void } };
 
 const REQUEST_MS = 10_000;
@@ -87,16 +79,7 @@ const app = (): RunnerDeps => ({
 });
 
 async function gather(reason: GatherReason = 'open'): Promise<void> {
-  let ended = false;
-  const run = runner(reason, app()).finally(() => {
-    ended = true;
-  });
-  // oxlint-disable-next-line typescript/no-unnecessary-condition -- the finally callback sets ended, which narrowing cannot see
-  while (!ended) {
-    await new Promise((resolve) => setImmediate(resolve));
-    mock.timers.runAll();
-  }
-  return run;
+  return gatherOnClock(app(), reason);
 }
 
 const walk = () => readKv<WalkState>(db, WALK_KEY);

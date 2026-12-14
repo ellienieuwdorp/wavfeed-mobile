@@ -7,7 +7,7 @@ import { DAY_S, FAN, session, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok,
 import { writeKv } from '../store/kv';
 import { createGatherSink, GATHER_KEY, replayAtLaunch } from '../state/gatherSink';
 import { type GatherState } from './sink';
-import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES } from './turn';
+import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES, runGatherTurn } from './turn';
 
 beforeEach(resetRig);
 
@@ -24,6 +24,22 @@ describe('the feed walk', () => {
     assert.equal((await turn(600_000, 'timer')).outcome, 'done');
     assert.equal(rig.cursors.length, 1, 'the first page already reaches held Stories, and a poll asks no depth probe');
     assert.equal(await storyCount(), 25);
+  });
+
+  test('two fresh pages above a gap cannot end the next complete poll early', async () => {
+    rig.feed = stories(3, 1000, DAY_S);
+    await turn();
+    const held = rig.gather.newestStoryDate;
+    const pull = () => runGatherTurn(session, rig.sink, { now: () => rig.clock, reason: 'refresh', budgetMs: 120_000, mode: 'recent' });
+    rig.feed = [...stories(3 * PAGE_SIZE, 2000, 3600), ...rig.feed];
+    await pull();
+    rig.feed = [...stories(PAGE_SIZE, 3000, 60), ...rig.feed];
+    await pull();
+    assert.equal(rig.gather.newestStoryDate, held);
+    assert.equal(await storyCount(), 3 + 2 * PAGE_SIZE);
+    await turn(600_000, 'timer');
+    assert.equal(await storyCount(), rig.feed.length);
+    assert.equal(rig.gather.newestStoryDate, rig.feed[0]?.at);
   });
 
   test('a poll that reaches its page cap before what it holds keeps walking (audit B1)', async () => {
