@@ -3,8 +3,9 @@ import { Image } from 'expo-image';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Animated, AppState, Easing, Platform, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
-import { endLaunch, holdLaunch, launchFinished } from '@/lib/launch';
+import { coverGone, endLaunch, holdLaunch, launchFinished } from '@/lib/launch';
 import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { useAppState } from '@/state/appState';
@@ -26,7 +27,7 @@ const PULLBACK_MS = 135;
 const DURATION_MS = 550;
 const MIN_SCALE = 0.8;
 const PULLBACK = Easing.bezier(0.42, 0, 0.58, 1);
-const RELEASE = Easing.bezier(0.44, 0, 0.19, 1);
+const RELEASE = Easing.inOut((t) => Easing.sin(t));
 
 // Both curves meet at rest. From there the W grows continuously in log space.
 function launchScale(ms: number, target: number): number {
@@ -91,9 +92,10 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       const timer = setTimeout(() => setGone(true), delay);
       return () => clearTimeout(timer);
     }
-    // Send one continuous curve to the native driver, including the pullback.
+    // The backing stays closed through the pullback and the first part of the zoom.
+    // Let the accessory finish appearing underneath those frames.
     const animation = Animated.timing(scale, {
-      toValue: target, delay, duration: DURATION_MS, useNativeDriver: true,
+      toValue: target, delay: Math.max(0, delay - 200), duration: DURATION_MS, useNativeDriver: true,
       easing: (t) => (launchScale(t * DURATION_MS, target) - 1) / (target - 1),
     });
     const start = () => {
@@ -120,6 +122,10 @@ export function LaunchCover({ children }: { children: ReactNode }) {
     start();
     return () => animation.stop();
   }, [gone, ready, reduce, scale, target, timedOut, waitForPlayer, waiting]);
+
+  useEffect(() => {
+    if (gone) coverGone();
+  }, [gone]);
 
   if (gone) return children;
   if (timedOut && !ready) return null;
@@ -150,8 +156,18 @@ export function LaunchCover({ children }: { children: ReactNode }) {
           transform: [{ translateY: CREST_Y }, { scale }],
         }}
       >
-        <Image source={WINDOW} allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
+        <Image source={WINDOW} priority="high" allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
       </Animated.View>
+      {/* Expo Go can show the first commit before the cutout decodes. Draw the
+          splash mark directly so the rectangular image bounds are never visible. */}
+      {!displayed ? (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: light.accent, justifyContent: 'center', alignItems: 'center' }]}>
+          <Svg width={100} height={46} viewBox="-48 252 1120 516">
+            <Path d="M0 300C176 300 160 720 288 720C408 720 408 448 512 448C616 448 616 720 736 720C864 720 848 300 1024 300"
+              fill="none" stroke={c.bg} strokeWidth={96} strokeLinecap="round" />
+          </Svg>
+        </View>
+      ) : null}
     </View>
   );
 }

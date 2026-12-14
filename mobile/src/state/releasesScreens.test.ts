@@ -58,6 +58,8 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   let contextValue: AppState | null = null;
   let focused = true;
   let filtersOpen = false;
+  let settled = true;
+  let route = '/releases';
   let cursor = 0;
   let dirty = true;
   let pending: (() => void)[] = [];
@@ -121,7 +123,8 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const heard = new Set<Listener>();
   const nav = { addListener: (type: string, listener: Listener) => { assert.equal(type, 'state'); heard.add(listener); return () => heard.delete(listener); } };
   const layout = load('../app/(tabs)/releases/_layout.tsx', {
-    react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useNavigation: () => nav, usePathname: () => filtersOpen ? '/filters' : '/releases' },
+    react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useNavigation: () => nav, usePathname: () => filtersOpen ? '/filters' : route },
+    '@/lib/launch': { useLaunchSettled: () => settled },
     '@/components/TabStack': {}, '@/copy': copy, '@/state/appState': state, '@/state/releaseFilter': store,
     '@/components/filter/FilterButton': { FILTERS_ROUTE: '/filters' }, '@/lib/useNow': clock, '@/store/queries': { readNewReleases },
   }).default as () => unknown;
@@ -177,6 +180,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     },
     app: () => { assert.ok(contextValue); return contextValue; },
     store,
+    launch(path: string, gone: boolean) { route = path; settled = gone; dirty = true; },
     openFilters: () => { focused = false; filtersOpen = true; dirty = true; },
     select: (name: string) => heard.forEach((listener) => listener({ data: { state: { index: tabs.findIndex((tab) => tab.name === name), routes: tabs } } })),
     focus: (on: boolean) => { focused = on; dirty = true; },
@@ -273,6 +277,21 @@ test('open Filters follows new batches even while the list behind it lacks focus
     const { view, settings } = at.store.useReleaseFilter();
     assert.ok(view);
     assert.equal(releaseFilter.filterNewReleases(view, filterSettings.toReleaseFilter(settings)).matching, n, 'open Filters follows each incoming batch');
+  }
+});
+
+test('the hidden history waits for the wave, including when Feed has already loaded', async (t) => {
+  const db = await testDb(t);
+  await seedUndetailedUpcoming(db);
+  for (const path of ['/', '/releases/upcoming']) {
+    const at = mount('../app/(tabs)/releases/upcoming.tsx', db);
+    t.after(at.unmount);
+    at.launch(path, false);
+    await at.read();
+    assert.equal(at.store.useReleaseFilter().view === null, path === '/');
+    at.launch(path, true);
+    await at.read();
+    assert.ok(at.store.useReleaseFilter().view);
   }
 });
 
