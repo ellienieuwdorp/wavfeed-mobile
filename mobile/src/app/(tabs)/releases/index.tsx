@@ -16,13 +16,13 @@ import { createAnimatedComponent } from 'react-native-reanimated';
 import { useAppBar, useAppBarAtRest } from '@/components/AppBar';
 import { Discovery } from '@/components/discovery/Discovery';
 import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
-import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
+import { useListFilter, useReleaseCells } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
 import { useDockClearance } from '@/components/player/Dock';
 import type { RowRelease } from '@/components/playable';
 import { keyedRows } from '@/components/rowData';
-import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
+import { MIN_HEIGHT, ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { UpcomingShelf, type ShelfCard } from '@/components/UpcomingShelf';
 import { useWeekBands, WeekHead } from '@/components/WeekHead';
@@ -155,6 +155,7 @@ export default function NewReleases() {
     return list;
   }, [view, sections, filtered, applied, day, selection, visit, db]);
 
+  const cells = useReleaseCells(MIN_HEIGHT);
   const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
@@ -164,8 +165,8 @@ export default function NewReleases() {
       key={visit?.id ?? 'ordinary'}
       maintainVisibleContentPosition={visit ? { minIndexForVisible: 0 } : undefined}
       {...listProps}
-      CellRendererComponent={FilterEaseCell}
       {...ROW_LIST}
+      {...cells}
       {...bands}
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
