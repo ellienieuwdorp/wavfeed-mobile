@@ -52,7 +52,7 @@ export function FanFace({ fan, size }: { fan: FanRef; size: number }) {
       {url === null ? (
         <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.36), fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{fanAvatarInitials(fan)}</Text>
       ) : (
-        <Image source={{ uri: url }} style={{ width: size, height: size }} />
+        <Image source={{ uri: url }} style={{ width: size, height: size }} recyclingKey={url} />
       )}
     </View>
   );
@@ -80,7 +80,7 @@ export function AvatarStack({ fans, ring, opens = false, onArt = false, cap = AV
         const url = faceUrl(fan, face);
         return (
           <View
-            key={fan.fanId}
+            key={n}
             style={{
               width: size,
               height: size,
@@ -91,13 +91,12 @@ export function AvatarStack({ fans, ring, opens = false, onArt = false, cap = AV
               backgroundColor: c.avatarBg,
               alignItems: 'center',
               justifyContent: 'center',
-              overflow: 'hidden',
             }}
           >
             {url === null ? (
               <Text allowFontScaling={false} style={{ fontSize: Math.round(size * 0.46), fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{fanAvatarInitials(fan).slice(0, 1)}</Text>
             ) : (
-              <Image source={{ uri: url }} style={{ width: face, height: face, borderRadius: face / 2 }} />
+              <Image source={{ uri: url }} style={{ width: face, height: face, borderRadius: face / 2 }} recyclingKey={url} />
             )}
           </View>
         );

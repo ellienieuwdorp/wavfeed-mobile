@@ -134,11 +134,13 @@ export default function NewReleases() {
         // A Drop's key names its day, so a Release's Drops and later its own row never share one.
         if (placed.kind === 'drop') {
           const { tracksOut, numTracks } = placed;
+          let heard: string | undefined;
           // A Drop draws no day line either; its label says the day it is out (the author's request of 2026-10-15).
-          list.push({ key: placed.key, kind: 'drop', release: placed.release, get heardDay() { return outOnPhrase(placed.releaseDay, at); }, tracksOut, numTracks, from: placed.newestTrackId, rule });
+          list.push({ key: placed.key, kind: 'drop', release: placed.release, get heardDay() { return (heard ??= outOnPhrase(placed.releaseDay, at)); }, tracksOut, numTracks, from: placed.newestTrackId, rule });
         } else {
+          let heard: string | undefined;
           // A released row draws no day, its week head dates it; the label still says it (amended by the author 2026-10-14).
-          list.push({ key: placed.key, kind: 'release', release: placed.release, get heardDay() { return dayLabel(placed.date, at); }, rule });
+          list.push({ key: placed.key, kind: 'release', release: placed.release, get heardDay() { return (heard ??= dayLabel(placed.date, at)); }, rule });
         }
       });
     }

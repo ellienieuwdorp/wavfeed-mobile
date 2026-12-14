@@ -14,7 +14,7 @@ import { noticeLifetime, NOTICE_LIFETIME_MS } from '@/state/spoken';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { wishlistCopy } from './copy';
-import { intentOf, keyOf, membershipOf, subscribe, wishlistLifetime } from './membership';
+import { intentOf, keyOf, membershipOf, subscribeKey, wishlistLifetime } from './membership';
 import { eligibleAlbum, watching } from './reminders';
 
 const size = Platform.OS === 'ios' ? 44 : 48;
@@ -23,7 +23,7 @@ function useAction(key: string) {
   const { db, standing } = useRowState();
   const { facts, checkedAt, preferences, watch } = useNotifications();
   const [openedAt] = useState(Date.now);
-  const listen = useCallback((listener: () => void) => subscribe(db, listener), [db]);
+  const listen = useCallback((listener: () => void) => subscribeKey(db, key, listener), [db, key]);
   const confirmed = () => membershipOf(db, key) === 'on' && intentOf(db, key) === null;
   const on = useSyncExternalStore(listen, confirmed);
   if (!on || preferences.paused || preferences.wishlist === 'off' || !key.startsWith('a:') || standing !== 'connected') return null;

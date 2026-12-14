@@ -1,6 +1,6 @@
 /** The separator follows the gather across tab switches, including a tab first mounted mid-gather. */
 import { createContext, useCallback, useEffect, useMemo, useRef } from 'react';
-import { useWindowDimensions } from 'react-native';
+import { Platform, useWindowDimensions } from 'react-native';
 import {
   Easing, useDerivedValue, useFrameCallback, useSharedValue, withDelay, withSequence, withTiming, type FrameInfo,
 } from 'react-native-reanimated';
@@ -9,6 +9,7 @@ import { useReduceMotion } from '@/player/motion';
 
 import { waveform } from './waveform';
 
+const android = Platform.OS === 'android';
 export const RELEASE_PHASE = 0.1;
 
 export function useProgress(fraction: number | null, recent: boolean) {
@@ -21,24 +22,37 @@ export function useProgress(fraction: number | null, recent: boolean) {
     emphasis.set(reduce ? 0 : withTiming(recent ? 1 : 0, { duration: 280 }));
   }, [emphasis, recent, reduce]);
   const phase = useSharedValue(0);
+  const tick = useSharedValue(0);
+  const accum = useSharedValue(0);
   const level = useSharedValue(0);
   // Keep the crest moving on the UI thread even while the next batch is being processed.
-  // Speed changes in place so a new estimate never restarts a pass mid-stroke.
+  // Limit Android bitmap uploads during ambient sync. Pulls and recent checks stay at display cadence.
   const advance = useCallback(({ timeSincePreviousFrame }: FrameInfo) => {
     'worklet';
     const dt = Math.min(timeSincePreviousFrame ?? 0, 50);
     const speed = 0.515 + 0.21 * emphasis.get();
-    phase.set((phase.get() + dt * speed / 1000) % 1);
-  }, [emphasis, phase]);
+    const next = (phase.get() + dt * speed / 1000) % 1;
+    phase.set(next);
+    if (!android) return;
+    const elapsed = accum.get() + dt;
+    if (elapsed >= 32 || emphasis.get() > 0) {
+      accum.set(0);
+      tick.set(next);
+    } else {
+      accum.set(elapsed);
+    }
+  }, [accum, emphasis, phase, tick]);
   const clock = useFrameCallback(advance, false);
   const band = !reduce && fraction !== null && fraction < 1 ? Math.floor(fraction * 40) : null;
   const moving = band !== null;
   useEffect(() => {
     if (!moving) return;
     phase.set(RELEASE_PHASE);
+    tick.set(RELEASE_PHASE);
+    accum.set(0);
     clock.setActive(true);
     return () => clock.setActive(false);
-  }, [clock, moving, phase]);
+  }, [accum, clock, moving, phase, tick]);
 
   // The head check holds history's fraction still. Keep its pulse moving for
   // the entire check, then soften the narrow wave without slowing the clock.
@@ -71,9 +85,10 @@ export function useProgress(fraction: number | null, recent: boolean) {
   }, [fill, fraction, reduce, visible]);
   // Native tabs can appear before their focus event. Compute the sync path once
   // so every mounted header already has the same frame when it comes on screen.
+  const ambient = android ? tick : phase;
   const signal = useDerivedValue(() => {
     const active = !reduce && visible.get() > 0;
-    return waveform(width, 0, 0.5, 0, 0, fill.get(), phase.get(), active ? level.get() : 0, active ? emphasis.get() : 0);
+    return waveform(width, 0, 0.5, 0, 0, fill.get(), ambient.get(), active ? level.get() : 0, active ? emphasis.get() : 0);
   });
   // The pull gesture only needs the handles. A progress tick must not
   // re-render every mounted list through its app bar.

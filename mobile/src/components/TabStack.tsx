@@ -1,4 +1,5 @@
 /** Tab roots share the collapsing title row. Pushed screens keep their native navigation bars. */
+import { useCallback } from 'react';
 import { isLiquidGlassAvailable } from 'expo-glass-effect';
 import { Stack } from 'expo-router';
 import { useAnimatedHeaderHeight } from 'expo-router/native-stack';
@@ -48,11 +49,12 @@ export function TabStack({ tab, pushed = [] }: { tab: keyof typeof copy.views; p
   // In dark mode `raised` is lighter than `bg`, so the `surface` cards would merge with it; the page stays `bg` there.
   const background = raised && !dark ? c.raised : c.bg;
   const bar = glassBar ? undefined : { backgroundColor: background };
+  const renderStatus = useCallback((count: number | null) => <TabStatus tab={tab} count={count} />, [tab]);
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
       <WithDock page={background} filter={filter}>
         <Stack
-          screenLayout={({ route, children }) => (route.name !== 'index' ? children : <AppBarFrame refresh={refresh} tab={tab} status={(count) => <TabStatus tab={tab} count={count} />} background={background}>{children}</AppBarFrame>)}
+          screenLayout={({ route, children }) => (route.name !== 'index' ? children : <AppBarFrame refresh={refresh} tab={tab} status={renderStatus} background={background}>{children}</AppBarFrame>)}
           screenOptions={{
             headerShown: false,
             headerLargeTitle: false,

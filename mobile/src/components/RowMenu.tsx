@@ -12,11 +12,12 @@ import { Box, DropdownMenu, DropdownMenuItem, Host as ComposeHost, Text as Compo
 import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
 import { router } from 'expo-router';
-import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
+import { useScreenReader } from '@/lib/a11y';
 import { webUrl } from '@/lib/format';
 import { pageCopy } from '@/page/copy';
 import { pageId, publisher } from '@/page/page';
@@ -100,40 +101,81 @@ function showSheet(title: string, actions: readonly RowAction[]) {
   );
 }
 
-function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean; children: (open: OpenMenu) => ReactElement }) {
+function AndroidDropdown({ actions, onClose }: { actions: readonly RowAction[]; onClose: () => void }) {
   const { c, dark } = useTokens();
+  return (
+    <ComposeHost pointerEvents="none" style={StyleSheet.absoluteFill} colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent}>
+      <DropdownMenu expanded onDismissRequest={onClose} color={c.surface}>
+        <DropdownMenu.Trigger>
+          <Box modifiers={[fillMaxSize()]} />
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Items>
+          {actions.map((a) => (
+            <DropdownMenuItem
+              key={a.key}
+              enabled={a.enabled}
+              elementColors={{ textColor: c.ink, disabledTextColor: c.faint }}
+              onClick={() => {
+                onClose();
+                a.run();
+              }}
+            >
+              <DropdownMenuItem.Text>
+                <ComposeText color={a.enabled ? c.ink : c.faint} style={{ fontSize: 16 }}>{a.label}</ComposeText>
+              </DropdownMenuItem.Text>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenu.Items>
+      </DropdownMenu>
+    </ComposeHost>
+  );
+}
+
+function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean; children: (open: OpenMenu) => ReactElement }) {
   // Null while closed, else whether the Release was playing when the menu opened.
   const [open, setOpen] = useState<boolean | null>(null);
-  const actions = open === null ? [] : items(open);
   return (
     <View>
       {children(() => setOpen(paused()))}
-      {open !== null ? (
-        <ComposeHost pointerEvents="none" style={StyleSheet.absoluteFill} colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent}>
-          <DropdownMenu expanded onDismissRequest={() => setOpen(null)} color={c.surface}>
-            <DropdownMenu.Trigger>
-              <Box modifiers={[fillMaxSize()]} />
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Items>
-              {actions.map((a) => (
-                <DropdownMenuItem
-                  key={a.key}
-                  enabled={a.enabled}
-                  elementColors={{ textColor: c.ink, disabledTextColor: c.faint }}
-                  onClick={() => {
-                    setOpen(null);
-                    a.run();
-                  }}
-                >
-                  <DropdownMenuItem.Text>
-                    <ComposeText color={a.enabled ? c.ink : c.faint} style={{ fontSize: 16 }}>{a.label}</ComposeText>
-                  </DropdownMenuItem.Text>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenu.Items>
-          </DropdownMenu>
-        </ComposeHost>
-      ) : null}
+      {open !== null ? <AndroidDropdown actions={items(open)} onClose={() => setOpen(null)} /> : null}
+    </View>
+  );
+}
+
+/** Resolves row menu hooks only after a long press when no screen reader needs live rotor actions. */
+function OpenedMenu({ release, bandId, from, onClose }: { release: RowRelease; bandId: string | null; from: string | null | undefined; onClose: () => void }) {
+  const { items, paused } = useRowActions(release, bandId, from);
+  const [playing] = useState(paused);
+  const actions = items(playing);
+  const presented = useRef(false);
+  useEffect(() => {
+    if (!ios || presented.current) return;
+    presented.current = true;
+    showSheet(release.title, actions);
+    onClose();
+  }, [actions, onClose, release.title]);
+  return ios ? null : <AndroidDropdown actions={actions} onClose={onClose} />;
+}
+
+const NO_SPOKEN: SpokenActions = { accessibilityActions: [], onAccessibilityAction: () => undefined };
+
+function LazyMenu({ release, from, children, bandId }: RowMenuProps & { bandId: string | null }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useCallback(() => setOpen(true), []);
+  const close = useCallback(() => setOpen(false), []);
+  const body = children(trigger, NO_SPOKEN);
+  if (ios) {
+    return (
+      <>
+        {body}
+        {open ? <OpenedMenu release={release} bandId={bandId} from={from} onClose={close} /> : null}
+      </>
+    );
+  }
+  return (
+    <View>
+      {body}
+      {open ? <OpenedMenu release={release} bandId={bandId} from={from} onClose={close} /> : null}
     </View>
   );
 }
@@ -183,7 +225,13 @@ type RowMenuProps = {
   children: (open: OpenMenu, spoken: SpokenActions) => ReactElement;
 };
 
-function Menu({ release, boughtBy, from, children, bandId }: RowMenuProps & { bandId: string | null }) {
+function Menu(props: RowMenuProps & { bandId: string | null }) {
+  const reader = useScreenReader();
+  if (!reader) return <LazyMenu {...props} />;
+  return <SpokenMenu {...props} />;
+}
+
+function SpokenMenu({ release, boughtBy, from, children, bandId }: RowMenuProps & { bandId: string | null }) {
   const { items, paused } = useRowActions(release, bandId, from);
   // The screen reader leaves the play item to the control's activation, so its label does not matter there.
   const spoken = spokenActions(items(false), boughtBy ?? [], openBoughtBy);

@@ -1,12 +1,13 @@
 /** Prompts follow a press. A tap waits for the store and navigator, even after a cold launch (ADR-0031). */
 import { useRootNavigationState } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
 import { useLaunchSettled } from '@/lib/launch';
 import { dayKey, useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { useAppState } from '@/state/appState';
+import { useAppState, useStoreVersion } from '@/state/appState';
+import { historyReads } from '@/state/historyReads';
 import { reminderAlbums, type ReminderAlbums } from '@/wishlist/reminders';
 import { standingOf } from '@/state/standing';
 
@@ -38,7 +39,8 @@ function useTaps(owner: number | null) {
 }
 
 export function NotificationsProvider({ children }: { children: ReactNode }) {
-  const { db, gather, version } = useAppState();
+  const { db, gather } = useAppState();
+  const version = useStoreVersion();
   const owner = !SAMPLE_MODE && standingOf(gather.identity, gather.pausedReason) === 'connected'
     ? gather.identity?.fanId ?? null : null;
   useTaps(owner);
@@ -71,15 +73,23 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [db, owner, day, offset, settled]);
 
+  const factsReader = useRef<ReturnType<typeof historyReads> | null>(null);
   useEffect(() => {
     if (!settled || !wantsFacts || owner === null) return;
     let active = true;
-    const checkedAt = Date.now();
-    void readFacts(db, checkedAt).then((facts) => {
-      if (active) setMusic((old) => reminderAlbums(old, owner, checkedAt, facts));
-    }).catch(() => undefined);
-    return () => { active = false; };
-  }, [db, owner, version, wantsFacts, settled]);
+    const reader = historyReads(async () => {
+      const checkedAt = Date.now();
+      const facts = await readFacts(db, checkedAt).catch(() => null);
+      if (active && facts !== null) setMusic((old) => reminderAlbums(old, owner, checkedAt, facts));
+    });
+    factsReader.current = reader;
+    return () => {
+      active = false;
+      reader.stop();
+      factsReader.current = null;
+    };
+  }, [db, owner, wantsFacts, settled]);
+  useEffect(() => factsReader.current?.request(), [db, owner, wantsFacts, settled, version]);
 
   const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = true) => {
     if (owner === null) return;

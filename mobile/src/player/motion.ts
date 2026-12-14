@@ -33,9 +33,8 @@ export const PRESS_SHADE = 0.18;
 const PRESS_IN = { toValue: 1, duration: 90, easing: NativeEasing.out((t) => NativeEasing.quad(t)), useNativeDriver: true };
 const PRESS_OUT = { toValue: 0, mass: 0.6, stiffness: 320, damping: 18, useNativeDriver: true };
 
-export function usePressMotion() {
+export function usePressMotionFor(reduce: boolean) {
   const progress = useAnimatedValue(0);
-  const reduce = useReduceMotion();
   const onPressIn = useCallback(() => {
     if (reduce) progress.setValue(1);
     else Animated.timing(progress, PRESS_IN).start();
@@ -45,6 +44,10 @@ export function usePressMotion() {
     else Animated.spring(progress, PRESS_OUT).start();
   }, [progress, reduce]);
   return { progress, onPressIn, onPressOut };
+}
+
+export function usePressMotion() {
+  return usePressMotionFor(useReduceMotion());
 }
 
 /** A row's or card's body press progress, which PlayArt adds to its own so a body press moves the art (DESIGN-UI section 11). */

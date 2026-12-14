@@ -17,7 +17,7 @@ import { copy } from '@/copy';
 import { playerCopy } from '@/player/copy';
 import { playerNote, playPress, shownTrack, type PlayableRelease } from '@/player/transport';
 import { SCALE_CAP } from '@/theme/textSize';
-import { FAB_SHADOW, ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { FAB_ELEVATION, ON_GLASS, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import { usePlayer, usePlayerRelease, type Player } from './playerState';
 
@@ -187,7 +187,7 @@ export function MiniPlayer() {
     );
   }
   return (
-    <View style={{ ...BAR, marginHorizontal: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: dark ? c.border : c.surface, boxShadow: FAB_SHADOW }}>
+    <View style={{ ...BAR, marginHorizontal: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: c.border, backgroundColor: dark ? c.border : c.surface, elevation: FAB_ELEVATION }}>
       <Contents release={current} />
     </View>
   );

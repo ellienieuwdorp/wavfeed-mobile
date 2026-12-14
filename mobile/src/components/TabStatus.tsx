@@ -25,10 +25,11 @@ export function TabStatusProvider({ children }: { children: ReactNode }) {
   const { revision, withHistory, batch } = useGatherProgress();
   const gather = useGatherDetail();
   const running = useSyncRunning();
+  // Only walk revisions move initial progress. Catalog coverage also follows Projection folds.
   const held = useLiveQuery(async (db) => ({
     walk: gather.initialWalkDone ? null : await readStoredWalk(db),
     coverage: gather.initialWalkDone ? await catalogCoverage(db) : null,
-  }), `${running}:${gather.initialWalkDone}:${revision}`);
+  }), `${running}:${gather.initialWalkDone}:${revision}`, false, gather.initialWalkDone ? 'live' : 'key');
   const preview = useSampleRefresh();
   const stage = useRecentStage();
   const recent = preview?.recent ?? stage;

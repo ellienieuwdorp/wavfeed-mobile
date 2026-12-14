@@ -7,23 +7,23 @@
  * items as actions (VIS-9). The iOS hairline is left out where `rule` is false and around the row in the transport. A
  * Drop's row starts at the Track `from` names.
  */
-import { memo, type ReactNode } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, useWindowDimensions, View, type ViewStyle } from 'react-native';
+import { createContext, memo, useContext, type ReactNode } from 'react';
+import { Animated, useWindowDimensions, Platform, Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
 import Reanimated from 'react-native-reanimated';
 
 import { creditText, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
-import { BodyPress, usePressMotion } from '@/player/motion';
+import { BodyPress, usePressMotionFor, useReduceMotion } from '@/player/motion';
 import { ripple, rowText, PLAY_PRESS_DELAY_MS, type, useTokens } from '@/theme/tokens';
-import { useMembership } from '@/wishlist/state';
+import { useMembership, type Membership } from '@/wishlist/state';
 
 import { AvatarStack } from './AvatarStack';
 import { PlayArt, useArtState } from './PlayArt';
-import { creditOf, useInTransport, usePlay, type RowRelease } from './playable';
+import { creditOf, usePlay } from './playable';
 import { sameRow, type RowProps } from './rowData';
 import { heardRow, type HeardRow, type SpokenActions } from './rowActions';
 import { RowMenu } from './RowMenu';
 import { Type } from './Type';
-import { useHiddenWhileSwiped, useTakenBySwipe, WishlistSwipe } from './WishlistSwipe';
+import { useHiddenWhileSwiped, useSwipeActive, useTakenBySwipe, WishlistSwipe } from './WishlistSwipe';
 
 const ios = Platform.OS === 'ios';
 export const ART = { size: 56, radius: ios ? 6 : 8 } as const;
@@ -61,35 +61,30 @@ export const ROW_LIST = { strictMode: true, removeClippedSubviews: false, window
  * screen's edge on the right (finding VIS-13, DESIGN-UI section 11).
  */
 const FACES_SLOP = { top: ios ? 10 : 12, bottom: ios ? 10 : 12, left: 8, right: TRAILING };
+const BODY_SLOP = { left: GAP };
+const ART_SLOP = { left: type.gutter };
+const FACES_WRAP: ViewStyle = { marginRight: 2 };
 
-/** The label the iOS row and the Android body say, kept current with the transport and the wishlist. */
-function useHeard(release: RowRelease, heard: HeardRow): { label: string; watch: ReactNode } {
-  const { pause, watch } = useArtState(release);
-  const membership = useMembership(release.itemType, release.itemId);
-  return { label: heardRow(heard, membership, pause), watch };
-}
+/** Shared list width so each row avoids subscribing to Dimensions individually. */
+export const ListWidth = createContext<number | null>(null);
 
-type Spoken = { release: RowRelease; heard: HeardRow; onActivate: () => void; actions: SpokenActions };
+type Spoken = { heard: HeardRow; membership: Membership; pause: boolean; onActivate: () => void; actions: SpokenActions };
 
 /**
  * The iOS row as one VoiceOver element (VIS-9): activation plays and the menu's items are its actions; touch still lands
- * on the art and the body inside it. Only it reads the transport and the wishlist, so a new play or press re-renders
- * the element and not the cells it wraps.
+ * on the art and the body inside it.
  */
-function SpokenRow({ release, heard, onActivate, actions, style, children }: Spoken & { style: ViewStyle; children: ReactNode }) {
-  const { label, watch } = useHeard(release, heard);
+function SpokenRow({ heard, membership, pause, onActivate, actions, style, children }: Spoken & { style: ViewStyle; children: ReactNode }) {
   return (
-    <View accessible accessibilityRole="button" accessibilityLabel={label} onAccessibilityTap={onActivate} {...actions} style={style}>
-      {watch}
+    <View accessible accessibilityRole="button" accessibilityLabel={heardRow(heard, membership, pause)} onAccessibilityTap={onActivate} {...actions} style={style}>
       {children}
     </View>
   );
 }
 
 /** Android's body as one TalkBack button saying the whole row, the menu's items as its actions; a press moves the art and ripples. */
-function TalkBackBody({ release, heard, actions, onPress, onLongPress, onPressIn, onPressOut, style, children }: { release: RowRelease; heard: HeardRow; actions: SpokenActions; onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; style: ViewStyle; children: ReactNode }) {
+function TalkBackBody({ heard, membership, pause, actions, onPress, onLongPress, onPressIn, onPressOut, style, children }: { heard: HeardRow; membership: Membership; pause: boolean; actions: SpokenActions; onPress: () => void; onLongPress: () => void; onPressIn: () => void; onPressOut: () => void; style: ViewStyle; children: ReactNode }) {
   const { c } = useTokens();
-  const { label, watch } = useHeard(release, heard);
   const taken = useTakenBySwipe();
   return (
     <Pressable
@@ -100,14 +95,13 @@ function TalkBackBody({ release, heard, actions, onPress, onLongPress, onPressIn
       onPressIn={onPressIn}
       onPressOut={onPressOut}
       unstable_pressDelay={PLAY_PRESS_DELAY_MS}
-      hitSlop={{ left: GAP }}
+      hitSlop={BODY_SLOP}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={heardRow(heard, membership, pause)}
       {...actions}
       android_ripple={ripple(c.track)}
       style={style}
     >
-      {watch}
       {children}
     </Pressable>
   );
@@ -125,7 +119,7 @@ function IosBody({ onPress, onLongPress, onPressIn, onPressOut, style, children 
       onPressIn={onPressIn}
       onPressOut={onPressOut}
       unstable_pressDelay={PLAY_PRESS_DELAY_MS}
-      hitSlop={{ left: GAP }}
+      hitSlop={BODY_SLOP}
       accessible={false}
       style={style}
     >
@@ -141,20 +135,28 @@ const BODY: ViewStyle = { flex: 1, alignSelf: 'stretch', justifyContent: 'center
 const TEXT_AND_FACES: ViewStyle = { flexDirection: 'row', alignItems: 'center', gap: 8 };
 const TEXT: ViewStyle = { flex: 1, minWidth: 0, gap: 2 };
 
+function SwipedIosRule({ color }: { color: string }) {
+  const swiped = useHiddenWhileSwiped();
+  return <Reanimated.View pointerEvents="none" style={[styles.rule, { backgroundColor: color }, swiped]} />;
+}
+
+function IosRule({ color }: { color: string }) {
+  const active = useSwipeActive();
+  if (active) return <SwipedIosRule color={color} />;
+  return <View pointerEvents="none" style={[styles.rule, { backgroundColor: color }]} />;
+}
+
 /**
  * The row in the transport, lit in the track tone with no hairline under it; on iOS it also covers the hairline of the
- * row above, which later cells draw over. Only it reads the transport, so a new play re-renders it and not the row. The
- * hairline leaves while the row's swipe moves it (WishlistSwipe).
+ * row above, which later cells draw over. The hairline attaches Reanimated only once a row is touched for swipe.
  */
-function RowLight({ release, rule }: { release: RowRelease; rule: boolean }) {
+function RowLight({ live, rule }: { live: boolean; rule: boolean }) {
   const { c } = useTokens();
-  const live = useInTransport(release);
-  const swiped = useHiddenWhileSwiped();
   return (
     <>
       {live ? <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track }]} /> : null}
       {ios && live ? <View pointerEvents="none" style={[styles.cover, { backgroundColor: c.bg }]} /> : null}
-      {ios && rule && !live ? <Reanimated.View pointerEvents="none" style={[styles.rule, { backgroundColor: c.border }, swiped]} /> : null}
+      {ios && rule && !live ? <IosRule color={c.border} /> : null}
     </>
   );
 }
@@ -164,11 +166,23 @@ const styles = StyleSheet.create({
   rule: { position: 'absolute', left: RULE_LEFT, right: 0, bottom: 0, height: StyleSheet.hairlineWidth },
 });
 
-export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule }: RowProps) {
+export const ReleaseRow = memo(function ReleaseRow(props: RowProps) {
+  const width = useContext(ListWidth);
+  return width === null ? <StandaloneRow {...props} /> : <RowContent {...props} width={width} />;
+}, sameRow);
+
+function StandaloneRow(props: RowProps) {
+  const { width } = useWindowDimensions();
+  return <RowContent {...props} width={width} />;
+}
+
+function RowContent({ width, release, day, heardDay, tracksOut = null, numTracks = null, buyers, from, rule }: RowProps & { width: number }) {
   const { c } = useTokens();
   const play = usePlay();
-  const { width } = useWindowDimensions();
-  const { progress, onPressIn, onPressOut } = usePressMotion();
+  const membership = useMembership(release.itemType, release.itemId);
+  const reduce = useReduceMotion();
+  const artState = useArtState(release);
+  const { progress, onPressIn, onPressOut } = usePressMotionFor(reduce);
   const credit = creditOf(release);
   const count = tracksOutPhrase(tracksOut, numTracks);
   const badge = tracksOutBadge(tracksOut, numTracks);
@@ -190,15 +204,17 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
           </Type>
         </View>
         {buyers.length > 0 ? (
-          <View style={{ marginRight: 2 }}>
+          <View style={FACES_WRAP}>
             <AvatarStack fans={buyers} cap={FACES_CAP} size={FACE} opens hitSlop={FACES_SLOP} />
           </View>
         ) : null}
       </View>
     </>
   );
+  const playArtState = { live: artState.live, pause: artState.pause, watch: null };
   return (
     <BodyPress.Provider value={progress}>
+      {artState.watch}
       <RowMenu release={release} boughtBy={buyers} from={from}>
         {(openMenu, actions) => {
           const art = (
@@ -209,17 +225,19 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
               from={from}
               spoken={count === null ? undefined : spokenFacts([count, heardDay])}
               badge={badge}
-              hitSlop={{ left: type.gutter }}
+              hitSlop={ART_SLOP}
               style={ART_COLUMN}
+              state={playArtState}
+              reduced={reduce}
             />
           );
           if (!ios) {
             return (
-              <WishlistSwipe release={release} width={width}>
+              <WishlistSwipe release={release} width={width} membership={membership} reduce={reduce}>
                 <View style={RELEASE_ROW}>
-                  <RowLight release={release} rule={rule} />
+                  <RowLight live={artState.live} rule={rule} />
                   {art}
-                  <TalkBackBody release={release} heard={heard} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
+                  <TalkBackBody heard={heard} membership={membership} pause={artState.pause} actions={actions} onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
                     {lines}
                   </TalkBackBody>
                 </View>
@@ -227,9 +245,9 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
             );
           }
           return (
-            <WishlistSwipe release={release} width={width}>
-              <SpokenRow release={release} heard={heard} onActivate={() => play(release, from)} actions={actions} style={RELEASE_ROW}>
-                <RowLight release={release} rule={rule} />
+            <WishlistSwipe release={release} width={width} membership={membership} reduce={reduce}>
+              <SpokenRow heard={heard} membership={membership} pause={artState.pause} onActivate={() => play(release, from)} actions={actions} style={RELEASE_ROW}>
+                <RowLight live={artState.live} rule={rule} />
                 <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: c.track, opacity: progress }]} />
                 {art}
                 <IosBody onPress={() => play(release, from)} onLongPress={openMenu} onPressIn={onPressIn} onPressOut={onPressOut} style={BODY}>
@@ -242,4 +260,4 @@ export const ReleaseRow = memo(function ReleaseRow({ release, day, heardDay, tra
       </RowMenu>
     </BodyPress.Provider>
   );
-}, sameRow);
+}

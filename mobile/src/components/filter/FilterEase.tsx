@@ -9,7 +9,7 @@
  * reduce motion on neither is raised.
  */
 import { useDeferredValue, useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import type { VirtualizedListProps, ViewProps } from 'react-native';
+import { View, type VirtualizedListProps, type ViewProps } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -263,13 +263,22 @@ type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRe
  * A FlatList's `CellRendererComponent` for a vertical list the filter narrows. It passes on `onFocusCapture`, which
  * moves the list's render window to a cell keyboard focus enters; ViewProps does not type it, so it goes by spread.
  */
-export function FilterEaseCell({ children, style, shift, onLayout, onFocusCapture, onTouchStart }:
+export function FilterEaseCell({ children, style, pooled, shift, onLayout, onFocusCapture, onTouchStart }:
   Partial<CellRendererProps> & Pick<ViewProps, 'onTouchStart'> & {
+    pooled?: boolean;
     // Sticky headers transfer style to their parent. Keep the pull on the animated child.
     shift?: ComponentProps<typeof Animated.View>['style'];
   }) {
   const on = useArmed();
   const landing = useLanding('releases');
+  // Keep the shelf and focusable list mounted when the filter sheet arms animations.
+  if (pooled && !on && !landing && !shift) {
+    return (
+      <View style={style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}>
+        {children}
+      </View>
+    );
+  }
   return (
     <Animated.View style={shift ? [style, shift] : style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}
       entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>

@@ -78,3 +78,21 @@ test('flings defer a trailing read and a running history chunk, while new visits
   await chunk;
   assert.equal(runs, 2);
 });
+
+test('a slow reread waits through the gaps between consecutive flicks', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10000 });
+  let runs = 0;
+  const reads = historyReads(async () => { runs++; });
+  reads.request();
+  t.mock.timers.tick(1500);
+  await Promise.resolve();
+  t.mock.timers.tick(1500);
+  for (let i = 0; i < 4; i++) {
+    scrollingHistory();
+    reads.request();
+    t.mock.timers.tick(900);
+    assert.equal(runs, 1);
+  }
+  t.mock.timers.tick(300);
+  assert.equal(runs, 2);
+});

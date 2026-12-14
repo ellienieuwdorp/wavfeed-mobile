@@ -69,8 +69,11 @@ export type NewReleasesView = {
 
 /** A GMT release day (`2026-09-14...`) as local midnight of that calendar date. */
 export function releaseDay(value: string): Date {
-  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
-  if (year === undefined || month === undefined || day === undefined || Number.isNaN(day)) return new Date(Number.NaN);
+  if (value.length < 10 || value.charCodeAt(4) !== 45 || value.charCodeAt(7) !== 45) return new Date(Number.NaN);
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  if (Number.isNaN(year) || Number.isNaN(month) || Number.isNaN(day)) return new Date(Number.NaN);
   return new Date(year, month - 1, day);
 }
 
@@ -87,8 +90,7 @@ export function notOutYet(item: Pick<FeedItem, 'releaseDate' | 'isPreorder'>, no
 }
 
 export function startOfWeek(value: Date): Date {
-  const date = new Date(value.getFullYear(), value.getMonth(), value.getDate());
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - ((date.getDay() + 6) % 7));
+  return new Date(value.getFullYear(), value.getMonth(), value.getDate() - ((value.getDay() + 6) % 7));
 }
 
 /**
@@ -114,19 +116,21 @@ function* buildNewReleases(
   const upcoming: UpcomingRelease[] = [];
   let work = 0;
   const dated: DatedEntry[] = [];
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const dateOutYet = (d: Date) => !Number.isNaN(d.getTime()) && Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) <= todayUtc;
   /** Each Release's own row by its key, and where it sits: local midnight when on its release day. */
   const drawn = new Map<string, number>();
   for (const { item: element } of elements) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     if (notOutYet(element, now)) continue;
     const date = placedOn(element);
     dated.push({ kind: 'release', key: `item:${element.itemType}:${element.itemId}`, date, release: withSignal(element, stories) });
     drawn.set(`${element.itemType}:${element.itemId}`, date.getTime());
   }
   for (const row of [...releases].sort(byReleaseDateAsc)) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     const key = itemKey(row);
-    const out = isOutYet(row.releaseDate.toISOString(), now);
+    const out = dateOutYet(row.releaseDate);
     if (out && drawn.has(key)) continue;
     const release = upcomingRelease(row, stories.get(key) ?? []);
     if (!out) {
@@ -138,7 +142,7 @@ function* buildNewReleases(
     drawn.set(key, date.getTime());
   }
   for (const [key, rows] of stories) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     if (drawn.has(key) || !rows.some((row) => row.storyType === 'purchase' && hasFan(row))) continue;
     const release = buildFeedItem(rows);
     if (release.releaseDate === null || !isOutYet(release.releaseDate, now)) continue;
@@ -148,7 +152,7 @@ function* buildNewReleases(
   }
   if (drops.length) yield;
   for (const drop of buildDrops(drops, stories)) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     const release = drop.release;
     const key = `${release.itemType}:${release.itemId}`;
     const date = releaseDay(drop.day);
@@ -168,7 +172,7 @@ function* buildNewReleases(
 
   const buckets = new Map<number, { readonly weekStart: Date; readonly releases: DatedEntry[] }>();
   for (const placed of dated) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     if (Number.isNaN(placed.date.getTime())) continue;
     const weekStart = startOfWeek(placed.date);
     const bucket = buckets.get(weekStart.getTime());
@@ -214,7 +218,7 @@ export function* releaseSteps(input: NewReleasesInput): Generator<void, NewRelea
   const elements: { item: FeedItem; key: ElementSortKey }[] = [];
   let work = 0;
   for (const rows of byItem.values()) {
-    if (++work % 192 === 0) yield;
+    if (++work % 64 === 0) yield;
     const announced = rows.filter((row) => row.storyType === 'new_release');
     if (!announced.length) continue;
     const item = buildFeedItem(announced);

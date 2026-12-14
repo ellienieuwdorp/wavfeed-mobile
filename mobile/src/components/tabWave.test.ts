@@ -41,13 +41,15 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
   exports.Separator({ pull });
   assert.equal(strokes.length, 4);
   for (phase of [0, 0.25, 0.5]) {
-    for (const stroke of strokes) assert.equal(stroke().d, path());
+    for (const [i, stroke] of strokes.entries()) assert.equal(stroke().d, i % 2 ? path().ink : path().track);
   }
   assert.deepEqual(surfaces(), [20, 20]);
   distance = 50;
-  assert.deepEqual(surfaces(), [437, 20]);
-  for (const stroke of strokes.slice(0, 2)) assert.notEqual(stroke().d, path());
-  for (const stroke of strokes.slice(2)) assert.equal(stroke().d, path());
+  assert.deepEqual(surfaces(), [168, 20]);
+  for (const [i, stroke] of strokes.slice(0, 2).entries()) assert.notEqual(stroke().d, i ? path().ink : path().track);
+  for (const [i, stroke] of strokes.slice(2).entries()) assert.equal(stroke().d, i ? path().ink : path().track);
+  distance = 320;
+  assert.deepEqual(surfaces(), [504, 20]);
   distance = 0;
   assert.deepEqual(surfaces(), [20, 20]);
 });
@@ -61,26 +63,34 @@ test('waiting on a manual refresh keeps the full pulse at a fixed history fracti
       useCallback: (f: Frame) => f, useRef: (current: number) => ({ current }),
       useEffect: (run: () => void) => run(),
     },
-    'react-native': { useWindowDimensions: () => ({ width: 402 }) },
+    'react-native': { Platform: { OS: 'ios' }, useWindowDimensions: () => ({ width: 402 }) },
     'react-native-reanimated': {
       Easing: { out: () => null },
       useSharedValue: (value: number) => ({ get: () => value, set: (next: number) => { value = next; } }),
       useFrameCallback: (step: Frame) => ({ setActive: () => { tick = step; } }),
-      useDerivedValue: () => null, withTiming: (value: number) => value,
+      useDerivedValue: (get: () => unknown) => ({ get }), withTiming: (value: number) => value,
       withDelay: (_ms: number, last: number) => last, withSequence: (...values: number[]) => values.at(-1),
     },
     '@/player/motion': { useReduceMotion: () => false },
     './waveform': wave,
   };
-  const exports = {} as typeof import('./tabProgress');
-  compile(new URL('./tabProgress.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
-  for (const recent of [true, false]) {
-    const progress = exports.useProgress(0.37, recent);
-    if (recent) assert.equal(progress.level.get(), 1);
-    const start = progress.phase.get();
-    for (let frame = 0; frame < 60; frame++) tick({ timeSincePreviousFrame: 1000 / 60 });
-    assert.ok(progress.phase.get() - start > (recent ? 0.65 : 0.45));
-    assert.equal(progress.fill.get(), 0.37);
+  for (const platform of ['android', 'ios']) {
+    imports['react-native'] = { Platform: { OS: platform }, useWindowDimensions: () => ({ width: 402 }) };
+    const exports = {} as typeof import('./tabProgress');
+    compile(new URL('./tabProgress.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
+    for (const recent of [true, false]) {
+      const progress = exports.useProgress(0.37, recent);
+      if (recent) assert.equal(progress.level.get(), 1);
+      const start = progress.phase.get();
+      const before = progress.signal.get().track;
+      tick({ timeSincePreviousFrame: 1000 / 60 });
+      assert.equal(progress.signal.get().track === before, platform === 'android' && !recent);
+      tick({ timeSincePreviousFrame: 1000 / 60 });
+      assert.notEqual(progress.signal.get().track, before);
+      for (let frame = 2; frame < 60; frame++) tick({ timeSincePreviousFrame: 1000 / 60 });
+      assert.ok(progress.phase.get() - start > (recent ? 0.65 : 0.45));
+      assert.equal(progress.fill.get(), 0.37);
+    }
   }
 });
 

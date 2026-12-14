@@ -7,8 +7,8 @@ export function scrollingHistory() {
   until = Date.now() + QUIET_MS;
 }
 
-export function historyDelay() {
-  return Math.max(0, Math.min(QUIET_MS, until - Date.now()));
+export function historyDelay(extra = 0) {
+  return Math.max(0, Math.min(QUIET_MS + extra, until + extra - Date.now()));
 }
 
 export async function yieldHistory(history = true) {
