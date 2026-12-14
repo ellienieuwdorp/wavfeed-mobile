@@ -1,5 +1,5 @@
 /**
- * The one context every screen reads: the open store, the Bandcamp session, the gather state and a version that moves
+ * The state every screen reads: the open store, the Bandcamp session, the gather state and a version that moves
  * at most every two seconds when the Projection folds, so a screen re-reads its query. `putRaw` and `putRawFoldLater`
  * are the only ways a response outside a gather turn enters the phone (ADR-0004, `land.ts`). `removeStore` opens a
  * fresh store, remounting everything below. A store that will not open shows the failure screen (REL-4); a long replay
@@ -17,11 +17,12 @@ import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import type { GatherReason } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
 import { reportCode } from '@/tally/errors';
-import { retireWishlist } from '@/wishlist/membership';
+import { loadMembership, retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState } from './gatherSink';
 import * as land from './land';
 import { bindScreens, runnerDeps, type RunnerDeps, type TallyTrack } from './mountedScreens';
+import { standingOf, type Standing } from './standing';
 import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
 export type AppState = {
@@ -38,6 +39,19 @@ export type AppState = {
   /** The sharing provider's `track`, bound while it is mounted; null unbinds. */
   readonly bindTally: (track: TallyTrack | null) => void;
 };
+
+/** A progress tick or an unrelated fold must not wake every menu, swipe and heart on every mounted tab. */
+type RowState = Pick<AppState, 'db' | 'session' | 'putRaw' | 'invalidate'> & {
+  readonly standing: Standing;
+  readonly asked: boolean;
+};
+
+const RowContext = createContext<RowState | null>(null);
+export function useRowState(): RowState {
+  const state = useContext(RowContext);
+  if (!state) throw new Error('useRowState needs an AppStateProvider above it');
+  return state;
+}
 
 const AppStateContext = createContext<AppState | null>(null);
 
@@ -141,6 +155,15 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     setGeneration((g) => g + 1);
   }, [db]);
 
+  const standing = standingOf(gather.identity, gather.pausedReason);
+  const asked = gather.wishlistFetchedAt !== null || gather.wishlistAskedAt !== null;
+  const rows = useMemo(() => db && ({
+    db, session: bandcampSession, putRaw, invalidate, standing, asked,
+  }), [db, putRaw, invalidate, standing, asked]);
+  useEffect(() => {
+    if (db && asked) loadMembership(db, version);
+  }, [db, asked, version]);
+
   if (failed) {
     const reopen = () => {
       setFailed(null);
@@ -155,7 +178,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   }
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
   const value: AppState = { db, session: bandcampSession, gather: shown, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally };
-  return <AppStateContext.Provider value={value}>{children}</AppStateContext.Provider>;
+  return <AppStateContext.Provider value={value}><RowContext.Provider value={rows}>{children}</RowContext.Provider></AppStateContext.Provider>;
 }
 
 export function useAppState(): AppState {

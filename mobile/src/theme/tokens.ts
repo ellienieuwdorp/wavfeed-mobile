@@ -84,6 +84,8 @@ export function pressedOpacity(pressed: boolean, base = 1): number {
 
 /** How long a row in a scrolling list waits before it lights, so a drag that starts on it scrolls without a flash. */
 export const SCROLL_PRESS_DELAY_MS = 120;
+/** Start playback feedback sooner while leaving the first movement of a scroll unlit. */
+export const PLAY_PRESS_DELAY_MS = 60;
 
 /** Material's level-3 elevation, a FAB's at rest: New releases' filter button on Android. */
 export const FAB_SHADOW = '0 1px 3px rgba(0,0,0,0.30), 0 4px 8px 3px rgba(0,0,0,0.15)';

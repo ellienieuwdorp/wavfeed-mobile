@@ -5,7 +5,7 @@
 import type { FeedElement, FeedItem, UpcomingRelease } from './views';
 import { assembleFeed, buildFeedItem, buildSignal, groupByItem, hasFan, itemKey } from './assemble';
 import type { DropRow, FeedStoryRow, UpcomingReleaseRow } from './rows';
-import { buildUpcoming } from './upcoming';
+import { byReleaseDateAsc, upcomingRelease } from './upcoming';
 
 /** A Release placed in the released weeks, whichever half it came from. `date` is what the week and day label read. */
 export type DatedRelease = {
@@ -41,15 +41,11 @@ export type DatedDrop = {
 
 export type DatedEntry = DatedRelease | DatedDrop;
 
-/** Each Drop's Release as the Upcoming rules build it, with the signal its Stories give. */
-export function buildDrops(drops: readonly DropRow[], stories: readonly FeedStoryRow[]): readonly Drop[] {
+type Stories = ReadonlyMap<string, readonly FeedStoryRow[]>;
+
+function buildDrops(drops: readonly DropRow[], stories: Stories): readonly Drop[] {
   const releases = new Map(drops.map((drop) => [itemKey(drop.release), drop.release]));
-  const built = new Map(
-    buildUpcoming([...releases.values()], stories.filter((row) => releases.has(itemKey(row)))).map((release) => [
-      `${release.itemType}:${release.itemId}`,
-      release,
-    ]),
-  );
+  const built = new Map([...releases].map(([key, row]) => [key, upcomingRelease(row, stories.get(key) ?? [])]));
   return drops.flatMap((drop) => {
     const release = built.get(itemKey(drop.release));
     if (release === undefined) return [];
@@ -108,41 +104,52 @@ function placedOn(element: FeedItem): Date {
  * A Feed Item dated ahead of its release day belongs to the band only, and so does a pre-order no page has dated yet. Catalog and bought Releases without a new-release Story sit on their release day, once.
  * A bought Release with no release day stays out. A Drop sits on its own day beside them, unless the Release's own row is on that day.
  */
-function buildNewReleases(
+function* buildNewReleases(
   elements: readonly FeedElement[],
-  releases: readonly UpcomingRelease[],
+  releases: readonly UpcomingReleaseRow[],
   now: Date,
-  drops: readonly Drop[],
-  bought: readonly FeedItem[],
-): NewReleasesView {
-  const upcoming = releases.filter((release) => !isOutYet(release.releaseDate, now));
-  const released = releases.filter((release) => isOutYet(release.releaseDate, now));
-
+  drops: readonly DropRow[],
+  stories: Stories,
+): Generator<void, NewReleasesView> {
+  const upcoming: UpcomingRelease[] = [];
+  let work = 0;
   const dated: DatedEntry[] = [];
   /** Each Release's own row by its key, and where it sits: local midnight when on its release day. */
   const drawn = new Map<string, number>();
   for (const element of elements) {
+    if (++work % 192 === 0) yield;
     if (element.kind !== 'item') continue;
     if (notOutYet(element, now)) continue;
     const date = placedOn(element);
-    dated.push({ kind: 'release', key: `item:${element.itemType}:${element.itemId}`, date, release: element });
+    dated.push({ kind: 'release', key: `item:${element.itemType}:${element.itemId}`, date, release: withSignal(element, stories) });
     drawn.set(`${element.itemType}:${element.itemId}`, date.getTime());
   }
-  for (const release of released) {
-    const key = `${release.itemType}:${release.itemId}`;
-    if (drawn.has(key)) continue;
+  for (const row of [...releases].sort(byReleaseDateAsc)) {
+    if (++work % 192 === 0) yield;
+    const key = itemKey(row);
+    const out = isOutYet(row.releaseDate.toISOString(), now);
+    if (out && drawn.has(key)) continue;
+    const release = upcomingRelease(row, stories.get(key) ?? []);
+    if (!out) {
+      upcoming.push(release);
+      continue;
+    }
     const date = releaseDay(release.releaseDate);
     dated.push({ kind: 'release', key: `upcoming:${key}`, date, release });
     drawn.set(key, date.getTime());
   }
-  for (const release of bought) {
-    const key = `${release.itemType}:${release.itemId}`;
-    if (drawn.has(key) || release.releaseDate === null || !isOutYet(release.releaseDate, now)) continue;
+  for (const [key, rows] of stories) {
+    if (++work % 192 === 0) yield;
+    if (drawn.has(key) || !rows.some((row) => row.storyType === 'purchase' && hasFan(row))) continue;
+    const release = buildFeedItem(rows);
+    if (release.releaseDate === null || !isOutYet(release.releaseDate, now)) continue;
     const date = releaseDay(release.releaseDate);
     dated.push({ kind: 'release', key: `bought:${key}`, date, release });
     drawn.set(key, date.getTime());
   }
-  for (const drop of drops) {
+  if (drops.length) yield;
+  for (const drop of buildDrops(drops, stories)) {
+    if (++work % 192 === 0) yield;
     const release = drop.release;
     const key = `${release.itemType}:${release.itemId}`;
     const date = releaseDay(drop.day);
@@ -162,6 +169,7 @@ function buildNewReleases(
 
   const buckets = new Map<number, { readonly weekStart: Date; readonly releases: DatedEntry[] }>();
   for (const placed of dated) {
+    if (++work % 192 === 0) yield;
     if (Number.isNaN(placed.date.getTime())) continue;
     const weekStart = startOfWeek(placed.date);
     const bucket = buckets.get(weekStart.getTime());
@@ -178,19 +186,9 @@ function buildNewReleases(
 }
 
 /** A Feed Item with the buyers, wishlisters and reviews all its Stories give, its anchor and placement kept. */
-function withSignal(element: FeedElement, stories: ReadonlyMap<string, readonly FeedStoryRow[]>): FeedElement {
-  if (element.kind !== 'item') return element;
+function withSignal(element: FeedItem, stories: Stories): FeedItem {
   const signal = buildSignal(stories.get(`${element.itemType}:${element.itemId}`) ?? []);
   return { ...element, buyers: signal.buyers, wishlisters: signal.wishlisters, reviews: signal.reviews };
-}
-
-/** Each Release a named Fan bought, as its Feed Item from all its Stories, in the order its first Story arrived. */
-function boughtItems(byItem: ReadonlyMap<string, readonly FeedStoryRow[]>): readonly FeedItem[] {
-  const items: FeedItem[] = [];
-  for (const rows of byItem.values()) {
-    if (rows.some((row) => row.storyType === 'purchase' && hasFan(row))) items.push(buildFeedItem(rows));
-  }
-  return items;
 }
 
 export type NewReleasesInput = {
@@ -206,16 +204,19 @@ export type NewReleasesInput = {
  * alone, then carry the signal of every Story of theirs; each Release a named Fan bought joins
  * the weeks.
  */
-export function newReleasesOf(input: NewReleasesInput): NewReleasesView {
-  const { elements } = assembleFeed(input.stories, { types: ['new_release'], sort: 'anchor' });
+export function* releaseSteps(input: NewReleasesInput): Generator<void, NewReleasesView> {
   const byItem = groupByItem(input.stories);
-  const wanted = new Set(input.upcoming.map(itemKey));
-  const upcoming = buildUpcoming(input.upcoming, input.stories.filter((row) => wanted.has(itemKey(row))));
-  return buildNewReleases(
-    elements.map((element) => withSignal(element, byItem)),
-    upcoming,
-    input.now,
-    buildDrops(input.drops, input.stories),
-    boughtItems(byItem),
-  );
+  yield;
+  const announced = input.stories.filter((row) => row.storyType === 'new_release');
+  const { elements } = assembleFeed(announced, { types: ['new_release'], sort: 'anchor' });
+  yield;
+  return yield* buildNewReleases(elements, input.upcoming, input.now, input.drops, byItem);
+}
+
+/** Small inputs finish in one pass. Longer reads use the same steps between turns of the event loop. */
+export function newReleasesOf(input: NewReleasesInput): NewReleasesView {
+  const steps = releaseSteps(input);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 }

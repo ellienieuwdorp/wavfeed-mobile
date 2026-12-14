@@ -18,7 +18,7 @@ import type { Track } from '@/domain/views';
 import { playerCopy } from '@/player/copy';
 import { useReduceMotion } from '@/player/motion';
 import { isStreamable, type PlayableRelease } from '@/player/transport';
-import { PRESS_FLASH, ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
+import { PRESS_FLASH, ripple, PLAY_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import { trackHeart } from '@/wishlist/target';
 
 import { clock, usePlayer, usePlayerActions } from './playerState';
@@ -146,7 +146,7 @@ function TrackRow({ release, track, index, current, playing, pressable, first, s
           onPressIn={() => setDown(true)}
           onPressOut={() => setDown(false)}
           disabled={!pressable}
-          unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+          unstable_pressDelay={PLAY_PRESS_DELAY_MS}
           accessibilityRole="button"
           accessibilityLabel={label}
           accessibilityHint={track.capped ? playerCopy.previewTail : undefined}

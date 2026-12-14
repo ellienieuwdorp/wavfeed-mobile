@@ -3,7 +3,7 @@
  * row menu, and the art shrinks to PRESS_SCALE under a shade on the UI thread (src/player/motion.ts), for its own press
  * or for a press on its row's or card's body, which reaches it through BodyPress. Only the art of the Release in the
  * transport draws a state, pause while it plays or loads, else play, and only it reads usePlayer (useArtState), so
- * other art re-renders only when another Release plays. `badge`, `day` and `faces` sit on its corners at a fixed size.
+ * other art stays still when another Release plays. `badge`, `day` and `faces` sit on its corners at a fixed size.
  * Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe); a surface above it
  * (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9,
  * FLOW-13).
@@ -15,13 +15,13 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { copy } from '@/copy';
 import { hueFor, releaseArtUrl } from '@/lib/format';
 import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotion, useReduceMotion } from '@/player/motion';
-import { ON_ART, SCROLL_PRESS_DELAY_MS } from '@/theme/tokens';
+import { ON_ART, PLAY_PRESS_DELAY_MS } from '@/theme/tokens';
 
 import { Artwork } from './Artwork';
 import { Glyph, type GlyphName } from './Glyph';
 import { showsPause } from './player/MiniPlayer';
-import { usePlayer, usePlayerRelease } from './player/playerState';
-import { isCurrent, usePlay, type RowRelease } from './playable';
+import { usePlayer } from './player/playerState';
+import { useInTransport, usePlay, type RowRelease } from './playable';
 import { useSpokenActions, type OpenMenu } from './RowMenu';
 import { useTakenBySwipe } from './WishlistSwipe';
 
@@ -97,11 +97,6 @@ function PauseWatch({ onPause }: { onPause: (pause: boolean) => void }) {
 
 export type ArtState = { live: boolean; pause: boolean; watch: ReactNode };
 
-/** Whether `release` is the one in the transport, playing or not; it changes only when another Release plays. */
-export function useInTransport(release: RowRelease): boolean {
-  return isCurrent(usePlayerRelease(), release);
-}
-
 /** Whether `release` is the one in the transport and shows pause; render `watch` to keep `pause` current. */
 export function useArtState(release: RowRelease): ArtState {
   const live = useInTransport(release);
@@ -128,7 +123,7 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
       onLongPress={onLongPress}
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       hitSlop={hitSlop}
       accessibilityRole="button"
       accessibilityLabel={pause ? copy.pause(named ?? release.title, spoken) : copy.play(named ?? release.title, spoken)}

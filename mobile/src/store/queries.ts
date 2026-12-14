@@ -19,7 +19,7 @@ import {
   CURATED_WINDOW_DAYS,
 } from '../domain/curate';
 import { FEED_UPDATES_ENDPOINT } from '../domain/endpoints';
-import { newReleasesOf, type NewReleasesView } from '../domain/newReleases';
+import { newReleasesOf, releaseSteps, type NewReleasesView } from '../domain/newReleases';
 import { storedBandId, storedTralbum } from '../domain/releasePage';
 import type { DropRow, FeedStoryRow, UpcomingReleaseRow } from '../domain/rows';
 import { intervalFor, readDiscographyDates, type SweepTier, tierFor } from '../domain/sweep';
@@ -224,6 +224,10 @@ function toReleasePart(row: ReleaseRecord): ReleasePart | null {
   };
 }
 
+function yieldToInput(): Promise<void> {
+  return new Promise((resume) => setTimeout(resume, 0));
+}
+
 /**
  * The Stories in `scope`, newest action first, as the flat rows the feed rules read. Stories cross narrow and each
  * Release and Fan crosses once, however many Stories share it: the wide join repeated every Release column per Story.
@@ -268,7 +272,9 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
     [JSON.stringify([...fanIds])],
   );
   const releases = new Map<number, ReleasePart>();
+  let processed = 0;
   for (const row of releaseRows) {
+    if (++processed % 1024 === 0) await yieldToInput();
     const part = toReleasePart(row);
     if (part !== null) releases.set(releaseKey(part.itemType, part.itemId), part);
   }
@@ -276,6 +282,7 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
 
   const rows: FeedStoryRow[] = [];
   for (const story of stories) {
+    if (++processed % 1024 === 0) await yieldToInput();
     const storyType = asStoryType(story.story_type);
     const itemType = asItemType(story.item_type);
     // No Release or Page held leaves the Story out, as the inner join did; a rebuild between the reads does the same.
@@ -529,7 +536,20 @@ export async function readNewReleases(db: SQLiteDatabase, options: { readonly no
   const drops = await listDrops(db);
   const listed = [...upcoming, ...drops.map((drop) => drop.release)].map((release): ItemPair => [release.itemType, release.itemId]);
   const stories = await loadStoryRows(db, await reachedByWalk(db, newReleasesScope(listed)));
-  return newReleasesOf({ stories, upcoming, drops, now: options.now });
+  const input = { stories, upcoming, drops, now: options.now };
+  if (stories.length + upcoming.length + drops.length < 512) return newReleasesOf(input);
+  // A full history can occupy several frames. Give queued presses a turn between chunks,
+  // then publish once so the list never shows an incomplete week.
+  const steps = releaseSteps(input);
+  let start = Date.now();
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+    if (Date.now() - start >= 6) {
+      await yieldToInput();
+      start = Date.now();
+    }
+  }
 }
 
 /**

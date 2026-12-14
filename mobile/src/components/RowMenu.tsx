@@ -22,17 +22,17 @@ import { webUrl } from '@/lib/format';
 import { pageCopy } from '@/page/copy';
 import { pageId, publisher } from '@/page/page';
 import { BodyPress, usePressMotion } from '@/player/motion';
-import { useAppState, useLiveQuery } from '@/state/appState';
+import { useRowState, useLiveQuery } from '@/state/appState';
 import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
-import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
+import { ripple, PLAY_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import type { WishlistTarget } from '@/wishlist/exchange';
 import { useWishlistReminder } from '@/wishlist/Reminder';
 import { useMembership, useWishlistPress } from '@/wishlist/state';
 
 import { openBoughtBy } from './AvatarStack';
 import { isCurrent, usePlay, type RowRelease } from './playable';
-import { usePlayerActions, usePlayerRelease } from './player/playerState';
+import { usePlayerActions, useReleaseSelection } from './player/playerState';
 import { playAction, spokenActions, type RowAction, type SpokenActions } from './rowActions';
 
 const ios = Platform.OS === 'ios';
@@ -44,14 +44,14 @@ export type OpenMenu = () => void;
 function useRowActions(release: RowRelease, bandId: string | null, from: string | null | undefined): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
   const play = usePlay();
   const { isPlaying } = usePlayerActions();
-  // The transport's Release changes only when another one plays, as PlayArt's useInTransport reads it.
-  const live = isCurrent(usePlayerRelease(), release);
+  // Pause is decided when the menu opens. A change of song need not rebuild every menu.
+  const current = useReleaseSelection();
   const { track } = useSharing();
   const membership = useMembership(release.itemType, release.itemId);
   const reminder = useWishlistReminder(release.itemType, release.itemId);
   const press = useWishlistPress('row_menu');
   const on = membership.known && membership.on;
-  const app = useAppState();
+  const app = useRowState();
   const url = webUrl(release.itemUrl);
   const link = (held: string) => releaseLink(app, held, { itemType: release.itemType, itemId: Number(release.itemId) });
   const key = { itemType: release.itemType, itemId: release.itemId };
@@ -90,7 +90,7 @@ function useRowActions(release: RowRelease, bandId: string | null, from: string 
       },
     },
   ];
-  return { items, paused: () => live && isPlaying() };
+  return { items, paused: () => isCurrent(current.read(), release) && isPlaying() };
 }
 
 function showSheet(title: string, actions: readonly RowAction[]) {
@@ -157,7 +157,7 @@ export function RowSurface({ open, onPress, radius, style, children }: { open: O
       onLongPress={open}
       onPressIn={pressed ? onPressIn : undefined}
       onPressOut={pressed ? onPressOut : undefined}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       android_ripple={pressed ? ripple(c.track) : undefined}
       accessible={false}
       style={style}

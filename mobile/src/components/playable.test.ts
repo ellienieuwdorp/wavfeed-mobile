@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
 // The player's context reaches native modules, and the hand-off under test reads none of it.
-const STUB = { url: 'data:text/javascript,export const usePlayerActions = () => ({});', shortCircuit: true };
+const STUB = { url: 'data:text/javascript,export const usePlayerActions = () => ({});export const useReleaseSelection = () => ({});', shortCircuit: true };
 registerHooks({ resolve: (name, context, next) => (name === '@/components/player/playerState' ? STUB : next(name, context)) });
 const { toPlayable } = await import('./playable');
 

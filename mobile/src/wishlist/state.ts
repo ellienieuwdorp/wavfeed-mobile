@@ -9,7 +9,7 @@
  */
 import { openURL } from 'expo-linking';
 import { router } from 'expo-router';
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 
 import type { WishlistWriteKind } from '@/bandcamp/wishlist';
 import { useNotice, type NoticeLine } from '@/components/noticeState';
@@ -18,14 +18,13 @@ import type { ItemType } from '@/domain/types';
 import { devLog } from '@/lib/devLog';
 import { webUrl } from '@/lib/format';
 import { failedHaptic, turnedOnHaptic } from '@/lib/haptics';
-import { useAppState } from '@/state/appState';
-import { standingOf } from '@/state/standing';
+import { useRowState } from '@/state/appState';
 import { connectHref, wishlistActionFinished, type PressSurface } from '@/tally/actions';
 import { useSharing } from '@/tally/Sharing';
 
 import { wishlistCopy } from './copy';
 import { exchange, type PressFailure, type Sent, type WishlistTarget } from './exchange';
-import { keyOf, loadMembership, shownOf, subscribe, wishlistLifetime } from './membership';
+import { keyOf, shownOf, subscribe, wishlistLifetime } from './membership';
 import { pressItem, type Tell } from './press';
 
 /** What a heart draws: `on` is the Fan's last press while its exchange travels, else what Bandcamp confirmed. */
@@ -36,12 +35,10 @@ export type Membership = { readonly known: false } | { readonly known: true; rea
  * answer, so only the hearts a load or a press moves re-render (finding TECH-M1).
  */
 export function useMembership(itemType: ItemType, itemId: string): Membership {
-  const { db, version, gather } = useAppState();
+  const { db, asked } = useRowState();
   const key = keyOf(itemType, itemId);
   const listen = useCallback((listener: () => void) => subscribe(db, listener), [db]);
   const answer = useSyncExternalStore(listen, () => shownOf(db, key));
-  useEffect(() => loadMembership(db, version), [db, version]);
-  const asked = gather.wishlistFetchedAt !== null || gather.wishlistAskedAt !== null;
   if (!asked || answer === 'unknown') return { known: false };
   return { known: true, on: answer === 'on' };
 }
@@ -98,7 +95,7 @@ function noticeFor(failure: PressFailure | 'other', reason: string | null = null
  * unless the caller `ticked` already. Answers whether the press was taken, so the heart pops only then.
  */
 export function useWishlistPress(surface: PressSurface): (target: WishlistTarget, action: WishlistWriteKind, ticked?: boolean) => boolean {
-  const app = useAppState();
+  const app = useRowState();
   const { show, offer } = useNotice();
   const { track } = useSharing();
   return useCallback(
@@ -107,7 +104,7 @@ export function useWishlistPress(surface: PressSurface): (target: WishlistTarget
       if (!lifetime.active()) return false;
       const key = keyOf(target.itemType, target.itemId);
       const onTrack = key !== keyOf(target.release.itemType, target.release.itemId);
-      const standing = standingOf(app.gather.identity, app.gather.pausedReason);
+      const { standing } = app;
       if (standing !== 'connected') {
         const failure = standing === 'signedOut' ? 'logged_out' : 'not_signed_in';
         track(wishlistActionFinished({ action, surface, onTrack, failure, wire: null }));

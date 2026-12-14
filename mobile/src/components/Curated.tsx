@@ -10,11 +10,10 @@ import { openURL } from 'expo-linking';
 import { Platform, Pressable, StyleSheet, useWindowDimensions, View, type AccessibilityActionEvent, type ViewStyle } from 'react-native';
 
 import { boughtOnPhrase, boughtThisPhrase, buyersPhrase, copy, creditText, fanName, releasedOnPhrase, sep, spokenFacts, tracksOutPhrase, tracksOutBadge } from '@/copy';
-import { isDemoFan } from '@/demo/fan';
 import type { BoughtItem, CuratedQuote, FeedItem, NewItem } from '@/domain/views';
 import { notOutYet } from '@/domain/newReleases';
 import { fanPageUrl } from '@/lib/format';
-import { useAppState } from '@/state/appState';
+import { useRowState } from '@/state/appState';
 import { pressedOpacity, ripple, useTokens, type Palette } from '@/theme/tokens';
 import { releaseHeart } from '@/wishlist/target';
 
@@ -136,7 +135,7 @@ export function OverlapPanel({ item, since, now }: { item: BoughtItem; since: st
 
 /** The fan's name opens their Bandcamp page as the Bought by sheet does, not in the Demo; its line is a spoken link. */
 function useFanLink(quote: CuratedQuote) {
-  const linked = !isDemoFan(useAppState().gather.identity?.fanId);
+  const linked = useRowState().standing !== 'demo';
   const open = () => void openURL(fanPageUrl(quote.fan)).catch(() => undefined);
   if (!linked) return { open: undefined, line: UNSPOKEN };
   const line = {
