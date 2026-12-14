@@ -1,50 +1,27 @@
 /** A first sign-in edits a private draft. Settings applies each change to the signed-in Fan immediately (ADR-0031). */
 import { applicationId } from 'expo-application';
 import { openSettings } from 'expo-linking';
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { Type } from '@/components/Type';
 import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
-import { closeSheet } from '@/lib/sheet';
 import { useNow } from '@/lib/useNow';
-import { useNotifications } from '@/notifications/context';
-import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '@/notifications/types';
+import { Header, useChoices } from '@/notifications/ui/Flow';
+import { ScheduleError, selected, type Preferences } from '@/notifications/types';
 import { Controls } from '@/notifications/ui/Controls';
 import { words } from '@/notifications/ui/copy';
-import { Pages } from '@/notifications/ui/Pages';
-import { usePageList } from '@/notifications/ui/pageImages';
-import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
-import { standingOf } from '@/state/standing';
 import { onboardingSpace } from '@/theme/textSize';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const feed = () => router.dismissTo('/');
-
-function Header({ back }: { back?: () => void }) {
-  const { c } = useTokens();
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, minHeight: ios ? 48 : 56 }}>
-      <Pressable onPress={back ?? closeSheet} accessibilityLabel={words.back} accessibilityRole="button"
-        android_ripple={ripple(c.track, 22)}
-        style={({ pressed }) => ({ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}>
-        <View style={{ transform: [{ rotate: '180deg' }] }}><Glyph name="chevron" size={ios ? 20 : 26} colour={ios ? c.accentText : c.ink} /></View>
-      </Pressable>
-      <Type accessibilityRole="header" scale="head"
-        style={{ flex: 1, textAlign: ios ? 'center' : 'left', marginRight: ios ? 54 : 0, fontSize: ios ? 17 : 22, fontWeight: ios ? '600' : '400', color: c.ink }}>
-        {back ? words.pages : words.title}
-      </Type>
-    </View>
-  );
-}
 
 async function notificationSettings() {
   // UIApplication.openNotificationSettingsURLString on iOS 15.4 and later.
@@ -85,7 +62,7 @@ function Master({ on, toggle, detail, busy }: {
   );
 }
 
-function Screen({ setup }: { setup: boolean }) {
+export default function Notifications() {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const now = useNow();
@@ -98,23 +75,16 @@ function Screen({ setup }: { setup: boolean }) {
     });
   };
   const background = useKeepUp().on;
-  const { loaded, permission, preferences, update, request, setPage } = useNotifications();
+  const { setup, draft, setDraft, optIn, enabled, p, loaded, permission, update, request } = useChoices();
   const { height, width, fontScale } = useWindowDimensions();
   // On narrow phones the topic descriptions wrap beside the switches.
   const wrapAllowance = Math.min(60, Math.max(0, 410 - width) * 3);
   const space = setup ? onboardingSpace(height - insets.top - insets.bottom - wrapAllowance, fontScale) : 0;
   const spacing = 14 + space * 1.5;
-  const [pages, openPages] = useState(false);
-  const [optedIn, optIn] = useState(false);
-  const [draft, setDraft] = useState(NO_REMINDERS);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
   const saved = setup && failure === 'delayed';
-  const p = setup ? draft : preferences;
-  const list = usePageList(p.pages, pages);
-  const active = setup ? optedIn : !p.paused && (optedIn || selected(p) || p.paused === false);
-  const enabled = loaded && permission === 'granted' && active;
   const blocked = permission === 'denied';
   const unavailable = loaded && permission === 'unavailable';
   const toggle = async (on: boolean) => {
@@ -177,7 +147,7 @@ function Screen({ setup }: { setup: boolean }) {
             </View>
             <View pointerEvents={!enabled || busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={!enabled || saved}
               importantForAccessibility={!enabled || saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: enabled && !saved ? 1 : 0.78 }}>
-              <Controls space={space} show={show} p={p} now={now} change={change} choosePages={() => openPages(true)} />
+              <Controls space={space} show={show} p={p} now={now} change={change} choosePages={() => router.push(setup ? '/notifications/pages?setup=1' : '/notifications/pages')} />
             </View>
             {!setup && failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
           </ScrollView>
@@ -188,25 +158,8 @@ function Screen({ setup }: { setup: boolean }) {
                 busy={busy} disabled={!loaded} onPress={confirm} />
             </View>
           ) : null}
-          {pages && enabled ? (
-            <Modal statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={() => openPages(false)}>
-              <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
-                <Header back={() => openPages(false)} />
-                <Pages list={list} bottom={insets.bottom} pages={p.pages} setPage={setup ? async (id, mode) => {
-                  setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
-                } : setPage} />
-              </View>
-            </Modal>
-          ) : null}
         </>
       )}
     </View>
   );
-}
-
-export default function Notifications() {
-  const { setup } = useLocalSearchParams<{ setup?: string }>();
-  const { gather } = useAppState();
-  if (standingOf(gather.identity, gather.pausedReason) !== 'connected') return <Redirect href="/" />;
-  return <Screen key={gather.identity?.fanId} setup={setup === '1'} />;
 }

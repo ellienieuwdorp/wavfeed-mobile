@@ -1,49 +1,33 @@
 /** A switch reveals only its own controls. Measure at full width so larger text can grow the panel (ADR-0031). */
-import { useRef, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, withTiming } from 'react-native-reanimated';
 
 import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { Segmented } from '@/components/Segmented';
 import { Type } from '@/components/Type';
-import { useReduceMotion } from '@/player/motion';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import type { Preferences } from '../types';
 import { Friday } from './Friday';
+import { Reveal } from './Reveal';
 import { Roundup } from './Schedule';
 import { words } from './copy';
 
 const ios = Platform.OS === 'ios';
-const ease = { duration: 260, easing: Easing.inOut(Easing.cubic) };
 
-type Reveal = (bottom: number, animated: boolean) => void;
+type Show = (bottom: number, animated: boolean) => void;
 
 function Topic({ padding, title, detail, on, toggle, children, show }: {
-  padding: number; show: Reveal;
+  padding: number; show: Show;
   title: string; detail: string; on: boolean; toggle: (value: boolean) => void; children: ReactNode;
 }) {
   const { c } = useTokens();
-  const [height, measure] = useState(0);
-  const reduce = useReduceMotion();
-  const reveal = useAnimatedStyle(() => {
-    const target = on ? height : 0;
-    return {
-      height: reduce ? target : withTiming(target, ease),
-      opacity: reduce ? Number(on) : withTiming(Number(on), ease),
-    };
-  });
-  const opening = useRef(false);
-  const select = (value: boolean) => {
-    opening.current = value;
-    toggle(value);
-  };
-  const control = <NativeSwitch label={title} value={on} onChange={select} />;
+  const control = <NativeSwitch label={title} value={on} onChange={toggle} />;
   return (
     <View style={{ backgroundColor: c.surface, borderRadius: ios ? 22 : 18, overflow: 'hidden' }}>
       <Pressable accessible={!ios} accessibilityRole={ios ? undefined : 'switch'} accessibilityState={ios ? undefined : { checked: on, expanded: on }}
-        accessibilityLabel={ios ? undefined : title} accessibilityHint={ios ? undefined : detail} onPress={() => select(!on)} android_ripple={ripple(c.track)}
+        accessibilityLabel={ios ? undefined : title} accessibilityHint={ios ? undefined : detail} onPress={() => toggle(!on)} android_ripple={ripple(c.track)}
         style={({ pressed }) => ({
           flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: padding, gap: 12, opacity: pressedOpacity(pressed),
         })}>
@@ -53,25 +37,19 @@ function Topic({ padding, title, detail, on, toggle, children, show }: {
         </View>
         {ios ? control : <View pointerEvents="none">{control}</View>}
       </Pressable>
-      <Animated.View style={[{ overflow: 'hidden' }, reveal]} pointerEvents={on ? 'auto' : 'none'}
-        onLayout={(e) => {
-          if (!opening.current || !on || !height || e.nativeEvent.layout.height < height - 1) return;
-          opening.current = false;
-          if (typeof e.currentTarget !== 'number') e.currentTarget.measureInWindow((_, y, __, h) => show(y + h, !reduce));
-        }}
-        accessibilityElementsHidden={!on} importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}>
-        <View onLayout={(e) => measure(e.nativeEvent.layout.height)} style={{
-          position: 'absolute', top: 0, left: 16, right: 16, borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth,
+      <Reveal on={on} show={show}>
+        <View style={{
+          marginHorizontal: 16, borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth,
           paddingVertical: ios ? 10 : 9, gap: ios ? 6 : 4,
         }}>
           {children}
         </View>
-      </Animated.View>
+      </Reveal>
     </View>
   );
 }
 
-export function Controls({ p, change, now, show, choosePages, space }: { space: number; choosePages: () => void; show: Reveal; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
+export function Controls({ p, change, now, show, choosePages, space }: { space: number; choosePages: () => void; show: Show; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date }) {
   const { c } = useTokens();
   const padding = (ios ? 13 : 15) + space / 2;
   const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('ask');
