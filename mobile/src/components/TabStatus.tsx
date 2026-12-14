@@ -75,7 +75,7 @@ export function TabStatus({ tab, count }: { tab: keyof typeof copy.views; count:
       style={{
         flex: 1, marginLeft: 'auto', minWidth: scaledSize(60, fontScale, 'head'),
         maxWidth,
-        ...(active ? { height: 18 } : { alignSelf: 'center' }),
+        height: active ? 18 : undefined,
       }}
     >
       {/* With only an absolute child, the slot's bottom is its baseline, aligned by the title row. */}
