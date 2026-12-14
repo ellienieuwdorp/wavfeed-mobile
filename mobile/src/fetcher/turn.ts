@@ -160,8 +160,11 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
   let summary: TurnSummary;
   try {
     const outcome = await gather(ctx);
-    const counts = await sink.readReleaseDateCounts();
-    await sink.patchGatherState({ releasesDated: counts.dated, releasesUndated: counts.undated });
+    // A pull splits one turn into three. Leave the library-wide count to the
+    // continuation so it does not run on both sides of the head request.
+    const handoff = (ctx.mode === 'recent' && outcome === 'done') ||
+      (ctx.yieldToPull?.() && (outcome === 'out_of_budget' || outcome === 'done'));
+    const counts = handoff ? null : await sink.readReleaseDateCounts();
     const after = await sink.readGatherState();
     summary = {
       reason: options.reason,
@@ -171,7 +174,9 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
       failedStep: outcome === 'failed' ? ctx.failedStep : null,
       feedRetried: ctx.feedRetried,
     };
-    await sink.patchGatherState({ phase: 'idle' });
+    await sink.patchGatherState(counts
+      ? { phase: 'idle', releasesDated: counts.dated, releasesUndated: counts.undated }
+      : { phase: 'idle' });
   } catch (error) {
     // The sink threw: a store message, never a Bandcamp body (the session returns values).
     console.warn('gather turn stopped on the store:', error instanceof Error ? error.message : String(error));

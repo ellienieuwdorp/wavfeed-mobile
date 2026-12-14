@@ -102,3 +102,24 @@ test('after a pull during release dates the runner finishes the queue without a 
   assert.equal(rig.cursors.length, reads + 1);
   assert.deepEqual(rig.releasePages, [1000, 9000, 1001]);
 });
+
+test('an unchanged head does not request another library read before history resumes', async (t) => {
+  const fetch = session.fetchFeedUpdates;
+  // The repeated feed answer has no new dates to publish.
+  rig.releasePage = () => ({ kind: 'unreachable' });
+  let checking = false;
+  let resumed = false;
+  let reloads = 0;
+  let request: Promise<void> | undefined;
+  t.mock.method(session, 'fetchFeedUpdates', async (fan: number, cursor: number) => {
+    if (checkingRecent()) checking = true;
+    else if (checking) resumed = true;
+    else if (!request && (await rig.sink.readWalk())?.pagesDone === 1) request = runner('refresh', app);
+    return fetch(fan, cursor);
+  });
+  const deps = { ...app, invalidate: () => { if (checking && !resumed) reloads++; } };
+  await gatherOnClock(deps);
+  await request;
+  assert.equal(resumed, true);
+  assert.equal(reloads, 0);
+});

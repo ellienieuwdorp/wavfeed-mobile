@@ -228,7 +228,9 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     last = summary;
     turns += 1;
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
-    app.invalidate();
+    // During a pull the sink already publishes new documents and cursor changes.
+    // Avoid reloading every screen just because the runner changed turns.
+    if (!checkingRecent() || summary.outcome === 'failed' || summary.outcome === 'paused') app.invalidate();
     if (reason === 'background') return ran(true);
     resume = pull !== null && turn > 0 && summary.outcome === 'done';
     if (pull) {

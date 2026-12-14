@@ -412,3 +412,16 @@ test('a large collection resumes, deduplicates overlaps and retains the complete
   assert.equal(pages.mock.callCount(), 4);
   assert.equal(await count(), 3);
 });
+
+test('a mid-walk pull defers the library count to the continuation', async (t) => {
+  const count = t.mock.method(rig.sink, 'readReleaseDateCounts');
+  rig.feed = stories(PAGE_SIZE + 1, 1000);
+  const options = { reason: 'open', now: () => rig.clock, budgetMs: 600_000 } as const;
+  const yielded = await runGatherTurn(session, rig.sink, { ...options, yieldToPull: () => rig.cursors.length > 0 });
+  assert.equal(yielded.outcome, 'out_of_budget');
+  await runGatherTurn(session, rig.sink, { ...options, mode: 'recent' });
+  assert.equal(count.mock.callCount(), 0);
+  await runGatherTurn(session, rig.sink, { ...options, mode: 'resume' });
+  assert.equal(count.mock.callCount(), 1);
+  assert.equal(rig.gather.releasesDated + rig.gather.releasesUndated, rig.feed.length);
+});
