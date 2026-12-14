@@ -50,7 +50,7 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
 // A native dialog sits above every React view. Mount first-run questions only after the cover is gone.
 export function LaunchCover({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
-  const { c } = useTokens();
+  const { c, dark } = useTokens();
   const hasFan = useAppState().gather.identity !== null;
   const [returning] = useState(hasFan);
   const waitForPlayer = returning && playerInAccessory();
@@ -125,7 +125,16 @@ export function LaunchCover({ children }: { children: ReactNode }) {
       style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center', overflow: 'hidden' }]}
     >
       <StatusBar style="light" />
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: c.bg }, backing]} />
+      {/* Expo Go can expose this view before the large cutout arrives. Keep the
+          native mark on blue until the mask can shape the page-coloured backing. */}
+      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: displayed ? c.bg : light.accent, justifyContent: 'center', alignItems: 'center' }, backing]}>
+        {!displayed ? (
+          <Image
+            source={dark ? require('../../../assets/images/splash-icon-dark.png') : require('../../../assets/images/splash-icon.png')}
+            style={{ width: 100, height: 46 }}
+          />
+        ) : null}
+      </Animated.View>
       <Animated.View
         style={[{
           borderWidth: extent, borderColor: light.accent, justifyContent: 'center', alignItems: 'center',
@@ -133,7 +142,7 @@ export function LaunchCover({ children }: { children: ReactNode }) {
           width: WINDOW_WIDTH + 2 * (extent - 1), height: WINDOW_HEIGHT + 2 * (extent - 1),
         }, waveform]}
       >
-        <Image source={WINDOW} allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
+        <Image source={WINDOW} priority="high" allowDownscaling={false} style={{ width: WINDOW_WIDTH, height: WINDOW_HEIGHT }} onDisplay={() => setDisplayed(true)} />
       </Animated.View>
     </View>
   );
