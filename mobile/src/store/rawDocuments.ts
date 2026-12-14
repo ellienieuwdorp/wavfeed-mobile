@@ -3,9 +3,9 @@
  * while a Page or Release returning to an earlier body is observed again. Physical raw ids retain provenance;
  * observation ids and read times drive projection and lookbacks.
  */
+import { CryptoDigestAlgorithm, digestStringAsync } from 'expo-crypto';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { FEED_UPDATES_ENDPOINT } from '../domain/endpoints';
-import { sha256Hex } from '../domain/hash';
 import type { ItemType } from '../domain/types';
 
 export type RawDocument = {
@@ -34,24 +34,39 @@ function toIsoInstant(value: string): string {
   return parsed.toISOString();
 }
 
+// Native digests can finish out of order. Queue admission per open store so a
+// smaller reply cannot overtake the body that preceded it (ADR-0004).
+const admissions = new WeakMap<SQLiteDatabase, Promise<void>>();
+
 export async function insertRawDocument(
   db: SQLiteDatabase,
   input: RawDocumentInput,
 ): Promise<{ readonly id: number; readonly deduped: boolean }> {
   const payload: unknown = JSON.stringify(input.payload);
   if (typeof payload !== 'string') throw new Error('a Raw Document payload must be JSON');
-  const hash = sha256Hex(payload);
+  const { endpoint } = input;
   const fetchedAt = toIsoInstant(input.fetchedAt);
+  const admit = async () => {
+    const hash = await digestStringAsync(CryptoDigestAlgorithm.SHA256, payload);
+    return insertBody(db, endpoint, payload, hash, fetchedAt);
+  };
+  const pending = admissions.get(db);
+  const next = pending ? pending.then(admit) : admit();
+  admissions.set(db, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+async function insertBody(db: SQLiteDatabase, endpoint: string, payload: string, hash: string, fetchedAt: string) {
   const result = await db.runAsync(
     `insert into raw_documents (endpoint, payload, fetched_at, content_hash) values (?, ?, ?, ?)
      on conflict (endpoint, content_hash) do nothing`,
-    [input.endpoint, payload, fetchedAt, hash],
+    [endpoint, payload, fetchedAt, hash],
   );
   if (result.changes > 0) return { id: result.lastInsertRowId, deduped: false };
 
   const held = await db.getFirstAsync<{ id: number }>(
     'select id from raw_documents where endpoint = ? and content_hash = ?',
-    [input.endpoint, hash],
+    [endpoint, hash],
   );
   if (held === null) throw new Error('a deduped Raw Document is not held');
   // One statement compares and records under SQLite's write lock: concurrent confirmations cannot repeat the

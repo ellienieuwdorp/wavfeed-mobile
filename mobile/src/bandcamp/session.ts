@@ -19,7 +19,6 @@ import {
 import { Platform } from 'react-native';
 
 import { catalogBandId, catalogLink } from '../domain/catalogAddress';
-import { utf8Bytes } from '../domain/hash';
 import { followBatch, parseFollowingBands } from '../domain/parseFollowingBands';
 import { collectionPage, type CollectionPage } from './collection';
 import { parseWishlistItems } from '../domain/parseWishlistItems';
@@ -396,7 +395,7 @@ export class BandcampSession {
     const wire = await this.ask(url, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, { signal });
     if (wire === null) return { kind: 'unreachable' };
     if (!wire.ok) return errorOf(wire);
-    const payload: FeedPageEnvelope = { url, status: wire.status, bytes: utf8Bytes(wire.text).length };
+    const payload: FeedPageEnvelope = { url, status: wire.status, bytes: new TextEncoder().encode(wire.text).byteLength };
     return { kind: 'ok', value: { endpoint: FEED_PAGE_ENDPOINT, payload, fetchedAt } };
   }
 
