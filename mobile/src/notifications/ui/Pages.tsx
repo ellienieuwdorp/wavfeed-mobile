@@ -46,7 +46,8 @@ export function Pages({ list, bottom, pages, setPage }: {
   list: ReturnType<typeof usePageList>;
   bottom: number; pages: NotificationState['preferences']['pages']; setPage: NotificationState['setPage'];
 }) {
-  const { c } = useTokens();
+  const { c, dark } = useTokens();
+  const bg = dark ? c.bg : c.raised;
   const app = useAppState();
   const busy = useSyncRunning();
   const { rows, count, retryQuery } = list;
@@ -75,35 +76,43 @@ export function Pages({ list, bottom, pages, setPage }: {
   };
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <FlatList
-        ref={results} style={{ flex: 1 }} initialNumToRender={count} windowSize={3}
-        onScrollBeginDrag={holdOrder} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
-        contentContainerStyle={{ paddingVertical: 10, gap: 4 }}
-        data={matches} keyExtractor={(item) => item.id}
-        ListEmptyComponent={rows === null ? <ActivityIndicator /> : rows && rows.length ? <GroupFoot text={words.noResults} /> : (
-          <>
-            <GroupFoot text={rows === false ? words.failedPages : busy ? discoveryCopy.checking : words.empty} />
-            {canRetry ? (
-              <View style={{ padding: 16 }}>
-                <WideButton kind="tonal" label={rows === false ? discoveryCopy.retry : discoveryCopy.recheck} onPress={retry} />
-              </View>
-            ) : null}
-          </>
-        )}
-        renderItem={({ item }) => {
-          const { id, name, imageId } = item;
-          const { key: value, label: mode } = modes.find(({ key }) => key === pages[id]) ?? modes[2];
-          const detail = pageDetail(item, value === 'off' ? undefined : mode);
-          return (
-            <Group>
-              <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}
-                trailing={<Glyph name={open === id ? 'expand' : value === 'off' ? 'plus' : 'copied'} size={20} colour={c.accentText} />} />
-              {open === id ? <Options title={name} items={modes} value={value} choose={(mode) => change(id, mode)} /> : null}
-              {failed === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{words.failed}</Type> : null}
-            </Group>
-          );
-        }}
-      />
+      <View style={{ flex: 1 }}>
+        <FlatList
+          ref={results} style={{ flex: 1 }} initialNumToRender={count} windowSize={3}
+          onScrollBeginDrag={holdOrder} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+          contentContainerStyle={{ paddingVertical: 24, gap: 4 }}
+          data={matches} keyExtractor={(item) => item.id}
+          ListEmptyComponent={rows === null ? <ActivityIndicator /> : rows && rows.length ? <GroupFoot text={words.noResults} /> : (
+            <>
+              <GroupFoot text={rows === false ? words.failedPages : busy ? discoveryCopy.checking : words.empty} />
+              {canRetry ? (
+                <View style={{ padding: 16 }}>
+                  <WideButton kind="tonal" label={rows === false ? discoveryCopy.retry : discoveryCopy.recheck} onPress={retry} />
+                </View>
+              ) : null}
+            </>
+          )}
+          renderItem={({ item }) => {
+            const { id, name, imageId } = item;
+            const { key: value, label: mode } = modes.find(({ key }) => key === pages[id]) ?? modes[2];
+            const detail = pageDetail(item, value === 'off' ? undefined : mode);
+            return (
+              <Group>
+                <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}
+                  trailing={<Glyph name={open === id ? 'expand' : value === 'off' ? 'plus' : 'copied'} size={20} colour={c.accentText} />} />
+                {open === id ? <Options title={name} items={modes} value={value} choose={(mode) => change(id, mode)} /> : null}
+                {failed === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{words.failed}</Type> : null}
+              </Group>
+            );
+          }}
+        />
+        {(['top', 'bottom'] as const).map((edge) => (
+          <View key={edge} pointerEvents="none" style={{
+            position: 'absolute', [edge]: 0, left: 0, right: 0, height: 28,
+            backgroundImage: `linear-gradient(to ${edge}, ${bg}00, ${bg} 96%)`,
+          }} />
+        ))}
+      </View>
       <View style={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: Math.max(10, bottom) }}>
         <View style={{ paddingLeft: 14, paddingRight: 6, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: c.surface, borderRadius: 24 }}>
           <Glyph name="search" size={20} colour={c.sub} />
