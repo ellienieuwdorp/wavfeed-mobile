@@ -228,29 +228,53 @@ function yieldToInput(): Promise<void> {
   return new Promise((resume) => setTimeout(resume, 0));
 }
 
+// Expo otherwise constructs every Story object in a single JS callback. Bring
+// across ordered groups from one SQLite snapshot and unpack between input events.
+async function historyStories(db: SQLiteDatabase, sql: string, params: SQLiteBindValue[]) {
+  const groups = await db.getAllAsync<{ batch: string }>(
+    `select json_group_array(json_object(
+       'story_id', story_id, 'story_type', story_type, 'story_date', story_date, 'review_text', review_text,
+       'fan_id', fan_id, 'item_type', item_type, 'item_id', item_id) order by position) as batch
+     from (select *, row_number() over (order by story_date desc, story_id desc) - 1 as position from (${sql}))
+     group by position / 512 order by position / 512`,
+    params,
+  );
+  const stories: StoryRecord[] = [];
+  let start = Date.now();
+  for (const { batch } of groups) {
+    stories.push(...JSON.parse(batch) as StoryRecord[]);
+    if (Date.now() - start >= 6) {
+      await yieldToInput();
+      start = Date.now();
+    }
+  }
+  return stories;
+}
+
 /**
  * The Stories in `scope`, newest action first, as the flat rows the feed rules read. Stories cross narrow and each
  * Release and Fan crosses once, however many Stories share it: the wide join repeated every Release column per Story.
  * Only the diagnostic listing supplies a limit; a view needs every selected Release's Stories before folding.
  */
 async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: number): Promise<readonly FeedStoryRow[]> {
-  const read = await db.getAllAsync<StoryRecord>(
-    `${scope.with === undefined ? '' : `with ${scope.with}`}
+  const params = limit === undefined ? [...scope.params] : [...scope.params, limit];
+  const sql = `${scope.with === undefined ? '' : `with ${scope.with}`}
      select s.id as story_id, s.story_type, s.story_date, s.review_text, s.fan_id, s.item_type, s.item_id
      from stories s
      where ${scope.where}
      order by s.story_date desc, s.id desc
-     ${limit === undefined ? '' : 'limit ?'}`,
-    limit === undefined ? [...scope.params] : [...scope.params, limit],
-  );
-  const moved = scope.onAlbums === true ? await earlyTrackAlbums(db) : new Map<number, ItemPair>();
-  const stories = read.map((story) => {
-    const album = moved.get(story.story_id);
-    return album === undefined ? story : { ...story, item_type: album[0], item_id: album[1] };
-  });
+     ${limit === undefined ? '' : 'limit ?'}`;
+  const stories = scope.onAlbums
+    ? await historyStories(db, sql, params)
+    : await db.getAllAsync<StoryRecord>(sql, params);
+  const moved = scope.onAlbums ? await earlyTrackAlbums(db) : new Map<number, ItemPair>();
   const items = new Map<number, ItemPair>();
   const fanIds = new Set<number>();
+  let processed = 0;
   for (const story of stories) {
+    if (++processed % 2048 === 0) await yieldToInput();
+    const album = moved.get(story.story_id);
+    if (album) [story.item_type, story.item_id] = album;
     const itemType = asItemType(story.item_type);
     if (itemType !== null) {
       const key = releaseKey(itemType, story.item_id);
@@ -258,26 +282,27 @@ async function loadStoryRows(db: SQLiteDatabase, scope: StoryScope, limit?: numb
     }
     if (story.fan_id !== null) fanIds.add(story.fan_id);
   }
-  const releaseRows = await db.getAllAsync<ReleaseRecord>(
-    `select r.item_type, r.item_id, r.band_id, r.title, r.url, r.art_id, r.release_date, r.label,
-            r.featured_track_id, r.featured_track_title, r.featured_track_duration, r.num_streamable_tracks, r.num_tracks,
-            r.is_preorder, ${ON_RELEASE_DAY} as on_release_day, p.name as page_name, r.artist_credit, r.tags
-     from json_each(?) k
-     join releases r on r.item_type = json_extract(k.value, '$[0]') and r.item_id = json_extract(k.value, '$[1]')
-     join pages p on p.band_id = r.band_id`,
-    [JSON.stringify([...items.values()])],
-  );
+  const releases = new Map<number, ReleasePart>();
+  const keys = [...items.values()];
+  for (let offset = 0; offset < keys.length; offset += 512) {
+    const releaseRows = await db.getAllAsync<ReleaseRecord>(
+      `select r.item_type, r.item_id, r.band_id, r.title, r.url, r.art_id, r.release_date, r.label,
+              r.featured_track_id, r.featured_track_title, r.featured_track_duration, r.num_streamable_tracks, r.num_tracks,
+              r.is_preorder, ${ON_RELEASE_DAY} as on_release_day, p.name as page_name, r.artist_credit, r.tags
+       from json_each(?) k
+       join releases r on r.item_type = json_extract(k.value, '$[0]') and r.item_id = json_extract(k.value, '$[1]')
+       join pages p on p.band_id = r.band_id`,
+      [JSON.stringify(keys.slice(offset, offset + 512))],
+    );
+    for (const row of releaseRows) {
+      const part = toReleasePart(row);
+      if (part !== null) releases.set(releaseKey(part.itemType, part.itemId), part);
+    }
+  }
   const fanRows = await db.getAllAsync<FanRecord>(
     'select fan_id, username, name, image_id from fans where fan_id in (select value from json_each(?))',
     [JSON.stringify([...fanIds])],
   );
-  const releases = new Map<number, ReleasePart>();
-  let processed = 0;
-  for (const row of releaseRows) {
-    if (++processed % 1024 === 0) await yieldToInput();
-    const part = toReleasePart(row);
-    if (part !== null) releases.set(releaseKey(part.itemType, part.itemId), part);
-  }
   const fans = new Map(fanRows.map((fan) => [fan.fan_id, fan]));
 
   const rows: FeedStoryRow[] = [];
@@ -429,10 +454,14 @@ export async function listUpcomingReleases(db: SQLiteDatabase, now: Date, includ
      order by release_date asc, item_type asc, item_id asc`,
     [ahead, handoffFloor(now).toISOString(), ahead, UPCOMING_MAX_RELEASES, ahead, UPCOMING_MAX_RELEASES, ...extra.params],
   );
-  return rows.flatMap((row) => {
+  const releases: UpcomingReleaseRow[] = [];
+  let processed = 0;
+  for (const row of rows) {
+    if (++processed % 512 === 0) await yieldToInput();
     const release = toUpcomingRow(row);
-    return release === null ? [] : [release];
-  });
+    if (release !== null) releases.push(release);
+  }
+  return releases;
 }
 
 /** Ceiling against a runaway fold, not a page size: a year of Drops from a few hundred Upcoming Releases sits well under it. */

@@ -1,5 +1,5 @@
 /** The separator follows the gather across tab switches, including a tab first mounted mid-gather. */
-import { createContext, useCallback, useEffect, useRef } from 'react';
+import { createContext, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useWindowDimensions } from 'react-native';
 import {
   Easing, useDerivedValue, useFrameCallback, useSharedValue, withDelay, withSequence, withTiming, type FrameInfo,
@@ -75,7 +75,10 @@ export function useProgress(fraction: number | null, recent: boolean) {
     const active = !reduce && visible.get() > 0;
     return waveform(width, 0, 0.5, 0, 0, fill.get(), phase.get(), active ? level.get() : 0, active ? emphasis.get() : 0);
   });
-  return { fill, visible, phase, level, emphasis, signal };
+  // The pull gesture only needs the handles. A progress tick must not
+  // re-render every mounted list through its app bar.
+  return useMemo(() => ({ fill, visible, phase, level, emphasis, signal }),
+    [fill, visible, phase, level, emphasis, signal]);
 }
 
 export const Progress = createContext<ReturnType<typeof useProgress> | null>(null);

@@ -121,8 +121,12 @@ export default function NewReleases() {
       });
       list.push({ key: 'shelf', kind: 'shelf', cards });
     }
-    const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
-    const released = shown === view ? sections : narrowSections(sections, (placed) => kept.has(placed.key));
+    let released = sections;
+    if (shown !== view) {
+      const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
+      released = narrowSections(sections, (placed) => kept.has(placed.key));
+    }
+    const days = new Map<number, string>();
     for (const section of released) {
       if (section.kind === 'gap') {
         list.push({ key: section.key, kind: 'gap', text: section.label });
@@ -140,7 +144,10 @@ export default function NewReleases() {
           list.push({ key: placed.key, kind: 'drop', release: placed.release, heardDay, tracksOut, numTracks, from: placed.newestTrackId, rule });
         } else {
           // A released row draws no day, its week head dates it; the label still says it (amended by the author 2026-10-14).
-          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay: dayLabel(placed.date, at), rule });
+          const stamp = placed.date.getTime();
+          const heardDay = days.get(stamp) ?? dayLabel(placed.date, at);
+          days.set(stamp, heardDay);
+          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay, rule });
         }
       });
     }

@@ -20,6 +20,7 @@ import { reportCode } from '@/tally/errors';
 import { loadMembership, retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState } from './gatherSink';
+import { historyReads } from './historyReads';
 import * as land from './land';
 import { bindScreens, runnerDeps, type RunnerDeps, type TallyTrack } from './mountedScreens';
 import { standingOf, type Standing } from './standing';
@@ -249,14 +250,18 @@ export function useLiveQuery<T>(
   read: (db: SQLiteDatabase) => Promise<T>,
   key: string | number | null = null,
   visibleBehindSheet = false,
+  mode: 'live' | 'history' = 'live',
 ): T | null {
   const { db, version: live } = useAppState();
   const version = useFollowedVersion(live, visibleBehindSheet);
   const [answer, setAnswer] = useState<Live<T>>({ status: 'loading' });
   const readNow = useEffectEvent(read);
+  // A new visit, store or release day bypasses any old history read.
+  const immediate = mode === 'live' ? version : null;
+  const history = useRef<ReturnType<typeof historyReads> | null>(null);
   useEffect(() => {
     let alive = true;
-    readNow(db).then(
+    const run = () => readNow(db).then(
       (value) => {
         if (alive) setAnswer({ status: 'ok', value });
       },
@@ -267,10 +272,15 @@ export function useLiveQuery<T>(
         if (alive) setAnswer({ status: 'error', error });
       },
     );
+    if (mode === 'history') history.current = historyReads(run);
+    else void run();
     return () => {
       alive = false;
+      history.current?.stop();
+      history.current = null;
     };
-  }, [db, version, key]);
+  }, [db, immediate, key, mode]);
+  useEffect(() => history.current?.request(), [db, key, mode, version]);
   if (answer.status === 'error') throw answer.error;
   return answer.status === 'ok' ? answer.value : null;
 }
