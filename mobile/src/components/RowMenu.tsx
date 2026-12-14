@@ -13,8 +13,7 @@ import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
 import { router } from 'expo-router';
 import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
-import { ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { Animated, ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
@@ -148,7 +147,6 @@ function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => 
 export function RowSurface({ open, onPress, radius, style, children }: { open: OpenMenu; onPress?: () => void; radius?: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
   const { c } = useTokens();
   const { progress, onPressIn, onPressOut } = usePressMotion();
-  const lit = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) }));
   const pressed = onPress !== undefined;
   const lights = ios && pressed;
   return (
@@ -162,7 +160,7 @@ export function RowSurface({ open, onPress, radius, style, children }: { open: O
       accessible={false}
       style={style}
     >
-      {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track }, lit]} /> : null}
+      {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track, opacity: progress }]} /> : null}
       <BodyPress.Provider value={progress}>{children}</BodyPress.Provider>
     </Pressable>
   );
