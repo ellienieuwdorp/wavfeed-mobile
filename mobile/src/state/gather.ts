@@ -23,7 +23,7 @@ import { catalogCoverage, readChainCounts } from '@/store/queries';
 import { readKv } from '@/store/kv';
 import { gatherTallies, projectionSkipped, type ChainFacts } from '@/tally/tally';
 
-import { useAppState, type AppState } from './appState';
+import { useAppState, useGatherDetail, type AppState } from './appState';
 import { createGatherSink, GATHER_KEY, readBackoff, readStoredIdentity, readStoredWalk, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
 
@@ -318,7 +318,7 @@ export function turnRunning(): Promise<TurnSummary> | null {
 
 /** Mounted once under the app state; renders nothing. */
 export function GatherSchedule({ connecting }: { connecting: boolean }) {
-  const { db, runGather, gather, setGather, invalidate } = useAppState();
+  const { db, runGather, setGather, invalidate } = useAppState();
   const due = useCallback(
     async (now: number) => {
       // Connect owns the foreground check while the Fan is away confirming a sign-in.
@@ -331,7 +331,7 @@ export function GatherSchedule({ connecting }: { connecting: boolean }) {
   );
   useGatherSchedule(runGather, due);
   // iOS suspends a locked phone, so the screen stays on while a turn runs and the first walk is still pending.
-  const busy = gather.phase !== 'idle';
+  const busy = useGatherDetail().phase !== 'idle';
   useEffect(() => {
     if (!busy) return;
     void activateKeepAwakeAsync(KEEP_AWAKE_TAG);

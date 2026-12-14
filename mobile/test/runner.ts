@@ -9,7 +9,7 @@ import type { RunnerDeps } from '../src/state/mountedScreens';
 const stub = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './appState' && context.parentURL?.endsWith('/state/gather.ts')) return stub('export function useAppState() {}');
+    if (specifier === './appState' && context.parentURL?.endsWith('/state/gather.ts')) return stub('export function useAppState() {} export function useGatherDetail() {}');
     return next(specifier, context);
   },
 });

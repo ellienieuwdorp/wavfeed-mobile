@@ -51,3 +51,34 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
   distance = 0;
   assert.deepEqual(surfaces(), [20, 20]);
 });
+
+test('waiting on a manual refresh keeps the full pulse at a fixed history fraction', () => {
+  type Frame = (frame: { timeSincePreviousFrame: number }) => void;
+  let tick: Frame = () => assert.fail('inactive clock');
+  const imports: Record<string, unknown> = {
+    react: {
+      createContext: () => null, useCallback: (f: Frame) => f, useRef: (current: number) => ({ current }),
+      useEffect: (run: () => void) => run(),
+    },
+    'react-native': { useWindowDimensions: () => ({ width: 402 }) },
+    'react-native-reanimated': {
+      Easing: { out: () => null },
+      useSharedValue: (value: number) => ({ get: () => value, set: (next: number) => { value = next; } }),
+      useFrameCallback: (step: Frame) => ({ setActive: () => { tick = step; } }),
+      useDerivedValue: () => null, withTiming: (value: number) => value,
+      withDelay: (_ms: number, last: number) => last, withSequence: (...values: number[]) => values.at(-1),
+    },
+    '@/player/motion': { useReduceMotion: () => false },
+    './waveform': wave,
+  };
+  const exports = {} as typeof import('./tabProgress');
+  compile(new URL('./tabProgress.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
+  for (const recent of [true, false]) {
+    const progress = exports.useProgress(0.37, recent);
+    if (recent) assert.equal(progress.level.get(), 1);
+    const start = progress.phase.get();
+    for (let frame = 0; frame < 60; frame++) tick({ timeSincePreviousFrame: 1000 / 60 });
+    assert.ok(progress.phase.get() - start > (recent ? 0.65 : 0.45));
+    assert.equal(progress.fill.get(), 0.37);
+  }
+});

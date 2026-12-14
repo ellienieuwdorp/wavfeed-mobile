@@ -25,10 +25,35 @@ import { bindScreens, runnerDeps, type RunnerDeps, type TallyTrack } from './mou
 import { standingOf, type Standing } from './standing';
 import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
+type Detail = GatherState & { readonly stopped: boolean };
+const DetailContext = createContext<Detail | null>(null);
+
+/** Only the header and wake lock need each step through a batch (ADR-0030). */
+export function useGatherDetail(): Detail {
+  const state = useContext(DetailContext);
+  if (!state) throw new Error('useGatherDetail needs an AppStateProvider above it');
+  return state;
+}
+
+// A stored read reconstructs the identity too. Keep the screen snapshot stable
+// across progress writes, including a pull interrupting and resuming a walk.
+function useScreenGather(state: GatherState, stopped: boolean) {
+  const { pausedReason, lastError, lastSuccessAt, unreachedAt, initialWalkDone,
+    followsStatus, followsFetchedAt, followsAskedAt } = state;
+  const fanId = state.identity?.fanId;
+  const username = state.identity?.username ?? null;
+  return useMemo(() => ({
+    identity: fanId === undefined ? null : { fanId, username },
+    pausedReason, lastError, lastSuccessAt, unreachedAt, initialWalkDone,
+    followsStatus, followsFetchedAt, followsAskedAt, stopped,
+  }), [fanId, username, pausedReason, lastError, lastSuccessAt, unreachedAt, initialWalkDone,
+    followsStatus, followsFetchedAt, followsAskedAt, stopped]);
+}
+
 export type AppState = {
   readonly db: SQLiteDatabase;
   readonly session: BandcampSession;
-  readonly gather: GatherState & { readonly stopped: boolean };
+  readonly gather: ReturnType<typeof useScreenGather>;
   readonly setGather: (state: GatherState) => void;
   readonly version: number;
   readonly invalidate: () => void;
@@ -69,6 +94,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   const [db, setDb] = useState<SQLiteDatabase | null>(null);
   const [gather, setGather] = useState<GatherState>(EMPTY_GATHER_STATE);
   const [stopped, setStopped] = useState(false);
+  const screen = useScreenGather(gather, stopped);
   const shown = useMemo(() => ({ ...gather, stopped }), [gather, stopped]);
   const [version, setVersion] = useState(0);
   const [generation, setGeneration] = useState(0);
@@ -164,6 +190,10 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     if (db && asked) loadMembership(db, version);
   }, [db, asked, version]);
 
+  const value = useMemo(() => db && ({
+    db, session: bandcampSession, gather: screen, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally,
+  }), [db, screen, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally]);
+
   if (failed) {
     const reopen = () => {
       setFailed(null);
@@ -177,8 +207,11 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     return <StoreFailed error={failed.error} onRetry={reopen} onStartOver={startOver} />;
   }
   if (!db) return replaying === null ? null : <Replaying done={replaying.done} total={replaying.total} />;
-  const value: AppState = { db, session: bandcampSession, gather: shown, setGather, version, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally };
-  return <AppStateContext.Provider value={value}><RowContext.Provider value={rows}>{children}</RowContext.Provider></AppStateContext.Provider>;
+  return (
+    <AppStateContext value={value}>
+      <DetailContext value={shown}><RowContext value={rows}>{children}</RowContext></DetailContext>
+    </AppStateContext>
+  );
 }
 
 export function useAppState(): AppState {
