@@ -140,6 +140,19 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
 type Pull = ReturnType<typeof usePullWave>;
 const PullContext = createContext<Pull | null>(null);
 
+// A pooled list positions its rows independently of the title. Move them together
+// on the UI thread, leaving the measured title and the scroll viewport in place.
+export function usePullTranslation() {
+  const pull = useContext(PullContext);
+  const drag = ios ? undefined : pull?.drag;
+  const shift = useAnimatedStyle(() => ({ transform: [{ translateY: drag?.get() ?? 0 }] }));
+  return ios ? undefined : shift;
+}
+
+export function FixedPullTitle({ children }: { children: ReactNode }) {
+  return <PullContext value={null}>{children}</PullContext>;
+}
+
 // A translated Android scroll view clips its title at the viewport edge. Move only the content below it.
 export function PullSpace() {
   const gap = useContext(PullContext)?.drag;

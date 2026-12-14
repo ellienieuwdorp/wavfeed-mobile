@@ -1,7 +1,7 @@
 /** Native scroll and sticky week collisions, with a small pool of reusable Release views.
  * A screen reader keeps FlatList's focus retention and a reminder visit its native anchor. */
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
-import { FlatList, Platform, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { FlatList, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import Animated, { createAnimatedComponent, useAnimatedScrollHandler, useComposedEventHandler } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -11,6 +11,7 @@ import { scrollingHistory } from '@/lib/historyIdle';
 import type { useAppBar } from './AppBar';
 import { EMPTY_PLACE } from './EmptyState';
 import { FilterEaseCell, useReleaseCells } from './filter/FilterEase';
+import { FixedPullTitle, usePullTranslation } from './PullWave';
 import { MIN_HEIGHT, ROW_LIST } from './ReleaseRow';
 import { rowMetrics } from './rowMetrics';
 import { rowWindow } from './rowWindow';
@@ -47,9 +48,7 @@ function useHistoryScroll(appBar: Props['appBar'], update?: (y: number) => void)
 
 export function ReleaseWindow(props: Props) {
   const reader = useScreenReader();
-  // Android's pull expands the title on the UI thread. Its rows must follow that
-  // height in native layout without waiting for a JS measurement every frame.
-  if (Platform.OS === 'ios' && !reader && !props.visit) return <Pool {...props} />;
+  if (!reader && !props.visit) return <Pool {...props} />;
   return <Flow {...props} />;
 }
 
@@ -65,11 +64,12 @@ function Flow({ data, renderItem, appBar, bands, visit, footer, bottom }: Props)
   );
 }
 
-const Row = memo(function Row({ index, renderItem, top, slot, touch, measure }: Pick<Props, 'renderItem'> & {
+const Row = memo(function Row({ index, renderItem, top, slot, touch, measure, shift }: Pick<Props, 'renderItem'> & {
+  shift: ReturnType<typeof usePullTranslation>;
   index: number; top: number; slot: number; touch: (slot: number) => void; measure: (height: number) => void;
 }) {
   return (
-    <FilterEaseCell style={{ position: 'absolute', top, left: 0, right: 0 }} onTouchStart={() => touch(slot)}
+    <FilterEaseCell shift={shift} style={{ position: 'absolute', top, left: 0, right: 0 }} onTouchStart={() => touch(slot)}
       onLayout={event => measure(event.nativeEvent.layout.height)}>
       {renderItem({ index })}
     </FilterEaseCell>
@@ -78,6 +78,7 @@ const Row = memo(function Row({ index, renderItem, top, slot, touch, measure }: 
 
 function Pool({ data, renderItem, appBar, bands, footer, bottom }: Props) {
   const { height } = useWindowDimensions();
+  const shift = usePullTranslation();
   const [metrics] = useState(() => rowMetrics(MIN_HEIGHT));
   const top = useRef(0);
   const touched = useRef(new Set<number>());
@@ -103,16 +104,18 @@ function Pool({ data, renderItem, appBar, bands, footer, bottom }: Props) {
   const sticky: number[] = [];
   for (const { key, index, slot, top: y, sticky: pin } of range.cells) {
     if (slot !== undefined) {
-      children.push(<Row key={slot} slot={slot} index={index} top={y} renderItem={renderItem} touch={touch} measure={measureRow} />);
+      children.push(<Row key={slot} slot={slot} index={index} top={y} renderItem={renderItem} touch={touch} measure={measureRow} shift={shift} />);
       continue;
     }
     if (pin) sticky.push(children.length);
     const measure = (event: LayoutChangeEvent) => {
       if (metrics.measure(key, event.nativeEvent.layout.height)) update(top.current);
     };
+    const title = key === 'header';
+    const content = renderItem({ index });
     children.push(
-      <FilterEaseCell key={key} style={{ position: 'absolute', top: y, left: 0, right: 0 }} onLayout={measure}>
-        {renderItem({ index })}
+      <FilterEaseCell key={key} shift={title ? undefined : shift} style={{ position: 'absolute', top: y, left: 0, right: 0 }} onLayout={measure}>
+        {title && shift ? <FixedPullTitle>{content}</FixedPullTitle> : content}
       </FilterEaseCell>,
     );
   }
@@ -122,7 +125,7 @@ function Pool({ data, renderItem, appBar, bands, footer, bottom }: Props) {
       stickyHeaderIndices={sticky} StickyHeaderComponent={bands.StickyHeaderComponent}>
       {children}
       <View pointerEvents="none" style={{ height: range.total }} />
-      <View style={EMPTY_PLACE}>{footer}</View>
+      <Animated.View style={[EMPTY_PLACE, shift]}>{footer}</Animated.View>
     </Animated.ScrollView>,
   );
 }
