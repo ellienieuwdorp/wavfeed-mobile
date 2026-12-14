@@ -83,3 +83,29 @@ test('waiting on a manual refresh keeps the full pulse at a fixed history fracti
     assert.equal(progress.fill.get(), 0.37);
   }
 });
+
+test('Android moves pooled rows through the pull and rebound without resizing the title', () => {
+  let drag = 0;
+  let pull: unknown = { drag: { get: () => drag } };
+  const imports: Record<string, unknown> = {
+    react: { createContext: () => null, useContext: () => pull },
+    'react/jsx-runtime': { jsx: (_type: unknown, props: unknown) => props },
+    'react-native': { Platform: { OS: 'android' } },
+    'react-native-reanimated': { createAnimatedComponent: () => null, useAnimatedStyle: (read: unknown) => read },
+  };
+  const exports = {} as {
+    usePullTranslation: () => () => { transform: { translateY: number }[] };
+    FixedPullTitle: (props: { children: string }) => { value: unknown };
+    PullSpace: () => { style: () => { height: number } };
+  };
+  compile(new URL('./PullWave.tsx', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] ?? {} });
+  const shift = exports.usePullTranslation();
+  const ordinary = exports.PullSpace().style;
+  pull = exports.FixedPullTitle({ children: 'title' }).value;
+  const title = exports.PullSpace().style;
+  for (drag of [0, 35, 91, 47, 0]) {
+    assert.equal(shift().transform[0]?.translateY, drag);
+    assert.equal(ordinary().height, drag);
+    assert.equal(title().height, 0);
+  }
+});
