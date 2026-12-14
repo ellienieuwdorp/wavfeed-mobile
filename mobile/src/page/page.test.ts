@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 
-import { BandcampSession } from '@/bandcamp/session';
+import { BandcampSession, PACING_MAX_MS } from '@/bandcamp/session';
 import { BAND_DETAILS_PATH, type BandcampDocument } from '@/bandcamp/wire';
 import { DEMO_FAN_ID } from '@/demo/fan';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, FOLLOWING_BANDS_ENDPOINT, RELEASE_PAGE_ENDPOINT } from '@/domain/endpoints';
-import { readBackoff } from '@/state/gatherSink';
+import { readBandDetails } from '@/fetcher/bandDetails';
+import { createGatherSink, readBackoff } from '@/state/gatherSink';
 import { putRaw } from '@/state/land';
 import { rebuild } from '@/store/projection';
 import { readSweepDue } from '@/store/queries';
@@ -131,4 +132,40 @@ test('an incomplete response lands before being rejected and a confirmed empty c
   assert.deepEqual([page.upcoming, page.releases], [[], []]);
   await rebuild(db);
   assert.deepEqual(await readPage(db, other, now), page);
+});
+
+test('a catalog tap jumps a waiting Sweep, and the refusal stops that Sweep at dispatch', async (t) => {
+  const { db, add, app } = await store(t);
+  await add(FEED_UPDATES_ENDPOINT, feedPayload({ entries: [fpEntry()] }));
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: now.getTime() });
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    calls.push(url);
+    return new Response('', { status: calls.length === 1 ? 404 : 429 });
+  });
+  await app.session.fetchBandDetails(1);
+  const queued = readBandDetails(app.session, createGatherSink(app), 2, Date.now, {});
+  assert.equal(await loadCatalog(app, id), 'failed');
+  assert.equal(calls[1], `https://bandcamp.com${BAND_DETAILS_PATH}?band_id=${id}`);
+  t.mock.timers.tick(PACING_MAX_MS);
+  assert.equal(await queued, null);
+  assert.equal(calls.length, 2);
+  assert.equal((await readBackoff(db, 'band_details')).opens, 1);
+});
+
+test('a catalog tap queued during a Sweep waits for its refusal to land before testing the cooldown', async (t) => {
+  const { db, add, app } = await store(t);
+  await add(FEED_UPDATES_ENDPOINT, feedPayload({ entries: [fpEntry()] }));
+  const onWire = Promise.withResolvers<void>();
+  const sent = t.mock.method(globalThis, 'fetch', async () => {
+    onWire.resolve();
+    return new Response('', { status: 429 });
+  });
+  const sweep = readBandDetails(app.session, createGatherSink(app), 1, Date.now, {});
+  await onWire.promise;
+  const tap = loadCatalog(app, id);
+  assert.equal((await sweep)?.kind, 'error');
+  assert.equal(await tap, 'failed');
+  assert.equal(sent.mock.callCount(), 1);
+  assert.equal((await readBackoff(db, 'band_details')).opens, 1);
 });

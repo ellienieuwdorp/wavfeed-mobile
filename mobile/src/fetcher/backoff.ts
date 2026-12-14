@@ -5,6 +5,7 @@
  */
 import { type BandcampAnswer, REFUSAL_STATUSES } from '../bandcamp/wire';
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '../lib/time';
+import type { GatherSink } from './sink';
 
 /** `feed`: the probe, the feed page and the feed. */
 export type BackoffFamily = 'feed' | 'collection' | 'band_details' | 'release_page';
@@ -50,4 +51,16 @@ export function afterAnswer(held: Backoff, family: BackoffFamily, answer: Bandca
     opens: held.opens + 1,
     successesSinceOpen: 0,
   };
+}
+
+/** Books an answer in its family's back-off, before the next read. */
+export async function booked<T>(
+  ctx: { sink: Pick<GatherSink, 'readBackoff' | 'writeBackoff'>; now: () => number },
+  family: BackoffFamily,
+  answer: BandcampAnswer<T>,
+): Promise<BandcampAnswer<T>> {
+  const held = await ctx.sink.readBackoff(family);
+  const next = afterAnswer(held, family, answer, ctx.now());
+  if (next !== held) await ctx.sink.writeBackoff(family, next);
+  return answer;
 }

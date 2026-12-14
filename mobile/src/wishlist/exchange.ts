@@ -4,6 +4,7 @@
  * entered can finish its requested network exchanges.
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
+import type { WishlistPress } from '@/bandcamp/session';
 import type { WishlistFailure, WishlistWire, WishlistWriteKind } from '@/bandcamp/wishlist';
 import { isDemoFan } from '@/demo/fan';
 import { catalogBandId } from '@/domain/catalogAddress';
@@ -46,7 +47,7 @@ type Band = { id: string; from: BandSource; tracklist: ReleaseTracks | null; url
  * The server's order (api wishlist.ts): the stored page's `current.band_id`, a fresh page when none is held, the row.
  * The row is read first for its `url`, the page the write reads its crumb from, so a Release with no row is unknown.
  */
-async function readBand(app: ExchangeApp, release: WishlistTarget['release'], lifetime: WishlistLifetime): Promise<Band | null> {
+async function readBand(app: ExchangeApp, release: WishlistTarget['release'], lifetime: WishlistLifetime, press: WishlistPress): Promise<Band | null> {
   const itemId = Number(release.itemId);
   if (!Number.isSafeInteger(itemId)) return null;
   const row = await app.db.getFirstAsync<{ band_id: number; url: string }>(
@@ -58,6 +59,7 @@ async function readBand(app: ExchangeApp, release: WishlistTarget['release'], li
   if (!lifetime.active()) return null;
   if (stored !== null && catalogBandId(row.url) === null) return { id: stored.bandId, from: 'page', tracklist: stored, url: row.url };
   const answer = await app.session.fetchReleasePage(row.url, { itemType: release.itemType, itemId }, {
+    press,
     putRaw: (doc) => lifetime.runLocal(() => app.putRaw(doc)),
   });
   if (!lifetime.active()) return null;
@@ -109,7 +111,8 @@ export async function exchange(app: ExchangeApp, target: WishlistTarget, action:
   // `useWishlistPress` turns these away before flipping; the stored identity is what the write names, so it is checked
   // again. A sign-out after the press is not: it empties the jar, Bandcamp answers logged out and the heart reverts.
   if (identity === null || isDemoFan(identity.fanId)) return { failure: 'not_signed_in', reason: null, band: null, wire: null };
-  const found = await readBand(app, target.release, lifetime);
+  const press = { started: false };
+  const found = await readBand(app, target.release, lifetime, press);
   if (!lifetime.active()) return null;
   if (found === null) return { failure: 'unknown_item', reason: null, band: null, wire: null };
   const band = { id: found.id, from: found.from };
@@ -129,7 +132,7 @@ export async function exchange(app: ExchangeApp, target: WishlistTarget, action:
     releaseUrl: found.url,
     standInUrl,
   };
-  const outcome = action === 'add' ? await app.session.collectItem(item) : await app.session.uncollectItem(item);
+  const outcome = action === 'add' ? await app.session.collectItem(item, press) : await app.session.uncollectItem(item, press);
   // Retiring the captured lifetime ends local work after a sent write; queued follow-ups are retired in press.ts.
   if (!lifetime.active()) return null;
   for (const document of outcome.documents) {
