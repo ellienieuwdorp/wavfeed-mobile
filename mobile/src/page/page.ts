@@ -31,6 +31,7 @@ type Profile = {
   catalogReadAt: string | null;
 };
 
+// CROSS JOIN keeps the Page's Releases first, so SQLite looks up only their documents and purchases (ADR-0031).
 // On a sparse feed the Projection may have filled pages.name from the first artist credit.
 // Read the Page's own name or band_info, falling back to its address if neither names it.
 async function profile(db: SQLiteDatabase, bandId: string) {
@@ -50,7 +51,7 @@ async function profile(db: SQLiteDatabase, bandId: string) {
           where r.band_id = p.band_id and json_type(d.payload, '$.band_info.' || p.band_id || '.name') = 'text'
           limit 1),
          (select json_extract(d.payload, '$.band.name')
-          from releases r join raw_document_observations o on o.endpoint = 'release_page' and o.source_key = r.item_type || ':' || r.item_id
+          from releases r cross join raw_document_observations o on o.endpoint = 'release_page' and o.source_key = r.item_type || ':' || r.item_id
           join raw_documents d on d.id = o.raw_document_id
           where r.band_id = p.band_id and json_extract(d.payload, '$.band.id') = p.band_id
             and json_type(d.payload, '$.band.name') = 'text' limit 1),
@@ -74,12 +75,12 @@ async function purchases(db: SQLiteDatabase, bandId: string) {
   const rows = await db.getAllAsync<Buyer>(
     `with bought as (
        select r.item_type || ':' || r.item_id as key, s.fan_id, s.story_date, s.id
-       from releases r join stories s on s.item_type = r.item_type and s.item_id = r.item_id
+       from releases r cross join stories s on s.item_type = r.item_type and s.item_id = r.item_id
        where r.band_id = ? and s.story_type = 'purchase'
        union all
        select 'a:' || r.item_id, s.fan_id, s.story_date, s.id
-       from releases r join releases t on t.item_type = 't' and t.album_id = r.item_id
-       join stories s on s.item_type = 't' and s.item_id = t.item_id
+       from releases r cross join releases t on t.item_type = 't' and t.album_id = r.item_id
+       cross join stories s on s.item_type = 't' and s.item_id = t.item_id
        where r.band_id = ? and r.item_type = 'a' and s.story_type = 'purchase' and s.story_date < r.release_date
      )
      select b.key, cast(f.fan_id as text) as fanId, f.username, f.name, cast(f.image_id as text) as imageId
