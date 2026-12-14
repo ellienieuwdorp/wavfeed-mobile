@@ -28,6 +28,8 @@ import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { NOTHING_CHOSEN, type FilterSettings } from '@/state/filterSettings';
 
+import { rowMetrics } from '../rowMetrics';
+
 // Material's standard curve, slow off the mark and slow to land; arrivals wait out most of the leaving fade.
 const MOVE = { duration: 260, easing: Easing.bezier(0.4, 0, 0.2, 1) };
 const ARRIVE = { duration: 220, easing: Easing.out(Easing.quad) };
@@ -289,4 +291,18 @@ export function FilterEaseLine({ children }: { children: ReactNode }) {
       {children}
     </Animated.View>
   );
+}
+
+// Keep the renderer identity across folds so the visible gestures stay mounted.
+export function useReleaseCells(minHeight: number) {
+  return useState(() => {
+    const metrics = rowMetrics(minHeight);
+    function Cell(props: CellRendererProps) {
+      return <FilterEaseCell {...props} onLayout={(event) => {
+        metrics.measure(props.cellKey, event.nativeEvent.layout.height);
+        props.onLayout?.(event);
+      }} />;
+    }
+    return { getItemLayout: metrics.layout, CellRendererComponent: Cell, windowSize: 3, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 16 };
+  })[0];
 }

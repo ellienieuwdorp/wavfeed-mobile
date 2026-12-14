@@ -147,7 +147,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     },
     '@/components/filter/NothingMatches': {}, '@/domain/releaseFilter': releaseFilter, '@/state/filterSettings': filterSettings,
     // The beat and the easing are timing, stood in as useDeferredValue is: the list applies the settings at once.
-    '@/components/filter/FilterEase': { FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
+    '@/components/filter/FilterEase': { useReleaseCells: () => ({}), FilterEaseCell: 'FilterEaseCell', useListFilter: (settings: FilterSettings | null) => settings },
     '@/state/releaseFilter': store,
     '@/components/AppBar': { useAppBar: () => ({ scroll: {}, wrap: (list: unknown) => list }) },
     '@/components/EmptyState': {}, '@/components/discovery/Discovery': {}, '@/components/GapRow': {}, '@/components/player/Dock': { useDockClearance: () => 0 },
