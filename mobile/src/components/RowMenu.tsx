@@ -1,6 +1,6 @@
 /**
  * The long press on anything that draws a Release (Later, and the v2 client canvas, sections 6 and 7): Play, or Pause on the Release playing, Add to or
- * Remove from your Bandcamp wishlist, View page, Open on Bandcamp and Share. On iOS it is the action sheet; on Android a Material
+ * Remove from your Bandcamp wishlist, Open on Bandcamp and Share. On iOS it is the action sheet; on Android a Material
  * dropdown menu anchored to the row, mounted only while open. The wishlist item runs the heart's own press (ADR-0016),
  * is named for the press the heart's drawn state would take, a travelling press included, and is greyed while
  * membership is not asked yet. Only an https address from the wire is opened or shared, and an open is counted as a
@@ -11,7 +11,6 @@
 import { Box, DropdownMenu, DropdownMenuItem, Host as ComposeHost, Text as ComposeText } from '@expo/ui/jetpack-compose';
 import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
-import { router } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
@@ -19,10 +18,8 @@ import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
 import { useScreenReader } from '@/lib/a11y';
 import { webUrl } from '@/lib/format';
-import { pageCopy } from '@/page/copy';
-import { pageId, publisher } from '@/page/page';
 import { BodyPress, usePressMotion } from '@/player/motion';
-import { useRowState, useLiveQuery } from '@/state/appState';
+import { useRowState } from '@/state/appState';
 import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
 import { ripple, PLAY_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
@@ -36,12 +33,12 @@ import { usePlayerActions, useReleaseSelection } from './player/playerState';
 import { playAction, spokenActions, type RowAction, type SpokenActions } from './rowActions';
 
 const ios = Platform.OS === 'ios';
-export const OnPage = createContext(false);
+
 /** The row takes this for its `onLongPress`: it opens the menu. */
 export type OpenMenu = () => void;
 
 /** The menu's items, its play item saying Pause when `pause`; `paused` reads that as the menu opens. */
-function useRowActions(release: RowRelease, bandId: string | null, from: string | null | undefined): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
+function useRowActions(release: RowRelease, from: string | null | undefined): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
   const play = usePlay();
   const { isPlaying } = usePlayerActions();
   // Pause is decided when the menu opens. A change of song need not rebuild every menu.
@@ -65,12 +62,6 @@ function useRowActions(release: RowRelease, bandId: string | null, from: string 
       run: () => void press(target, on ? 'remove' : 'add'),
     },
     ...(on && reminder ? [{ key: 'reminder', enabled: true, ...reminder }] : []),
-    ...(bandId === null ? [] : [{
-      key: 'page',
-      label: pageCopy.view,
-      enabled: true,
-      run: () => router.push({ pathname: '/page', params: { bandId } }),
-    }]),
     {
       key: 'open',
       label: copy.rowMenu.open,
@@ -143,8 +134,8 @@ function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => 
 }
 
 /** Resolves row menu hooks only after a long press when no screen reader needs live rotor actions. */
-function OpenedMenu({ release, bandId, from, onClose }: { release: RowRelease; bandId: string | null; from: string | null | undefined; onClose: () => void }) {
-  const { items, paused } = useRowActions(release, bandId, from);
+function OpenedMenu({ release, from, onClose }: { release: RowRelease; from: string | null | undefined; onClose: () => void }) {
+  const { items, paused } = useRowActions(release, from);
   const [playing] = useState(paused);
   const actions = items(playing);
   const presented = useRef(false);
@@ -159,7 +150,7 @@ function OpenedMenu({ release, bandId, from, onClose }: { release: RowRelease; b
 
 const NO_SPOKEN: SpokenActions = { accessibilityActions: [], onAccessibilityAction: () => undefined };
 
-function LazyMenu({ release, from, children, bandId }: RowMenuProps & { bandId: string | null }) {
+function LazyMenu({ release, from, children }: RowMenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
@@ -168,14 +159,14 @@ function LazyMenu({ release, from, children, bandId }: RowMenuProps & { bandId: 
     return (
       <>
         {body}
-        {open ? <OpenedMenu release={release} bandId={bandId} from={from} onClose={close} /> : null}
+        {open ? <OpenedMenu release={release} from={from} onClose={close} /> : null}
       </>
     );
   }
   return (
     <View>
       {body}
-      {open ? <OpenedMenu release={release} bandId={bandId} from={from} onClose={close} /> : null}
+      {open ? <OpenedMenu release={release} from={from} onClose={close} /> : null}
     </View>
   );
 }
@@ -225,32 +216,18 @@ type RowMenuProps = {
   children: (open: OpenMenu, spoken: SpokenActions) => ReactElement;
 };
 
-function Menu(props: RowMenuProps & { bandId: string | null }) {
+export function RowMenu(props: RowMenuProps) {
   const reader = useScreenReader();
   if (!reader) return <LazyMenu {...props} />;
   return <SpokenMenu {...props} />;
 }
 
-function SpokenMenu({ release, boughtBy, from, children, bandId }: RowMenuProps & { bandId: string | null }) {
-  const { items, paused } = useRowActions(release, bandId, from);
+function SpokenMenu({ release, boughtBy, from, children }: RowMenuProps) {
+  const { items, paused } = useRowActions(release, from);
   // The screen reader leaves the play item to the control's activation, so its label does not matter there.
   const spoken = spokenActions(items(false), boughtBy ?? [], openBoughtBy);
   const menu = ios
     ? children(() => showSheet(release.title, items(paused())), spoken)
     : <AnchoredMenu items={items} paused={paused}>{(open) => children(open, spoken)}</AnchoredMenu>;
   return <SpokenContext.Provider value={spoken}>{menu}</SpokenContext.Provider>;
-}
-
-// A quote can name a Release without carrying its Page id. Resolve those few keys locally.
-function QuoteMenu(props: RowMenuProps) {
-  const bandId = useLiveQuery((db) => publisher(db, props.release));
-  return <Menu {...props} bandId={bandId} />;
-}
-
-export function RowMenu(props: RowMenuProps) {
-  const { release } = props;
-  const onPage = useContext(OnPage);
-  if (onPage || !pageId(release.itemId)) return <Menu {...props} bandId={null} />;
-  if ('bandId' in release) return <Menu {...props} bandId={pageId(release.bandId)} />;
-  return <QuoteMenu key={`${release.itemType}:${release.itemId}`} {...props} />;
 }

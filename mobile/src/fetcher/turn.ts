@@ -15,7 +15,6 @@ import { COLLECTION_ITEMS_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } fro
 import { DAY_MS } from '../lib/time';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
 import { backedOff, booked } from './backoff';
-import { readBandDetails } from './bandDetails';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
 import { complete as listComplete, ForeignFanError, type Collection, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
 
@@ -857,10 +856,11 @@ async function runSweep(ctx: Ctx, quota: number): Promise<number> {
   for (const bandId of due) {
     if (outOfBudget(ctx)) break;
     ctx.onBatch?.({ phase: 'sweeping', done: asked, total: due.length });
-    const answer = await readBandDetails(session, sink, bandId, ctx.now, { signal: ctx.signal });
-    if (!answer) break;
     asked += 1;
+    const answer = await session.fetchBandDetails(bandId, ctx.signal);
+    if (answer.kind !== 'ok' && withdrawn(ctx, answer)) break;
     const at = ctx.now();
+    await booked(ctx, 'band_details', answer);
 
     if (answer.kind === 'ok') {
       if (answer.value.kind === 'details') {

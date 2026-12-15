@@ -62,7 +62,6 @@ const SCREEN_PATHS: Readonly<Record<string, Screen>> = {
   '/usage': 'settings',
   '/notifications': 'settings',
   '/notifications/pages': 'settings',
-  '/page': 'releases',
   // New releases' Filters sheet belongs to New releases and is not counted.
   '/filters': 'releases',
 };
