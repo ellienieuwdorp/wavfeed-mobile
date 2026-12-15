@@ -29,12 +29,10 @@ import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { formatDatePart } from '@/lib/dates';
 import { releaseDay } from '@/domain/newReleases';
 import { NoticePlayer } from '@/notifications/NoticePlayer';
-import { pageCopy } from '@/page/copy';
-import { publisher } from '@/page/page';
 import { artSide, type AboveFirstRow } from '@/player/artSide';
 import { playerCopy } from '@/player/copy';
 import { playerNote, shownTrack, storeItemType, type PlayableRelease } from '@/player/transport';
-import { useAppState, useLiveQuery } from '@/state/appState';
+import { useAppState } from '@/state/appState';
 import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, SHEET_TOP, useTokens } from '@/theme/tokens';
@@ -107,25 +105,6 @@ function HeadLine() {
   return <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} />;
 }
 
-function PageLink({ release }: { release: PlayableRelease }) {
-  const { c } = useTokens();
-  const itemType = storeItemType(release.itemType);
-  const bandId = useLiveQuery((db) => publisher(db, { itemType, itemId: release.itemId }));
-  if (!bandId) return null;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={pageCopy.view}
-      onPress={() => router.dismissTo({ pathname: '/page', params: { bandId } })}
-      android_ripple={ripple(c.track)}
-      style={({ pressed }) => ({ height: HEAD, flexShrink: 1, flexDirection: 'row', gap: 4, alignItems: 'center', opacity: pressedOpacity(pressed) })}
-    >
-      <Type scale="head" numberOfLines={1} style={{ flexShrink: 1, fontSize: 15, fontWeight: '500', color: c.accentText }}>{pageCopy.view}</Type>
-      <Glyph name="chevron" size={ios ? 12 : 18} colour={c.accentText} />
-    </Pressable>
-  );
-}
-
 function Head({ lifted = false }: { lifted?: boolean }) {
   const { c } = useTokens();
   const release = usePlayerRelease();
@@ -142,9 +121,8 @@ function Head({ lifted = false }: { lifted?: boolean }) {
         {ios ? <Glyph name="close" size={22} colour={c.sub} /> : <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: c.faint }} />}
       </Pressable>
       {release ? (
-        <View style={{ position: 'absolute', right: SIDE, maxWidth: ios ? '65%' : '40%', flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ position: 'absolute', right: ios ? SIDE - 13 : 8 }}>
           <WishlistReminder release={release} />
-          <PageLink key={`${release.itemType}:${release.itemId}`} release={release} />
         </View>
       ) : null}
       {lifted ? <HeadLine /> : null}

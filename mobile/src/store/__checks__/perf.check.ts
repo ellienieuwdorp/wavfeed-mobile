@@ -15,7 +15,6 @@ import { enterHistory, makeHistory, oracleRows } from '../../../test/history';
 import { openTestStore } from '../../../test/nodeDb';
 import { buildCurated } from '../../domain/curate';
 import { filterNewReleases } from '../../domain/releaseFilter';
-import { readPage } from '../../page/page';
 import { ensureProjectionVersion, fold, PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../projection';
 import { listStoryRows, readCurated, readNewReleases } from '../queries';
 import { insertRawDocument } from '../rawDocuments';
@@ -46,9 +45,6 @@ async function main(): Promise<void> {
   const count = async (table: string): Promise<number> => (await db.getFirstAsync<{ n: number }>(`select count(*) as n from ${table}`))?.n ?? 0;
   console.log(`built in ${((performance.now() - buildStart) / 1000).toFixed(1)} s: stories ${await count('stories')}, releases ${await count('releases')}, fans ${await count('fans')}, pages ${await count('pages')}, raw ${await count('raw_documents')}`);
 
-  const page = await db.getFirstAsync<{ band_id: number }>('select band_id from releases group by band_id order by count(*) desc limit 1');
-  if (!page) throw new Error('Expected a Page in the synthetic history');
-  await time('readPage', () => readPage(db, String(page.band_id), NOW));
   await time('listStoryRows', () => listStoryRows(db));
   await time('readNewReleases', () => readNewReleases(db, { now: NOW }));
   const view = await readNewReleases(db, { now: NOW });

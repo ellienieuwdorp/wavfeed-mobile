@@ -113,7 +113,7 @@ test('every request a gather makes is cut by its signal, and reads as unanswered
     (signal) => at.session.fetchFeedUpdates(1, 1_000, signal),
     (signal) => at.session.fetchWishlistItems(1, async () => undefined, signal),
     (signal) => at.session.fetchFollowingBands(1, 'diggerfan', async () => undefined, signal),
-    (signal) => at.session.fetchBandDetails(1, { signal }),
+    (signal) => at.session.fetchBandDetails(1, signal),
   ];
   for (const [i, ask] of asks.entries()) {
     const cut = new AbortController();
@@ -184,35 +184,4 @@ test('one heart skips one gap and its paced write and retry stay ahead of the ga
   assert.equal(at.sent.at(-1), 'waiting');
   await at.answer('waiting');
   await waiting;
-});
-
-test('a press arriving during a Sweep cooldown check wins before dispatch', async (t) => {
-  const at = bandcamp(t);
-  const commit = t.mock.fn();
-  const sweep = at.session.fetchBandDetails(7, { beforeSend: async () => commit });
-  const press = at.session.probeIdentity({ press: true });
-  await settle();
-  assert.deepEqual(at.sent, ['collection_summary']);
-  assert.equal(commit.mock.callCount(), 0);
-  await at.answer('collection_summary');
-  await press;
-  await at.tick(PACING_MIN_MS);
-  assert.equal(commit.mock.callCount(), 1);
-  await at.answer('band_details?band_id=7');
-  await sweep;
-});
-
-test('a failed store check rejects only that read and a withdrawal during a check costs no gap', async (t) => {
-  const at = bandcamp(t);
-  const cut = new AbortController();
-  const commit = t.mock.fn();
-  const failed = at.session.fetchBandDetails(1, { beforeSend: async () => { throw new Error('store closed'); } });
-  const queued = at.session.fetchBandDetails(2, { signal: cut.signal, beforeSend: async () => { cut.abort(); return commit; } });
-  const next = at.session.fetchBandDetails(3);
-  await assert.rejects(failed, /store closed/);
-  assert.deepEqual(await queued, { kind: 'unreachable' });
-  assert.equal(commit.mock.callCount(), 0);
-  assert.deepEqual(at.sent, ['band_details?band_id=3']);
-  await at.answer('band_details?band_id=3');
-  await next;
 });

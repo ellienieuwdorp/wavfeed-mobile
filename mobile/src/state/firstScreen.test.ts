@@ -62,7 +62,7 @@ function redirect(route: string, hasFan: boolean): string {
 }
 
 test('with no Fan a launch lands on the first screen, not on Connect', () => {
-  assert.equal(redirect('page', false), '/welcome');
+  assert.equal(redirect('player', false), '/welcome');
   assert.equal(redirect('notifications', false), '/welcome');
   assert.equal(redirect('(tabs)', false), '/welcome');
   assert.equal(redirect('welcome', false), 'stays');

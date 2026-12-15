@@ -3,7 +3,7 @@
  * omit credentials (ADR-0018). One request goes out at a time. Presses jump the queue and skip the 500 to 1000 ms
  * gap. Follow-ups to a heart press keep the gap and precede the gather (ADR-0001, ADR-0016). Aborting withdraws a
  * waiting request or cuts it through `fetch`. Network failures return an answer kind and status without logging
- * (ADR-0003). A failed store check before dispatch rejects the request without sending it.
+ * (ADR-0003).
  */
 import {
   BAND_DETAILS_ENDPOINT,
@@ -144,8 +144,6 @@ export type WishlistPress = { started: boolean };
 type SendRequest = {
   readonly press?: boolean | WishlistPress;
   readonly signal?: AbortSignal;
-  /** Recheck a cooldown. Null blocks the read, otherwise commit the check only if this request still goes first. */
-  readonly beforeSend?: () => Promise<(() => void) | null>;
 };
 type PageRequest = SendRequest & { readonly putRaw?: (document: BandcampDocument) => Promise<unknown> };
 type Address = string | Exclude<ReleasePage, { kind: 'page' }>;
@@ -182,8 +180,6 @@ type SendSpec = {
 type Ticket = {
   readonly url: string;
   readonly spec: SendSpec;
-  readonly beforeSend: SendRequest['beforeSend'];
-  readonly reject: (error: unknown) => void;
   readonly priority: 'press' | 'continuation' | 'ordinary';
   readonly signal: AbortSignal | undefined;
   readonly settle: (sent: Wire | null | 'aborted') => void;
@@ -249,15 +245,13 @@ export class BandcampSession {
     this.baseOrigin = originOf(this.baseUrl) ?? DEFAULT_BANDCAMP_BASE_URL;
   }
 
-  private send(url: string, spec: SendSpec, { signal, press, beforeSend }: SendRequest): Promise<Wire | null | 'aborted'> {
+  private send(url: string, spec: SendSpec, { signal, press }: SendRequest): Promise<Wire | null | 'aborted'> {
     if (signal?.aborted === true) return Promise.resolve('aborted');
     // Only the first send of a heart press skips the gap. Later steps still precede the gather.
     const continuation = typeof press === 'object' && press.started;
     if (typeof press === 'object') press.started = true;
-    return new Promise((resolve, reject) => {
+    return new Promise((resolve) => {
       const ticket: Ticket = {
-        beforeSend,
-        reject,
         url,
         spec,
         priority: continuation ? 'continuation' : press ? 'press' : 'ordinary',
@@ -306,22 +300,6 @@ export class BandcampSession {
         if (ticket.priority !== 'press' && wait > 0) {
           await this.nap(wait);
           continue;
-        }
-        if (ticket.beforeSend) {
-          try {
-            const commit = await ticket.beforeSend();
-            // The request may have been withdrawn or overtaken during the store read.
-            if (this.next() !== ticket) continue;
-            if (!commit) {
-              ticket.withdraw();
-              continue;
-            }
-            commit();
-          } catch (error) {
-            this.remove(ticket);
-            ticket.reject(error);
-            continue;
-          }
         }
         this.remove(ticket);
         ticket.settle(await this.sendNow(ticket.url, ticket.spec, ticket.signal));
@@ -551,12 +529,12 @@ export class BandcampSession {
     return { kind: 'ok', value: { pages, seen, complete: false } };
   }
 
-  async fetchBandDetails(bandId: number, request: SendRequest = {}): Promise<BandcampAnswer<BandDetails>> {
+  async fetchBandDetails(bandId: number, signal?: AbortSignal): Promise<BandcampAnswer<BandDetails>> {
     const fetchedAt = nowIso();
     const wire = await this.ask(`${this.baseUrl}${BAND_DETAILS_PATH}?band_id=${bandId}`, {
       headers: { Accept: JSON_ACCEPT },
       credentials: 'omit',
-    }, request);
+    }, { signal });
     if (wire === null) return { kind: 'unreachable' };
     if (GONE_STATUSES.includes(wire.status)) return { kind: 'ok', value: { kind: 'gone', status: wire.status } };
     if (!wire.ok) return errorOf(wire);

@@ -56,9 +56,9 @@ describe('screenFor', () => {
     assert.equal(screenFor('/welcome'), 'connect', "the first screen is Connect's first door");
     assert.equal(screenFor('/filters'), 'releases', "the Filters sheet is New releases'");
     assert.equal(screenFor('/notifications?setup=1'), 'settings');
-    assert.equal(screenFor('/page?bandId=100'), 'releases');
+    assert.ok(!paths.includes('/page'));
     assert.equal(screenFor('/notifications/pages'), 'settings');
-    const shared = new Set(['/usage', '/welcome', '/filters', '/page', '/notifications', '/notifications/pages']);
+    const shared = new Set(['/usage', '/welcome', '/filters', '/notifications', '/notifications/pages']);
     const screens = paths.filter((p) => !shared.has(p)).map(screenFor);
     assert.ok(!screens.includes('other'), `unmapped: ${paths.filter((p) => screenFor(p) === 'other').join(', ')}`);
     assert.equal(new Set(screens).size, screens.length);
