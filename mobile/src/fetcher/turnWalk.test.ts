@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, test } from 'node:test';
 
 import { DAY_S, FAN, session, rig, resetRig, PAGE_SIZE, REQUEST_MS, stories, ok, signOut, turn, followBands, storyCount } from '../../test/gatherRig';
+import { followedPages } from '../notifications/ui/followed';
 import { writeKv } from '../store/kv';
 import { createGatherSink, GATHER_KEY, replayAtLaunch } from '../state/gatherSink';
 import { type GatherState } from './sink';
-import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES } from './turn';
+import { DEPTH_PROBE_LOWER, LIST_INTERVAL_MS, POLL_MAX_PAGES, runGatherTurn } from './turn';
 
 beforeEach(resetRig);
 
@@ -24,6 +25,22 @@ describe('the feed walk', () => {
     assert.equal((await turn(600_000, 'timer')).outcome, 'done');
     assert.equal(rig.cursors.length, 1, 'the first page already reaches held Stories, and a poll asks no depth probe');
     assert.equal(await storyCount(), 25);
+  });
+
+  test('two fresh pages above a gap cannot end the next complete poll early', async () => {
+    rig.feed = stories(3, 1000, DAY_S);
+    await turn();
+    const held = rig.gather.newestStoryDate;
+    const pull = () => runGatherTurn(session, rig.sink, { now: () => rig.clock, reason: 'refresh', budgetMs: 120_000, mode: 'recent' });
+    rig.feed = [...stories(3 * PAGE_SIZE, 2000, 3600), ...rig.feed];
+    await pull();
+    rig.feed = [...stories(PAGE_SIZE, 3000, 60), ...rig.feed];
+    await pull();
+    assert.equal(rig.gather.newestStoryDate, held);
+    assert.equal(await storyCount(), 3 + 2 * PAGE_SIZE);
+    await turn(600_000, 'timer');
+    assert.equal(await storyCount(), rig.feed.length);
+    assert.equal(rig.gather.newestStoryDate, rig.feed[0]?.at);
   });
 
   test('a poll that reaches its page cap before what it holds keeps walking (audit B1)', async () => {
@@ -225,6 +242,22 @@ describe('the order of a turn', () => {
     assert.deepEqual(firsts(), ['wishlist', 'follows', 'feed']);
   });
 
+  test('a returning Fan can finish a partial follow list even if the Feed fails', async () => {
+    rig.followed = Array.from({ length: 14 }, (_, i) => i + 1);
+    rig.listsComplete = false;
+    await turn();
+    assert.equal(rig.gather.initialWalkDone, true);
+    assert.equal((await followedPages(rig.db)).length, 14);
+    rig.followed = Array.from({ length: 360 }, (_, i) => i + 1);
+    rig.listsComplete = true;
+    rig.refuseFeed = () => ({ kind: 'unreachable' });
+    rig.asked = [];
+    assert.equal((await turn(120_000, 'refresh')).outcome, 'failed');
+    assert.equal((await followedPages(rig.db)).length, 360);
+    assert.deepEqual(rig.asked, ['follows', 'feed']);
+    assert.equal(rig.gather.followsStatus, 'complete');
+  });
+
   test('a caught-up turn whose feed fails asks for no list after it (ADR-0017)', async () => {
     rig.feed = stories(3, 1000);
     await turn();
@@ -341,4 +374,54 @@ test('an installed repair resumes at its cursor and keeps its estimate separate 
   await turn();
   assert.equal(rig.cursors[1], repair.olderThan);
   assert.equal(rig.gather.repair, null);
+});
+
+test('existing follows gain collection counts before a failed poll, without a catalog or background fetch', async (t) => {
+  rig.followed = [1, 2];
+  const collection = t.mock.method(session, 'fetchCollectionPage', async () => ok({ purchases: { a10: 2, t10: 2 }, next: null }));
+  await turn(60_000, 'background');
+  assert.equal(collection.mock.callCount(), 0);
+  rig.refuseFeed = () => ({ kind: 'unreachable' });
+  assert.equal((await turn()).outcome, 'failed');
+  assert.deepEqual((await followedPages(rig.db)).map((row) => [row.id, row.owned]), [['2', 2], ['1', 0]]);
+  await turn();
+  assert.equal(collection.mock.callCount(), 1);
+  rig.probe = ok({ ...FAN, fanId: FAN.fanId + 1 });
+  rig.clock += DAY_S * 1000;
+  assert.equal((await turn()).outcome, 'paused');
+  assert.equal(collection.mock.callCount(), 1);
+});
+
+test('a large collection resumes, deduplicates overlaps and retains the complete read during a failed replacement', async (t) => {
+  rig.followed = [2];
+  const pages = t.mock.method(session, 'fetchCollectionPage', async (_fan: number, cursor: string | null) => {
+    if (!cursor) return ok({ purchases: { a1: 2 }, next: 'second' });
+    if (cursor === 'second') return ok({ purchases: { a1: 2, t1: 2 }, next: 'last' });
+    return ok({ purchases: { a2: 2 }, next: null });
+  });
+  const count = async () => (await followedPages(rig.db))[0]?.owned;
+  await turn();
+  assert.equal(await count(), 2);
+  assert.equal(pages.mock.callCount(), 2);
+  await turn(60_000, 'refresh');
+  assert.equal(await count(), 3);
+  rig.clock += DAY_S * 1000;
+  pages.mock.mockImplementation(async () => ({ kind: 'error' as const, status: 429 }));
+  await turn();
+  await turn(60_000, 'refresh');
+  assert.equal(pages.mock.callCount(), 4);
+  assert.equal(await count(), 3);
+});
+
+test('a mid-walk pull defers the library count to the continuation', async (t) => {
+  const count = t.mock.method(rig.sink, 'readReleaseDateCounts');
+  rig.feed = stories(PAGE_SIZE + 1, 1000);
+  const options = { reason: 'open', now: () => rig.clock, budgetMs: 600_000 } as const;
+  const yielded = await runGatherTurn(session, rig.sink, { ...options, yieldToPull: () => rig.cursors.length > 0 });
+  assert.equal(yielded.outcome, 'out_of_budget');
+  await runGatherTurn(session, rig.sink, { ...options, mode: 'recent' });
+  assert.equal(count.mock.callCount(), 0);
+  await runGatherTurn(session, rig.sink, { ...options, mode: 'resume' });
+  assert.equal(count.mock.callCount(), 1);
+  assert.equal(rig.gather.releasesDated + rig.gather.releasesUndated, rig.feed.length);
 });

@@ -20,6 +20,14 @@ const NATIVE_STORE = `data:text/javascript,${encodeURIComponent(
 const NATIVE_PLATFORM = `data:text/javascript,${encodeURIComponent(
   'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {};',
 )}`;
+// Match the async native API without a thread-pool race against the player rig’s event-loop turn.
+const NATIVE_CRYPTO = `data:text/javascript,${encodeURIComponent(
+  `import { hash } from 'node:crypto';
+   export const CryptoDigestAlgorithm = { SHA256: 'SHA-256' };
+   export async function digestStringAsync(algorithm, text) {
+     return hash(algorithm, text, 'hex');
+   }`,
+)}`;
 const NATIVE_KEEP_AWAKE = `data:text/javascript,${encodeURIComponent(
   'export const activateKeepAwakeAsync = async () => {}; export const deactivateKeepAwake = async () => {};',
 )}`;
@@ -28,6 +36,7 @@ globalThis.__DEV__ = false;
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === 'expo-crypto') return { url: NATIVE_CRYPTO, shortCircuit: true };
     if (specifier === 'expo-sqlite') return { url: NATIVE_STORE, shortCircuit: true };
     if (specifier === 'react-native') return { url: NATIVE_PLATFORM, shortCircuit: true };
     if (specifier === 'expo-keep-awake') return { url: NATIVE_KEEP_AWAKE, shortCircuit: true };

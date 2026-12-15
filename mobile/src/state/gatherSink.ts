@@ -28,6 +28,7 @@ import {
   readUpcomingDue,
 } from '@/store/enrichment';
 import { PROJECTION_REBUILDING_KEY, PROJECTION_VERSION, ensureProjectionVersion, type ReplayProgress } from '@/store/projection';
+import { readReminderChecks } from '@/store/wishlistChecks';
 import { reportCode } from '@/tally/errors';
 
 import { foldReported } from './land';
@@ -109,7 +110,7 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
       else {
         const cursor = old.initialWalkDone ? await cappedCursor(deps.db) : null;
         const repair = cursor === null ? null : repairFrom(old.identity, cursor);
-        await patchGather(deps, { repair, followsAskedAt: null, followsFetchedAt: null, lastTurnAt: null });
+        await patchGather(deps, { repair, followsAskedAt: null, followsFetchedAt: null, followsStatus: 'pending', lastTurnAt: null });
       }
     }
   } catch (error) {
@@ -119,7 +120,7 @@ export async function replayAtLaunch(deps: SinkDeps, onProgress?: ReplayProgress
     reportCode('projection_replay_failed', error);
   }
   // A rebuild erased local confirmations, so its next automatic read must bypass the attempt gate too.
-  if (replayed) await patchGather(deps, { wishlistFetchedAt: null, wishlistAskedAt: null }).catch(() => undefined);
+  if (replayed) await patchGather(deps, { wishlistFetchedAt: null, wishlistAskedAt: null, wishlistStatus: 'pending' }).catch(() => undefined);
   return replayed;
 }
 
@@ -142,20 +143,22 @@ export function readStoredIdentity(db: SQLiteDatabase): Promise<StoredIdentity |
 }
 
 /** The probe's answer with the name and face the Projection holds for that Fan, if any; a missing handle keeps the last one. */
-export async function writeIdentity(db: SQLiteDatabase, identity: Identity): Promise<void> {
-  const held = await readStoredIdentity(db);
-  const same = held !== null && held.fanId === identity.fanId;
+export async function writeIdentity(db: SQLiteDatabase, identity: Identity, held?: StoredIdentity | null): Promise<boolean> {
+  const previous = held === undefined ? await readStoredIdentity(db) : held;
+  const same = previous !== null && previous.fanId === identity.fanId;
   const fan = await db.getFirstAsync<{ name: string | null; image_id: number | null }>(
     'select name, image_id from fans where fan_id = ?',
     [identity.fanId],
   );
   const stored: StoredIdentity = {
     fanId: identity.fanId,
-    username: identity.username ?? (same ? held.username : ''),
-    name: fan?.name ?? (same ? held.name : null),
-    avatarUrl: fan?.image_id != null ? fanAvatarUrl(fan.image_id) : same ? held.avatarUrl : null,
+    username: identity.username ?? (same ? previous.username : ''),
+    name: fan?.name ?? (same ? previous.name : null),
+    avatarUrl: fan?.image_id != null ? fanAvatarUrl(fan.image_id) : same ? previous.avatarUrl : null,
   };
+  if (same && previous.username === stored.username && previous.name === stored.name && previous.avatarUrl === stored.avatarUrl) return false;
   await writeKv(db, IDENTITY_KEY, stored);
+  return true;
 }
 
 /** The stored walk; one stored before the depth probe lacks its fields and reads as not probed, with no floor. */
@@ -171,15 +174,17 @@ export async function readBackoff(db: SQLiteDatabase, family: BackoffFamily): Pr
 export function createGatherSink(deps: SinkDeps): GatherSink {
   const { db, invalidate } = deps;
   const details = new Map<number, unknown>();
+  let firstProbe = true;
+  let moved = false;
 
   return {
     async putRaw(doc) {
-      const { deduped } = await insertRawDocument(db, doc);
+      const { id, deduped } = await insertRawDocument(db, doc);
       if (doc.endpoint === BAND_DETAILS_ENDPOINT) {
         const payload = asRecord(doc.payload);
         if (typeof payload?.bandId === 'number') details.set(payload.bandId, payload.bandDetails);
       }
-      return { deduped };
+      return { id, deduped };
     },
     readWalk: () => readStoredWalk(db),
     async readFeedSamples(sinceMs, below) {
@@ -188,13 +193,10 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     async writeWalk(walk) {
       if (walk === null) await deleteKv(db, WALK_KEY);
       else await writeKv(db, WALK_KEY, walk);
+      moved = true;
       if (walk?.kind === 'feed_walk') deps.onProgress?.();
     },
-    async readGatherState() {
-      const state = await readStoredGather(db);
-      deps.setGather(state);
-      return state;
-    },
+    readGatherState: () => readStoredGather(db),
     async patchGatherState(patch) {
       if (patch.identity) {
         const held = await readStoredIdentity(db);
@@ -203,10 +205,14 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
           await patchGather(deps, { pausedReason: 'logged_out' });
           throw new ForeignFanError();
         }
-        await writeIdentity(db, patch.identity);
-        invalidate();
+        // The first probe also restores the view of a stopped walk. A pull and its
+        // continuation recheck the account without rebuilding an unchanged list.
+        const changed = await writeIdentity(db, patch.identity, held);
+        if (firstProbe || changed) invalidate();
+        firstProbe = false;
       }
       await patchGather(deps, patch);
+      if (patch.collection) invalidate();
     },
     readBackoff: (family) => readBackoff(db, family),
     writeBackoff: (family, backoff) => writeKv(db, `backoff_${family}`, backoff),
@@ -228,12 +234,15 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
       const summary = await foldReported(db);
       if (__DEV__) devLog('fold:', summary.documentsProcessed, 'documents,', summary.storiesUpserted, 'stories, skipped', JSON.stringify(summary.skipped));
       deps.onFold?.(summary.skipped);
-      invalidate();
+      // A repeated page can uncover Stories already folded by the depth probe.
+      if (moved || summary.documentsProcessed > 0) invalidate();
+      moved = false;
     },
-    readUndatedReleases: (nowMs, limit) => readUndatedReleases(db, limit, new Date(nowMs)),
-    readUpcomingDue: (nowMs, limit, only) => readUpcomingDue(db, limit, new Date(nowMs), only),
-    readOwedTrackPages: (nowMs, limit, albumId) => readOwedTrackPages(db, limit, new Date(nowMs), albumId),
+    readUndatedReleases: (nowMs, limit, keys) => readUndatedReleases(db, limit, new Date(nowMs), keys),
+    readUpcomingDue: (nowMs, limit, only, keys) => readUpcomingDue(db, limit, new Date(nowMs), only, keys),
+    readOwedTrackPages: (nowMs, limit, albumId, keys) => readOwedTrackPages(db, limit, new Date(nowMs), albumId, keys),
     markReleasePageAttempt: (key, outcome, nowMs) => markReleasePageAttempt(db, key, outcome, new Date(nowMs)),
+    readReminderChecks: (nowMs, only) => readReminderChecks(db, nowMs, only),
     readReleaseDateCounts: () => readReleaseDateCounts(db),
   };
 }

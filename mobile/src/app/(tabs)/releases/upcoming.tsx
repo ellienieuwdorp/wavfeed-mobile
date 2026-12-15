@@ -11,6 +11,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { useDockClearance } from '@/components/player/Dock';
+import { keyedRows } from '@/components/rowData';
 import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
 import { useWeekBands, WeekHead } from '@/components/WeekHead';
 import { copy, onDayPhrase, outOnPhrase } from '@/copy';
@@ -35,7 +36,7 @@ function render({ item, index }: { item: Item; index: number }) {
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'week':
-      return <WeekHead week={item.heading} range={item.detail} opens={index === 0} />;
+      return <WeekHead pushed week={item.heading} range={item.detail} opens={index === 0} />;
     case 'release':
       return <ReleaseRow release={item.release} day={item.day} heardDay={item.heardDay} tracksOut={item.tracksOut} numTracks={item.numTracks} buyers={item.release.buyers} rule={item.rule} />;
   }
@@ -45,9 +46,11 @@ export default function UpcomingReleases() {
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  const { loaded, settings, view } = useReleaseFilter();
+  const { loaded, saved, settings, view: all, visit, selection } = useReleaseFilter();
+  const view = visit ? selection?.view ?? null : all;
   // The Filters sheet takes a tap at once; this list follows a beat later, eased, as New releases' does.
-  const applied = useListFilter(settings, loaded);
+  const deferred = useListFilter(visit ? saved : settings, loaded);
+  const applied = visit ? null : deferred;
 
   const items = useMemo(() => {
     const list: Item[] = [];
@@ -74,14 +77,13 @@ export default function UpcomingReleases() {
     return list;
   }, [view, applied, day]);
 
+  const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands, fill } = useWeekBands(items, true);
 
   return (
     <>
       <FlatList
-        data={items}
-        keyExtractor={(i) => i.key}
-        renderItem={render}
+        {...listProps}
         CellRendererComponent={FilterEaseCell}
         {...ROW_LIST}
         {...bands}

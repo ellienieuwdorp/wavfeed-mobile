@@ -1,12 +1,11 @@
 /**
  * The app's shared motion (DESIGN-UI sections 10 and 11): the system's reduce motion setting as a live value,
  * for every moving mark, the press every playable surface answers with, and the Filters sheet's pressed tone, each a
- * progress from 0 at rest to 1 held that Reanimated runs on the UI thread, so the feedback costs the JS thread one
- * assignment and no re-render.
+ * progress from 0 at rest to 1 held on the UI thread.
  */
 import { createContext, useCallback } from 'react';
-import { AccessibilityInfo } from 'react-native';
-import { Easing, useReducedMotion, useSharedValue, withSpring, withTiming, type SharedValue } from 'react-native-reanimated';
+import { AccessibilityInfo, Animated, Easing as NativeEasing, useAnimatedValue } from 'react-native';
+import { Easing, useReducedMotion, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 
 import { liveSetting, useLiveSetting } from '@/lib/a11y';
 
@@ -28,22 +27,31 @@ export const PRESS_SCALE = 0.96;
 export const PRESS_SHADE = 0.18;
 
 // Eased in with no overshoot so the press lands at once; sprung back underdamped (damping ratio about 0.65) for the
-// small settle past rest that reads as a release. Reanimated's own ReduceMotion.System jumps both to their end.
-const PRESS_IN = { duration: 90, easing: Easing.out(Easing.quad) };
-const PRESS_OUT = { mass: 0.6, stiffness: 320, damping: 18 };
+// small settle past rest that reads as a release.
+// The native driver attaches the press graph when it first runs. Scrolling past a row
+// no longer installs and removes three worklets for a press that never happens.
+const PRESS_IN = { toValue: 1, duration: 90, easing: NativeEasing.out((t) => NativeEasing.quad(t)), useNativeDriver: true };
+const PRESS_OUT = { toValue: 0, mass: 0.6, stiffness: 320, damping: 18, useNativeDriver: true };
 
-export type PressMotion = { progress: SharedValue<number>; onPressIn: () => void; onPressOut: () => void };
-
-/** Spread `onPressIn` and `onPressOut` on a Pressable and read `progress` in an animated style; it may dip below 0 on the way back. */
-export function usePressMotion(): PressMotion {
-  const progress = useSharedValue(0);
-  const onPressIn = useCallback(() => progress.set(withTiming(1, PRESS_IN)), [progress]);
-  const onPressOut = useCallback(() => progress.set(withSpring(0, PRESS_OUT)), [progress]);
+export function usePressMotionFor(reduce: boolean) {
+  const progress = useAnimatedValue(0);
+  const onPressIn = useCallback(() => {
+    if (reduce) progress.setValue(1);
+    else Animated.timing(progress, PRESS_IN).start();
+  }, [progress, reduce]);
+  const onPressOut = useCallback(() => {
+    if (reduce) progress.setValue(0);
+    else Animated.spring(progress, PRESS_OUT).start();
+  }, [progress, reduce]);
   return { progress, onPressIn, onPressOut };
 }
 
+export function usePressMotion() {
+  return usePressMotionFor(useReduceMotion());
+}
+
 /** A row's or card's body press progress, which PlayArt adds to its own so a body press moves the art (DESIGN-UI section 11). */
-export const BodyPress = createContext<SharedValue<number> | null>(null);
+export const BodyPress = createContext<Animated.Value | null>(null);
 
 // Shown at once on finger down, as a grouped list's cell is, and faded from finger up.
 const TONE_OUT = { duration: 220, easing: Easing.out(Easing.quad) };

@@ -119,6 +119,7 @@ export const TILE_SUB = { fontSize: FOOT_SIZE, lineHeight: FOOT_LINE } as const;
 export function TileRow({
   title,
   sub,
+  leading,
   trailing,
   tone = 'ink',
   checked,
@@ -129,6 +130,7 @@ export function TileRow({
 }: {
   title: string;
   sub?: string;
+  leading?: ReactNode;
   trailing?: ReactNode;
   tone?: Tone;
   /** Makes the whole row one switch. */
@@ -150,6 +152,7 @@ export function TileRow({
         unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         style={TILE_ROW}
       >
+        {leading}
         <View style={{ flex: 1, gap: 2 }}>
           <Type style={{ ...TILE_TITLE, color: inkOf(c, tone) }}>{title}</Type>
           {sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{sub}</Type> : null}

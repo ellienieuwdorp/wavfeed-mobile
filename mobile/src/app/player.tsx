@@ -28,6 +28,7 @@ import { sampleRig } from '@/dev/rig';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { formatDatePart } from '@/lib/dates';
 import { releaseDay } from '@/domain/newReleases';
+import { NoticePlayer } from '@/notifications/NoticePlayer';
 import { artSide, type AboveFirstRow } from '@/player/artSide';
 import { playerCopy } from '@/player/copy';
 import { playerNote, shownTrack, storeItemType, type PlayableRelease } from '@/player/transport';
@@ -35,6 +36,7 @@ import { useAppState } from '@/state/appState';
 import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
 import { pressedOpacity, ripple, SHEET_TOP, useTokens } from '@/theme/tokens';
+import { WishlistReminder } from '@/wishlist/Reminder';
 import { releaseHeart } from '@/wishlist/target';
 
 const ios = Platform.OS === 'ios';
@@ -105,31 +107,24 @@ function HeadLine() {
 
 function Head({ lifted = false }: { lifted?: boolean }) {
   const { c } = useTokens();
-  if (!ios) {
-    return (
-      <Pressable
-        onPress={() => router.back()}
-        accessibilityRole="button"
-        accessibilityLabel={playerCopy.close}
-        style={{ height: HEAD, alignItems: 'center', justifyContent: 'center' }}
-      >
-        <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: c.faint }} />
-        {lifted ? <HeadLine /> : null}
-      </Pressable>
-    );
-  }
+  const release = usePlayerRelease();
   return (
-    <View style={{ height: HEAD, paddingHorizontal: SIDE, justifyContent: 'flex-end' }}>
-      <View style={{ position: 'absolute', top: 6, alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.faint, opacity: 0.4 }} />
+    <View style={{ height: HEAD, justifyContent: 'center' }}>
+      {ios ? <View style={{ position: 'absolute', top: 6, alignSelf: 'center', width: 36, height: 5, borderRadius: 3, backgroundColor: c.faint, opacity: 0.4 }} /> : null}
       <Pressable
         onPress={() => router.back()}
-        hitSlop={8}
+        hitSlop={ios ? 8 : undefined}
         accessibilityRole="button"
         accessibilityLabel={playerCopy.close}
-        style={({ pressed }) => ({ width: 44, height: 44, marginLeft: -13, alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}
+        style={({ pressed }) => ({ width: ios ? 44 : 64, height: HEAD, marginLeft: ios ? SIDE - 13 : 0, alignSelf: ios ? 'flex-start' : 'center', alignItems: 'center', justifyContent: 'center', opacity: pressedOpacity(pressed) })}
       >
-        <Glyph name="close" size={22} colour={c.sub} />
+        {ios ? <Glyph name="close" size={22} colour={c.sub} /> : <View style={{ width: 32, height: 4, borderRadius: 2, backgroundColor: c.faint }} />}
       </Pressable>
+      {release ? (
+        <View style={{ position: 'absolute', right: ios ? SIDE - 13 : 8 }}>
+          <WishlistReminder release={release} />
+        </View>
+      ) : null}
       {lifted ? <HeadLine /> : null}
     </View>
   );
@@ -379,7 +374,11 @@ function Titles({ release }: { release: PlayableRelease }) {
   );
 }
 
-export default function PlayerSheet() {
+export default function Player() {
+  return <NoticePlayer><PlayerSheet /></NoticePlayer>;
+}
+
+function PlayerSheet() {
   const { c } = useTokens();
   const insets = useSafeAreaInsets();
   const { width, height, fontScale } = useWindowDimensions();

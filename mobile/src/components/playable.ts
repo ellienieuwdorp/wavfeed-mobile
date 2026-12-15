@@ -2,7 +2,9 @@
  * The hand-off from a row to the player and the heart: a Release as the player lane's `PlayableRelease`, with the large
  * art and the hue its colour block falls back to.
  */
-import { usePlayerActions } from '@/components/player/playerState';
+import { useSyncExternalStore } from 'react';
+
+import { usePlayerActions, useReleaseSelection } from '@/components/player/playerState';
 import type { PlayableRelease } from '@/player/transport';
 import type { ItemType } from '@/domain/types';
 import { creditLine, type CreditLine } from '@/domain/credit';
@@ -29,6 +31,11 @@ export function playableItemType(itemType: ItemType): PlayableRelease['itemType'
 
 export function isCurrent(current: PlayableRelease | null, release: RowRelease): boolean {
   return current !== null && current.itemId === release.itemId && current.itemType === playableItemType(release.itemType);
+}
+
+export function useInTransport(release: RowRelease): boolean {
+  const { subscribe, read } = useReleaseSelection();
+  return useSyncExternalStore(subscribe, () => isCurrent(read(), release));
 }
 
 export function creditOf(item: RowRelease): CreditLine {

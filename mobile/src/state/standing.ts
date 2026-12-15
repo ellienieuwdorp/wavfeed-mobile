@@ -15,6 +15,6 @@ export function standingOf(identity: { readonly fanId: number } | null, pausedRe
   return pausedReason === 'logged_out' ? 'signedOut' : 'connected';
 }
 
-export function unreached({ unreachedAt, lastSuccessAt, pausedReason }: GatherState): boolean {
+export function unreached({ unreachedAt, lastSuccessAt, pausedReason }: Pick<GatherState, 'unreachedAt' | 'lastSuccessAt' | 'pausedReason'>): boolean {
   return unreachedAt !== null && pausedReason === null && unreachedAt > (lastSuccessAt ?? 0);
 }

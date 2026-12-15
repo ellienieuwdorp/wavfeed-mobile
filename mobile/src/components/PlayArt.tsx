@@ -3,25 +3,24 @@
  * row menu, and the art shrinks to PRESS_SCALE under a shade on the UI thread (src/player/motion.ts), for its own press
  * or for a press on its row's or card's body, which reaches it through BodyPress. Only the art of the Release in the
  * transport draws a state, pause while it plays or loads, else play, and only it reads usePlayer (useArtState), so
- * other art re-renders only when another Release plays. `badge`, `day` and `faces` sit on its corners at a fixed size.
+ * other art stays still when another Release plays. `badge`, `day` and `faces` sit on its corners at a fixed size.
  * Inside a row's swipe a press plays nothing for a touch the swipe took (useTakenBySwipe); a surface above it
  * (RowSurface) gets only the touches the art leaves. A screen reader finds the row menu's items as its actions (VIS-9,
  * FLOW-13).
  */
-import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View, type Insets, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
 import { hueFor, releaseArtUrl } from '@/lib/format';
-import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotion, useReduceMotion } from '@/player/motion';
-import { ON_ART, SCROLL_PRESS_DELAY_MS } from '@/theme/tokens';
+import { BodyPress, PRESS_SCALE, PRESS_SHADE, usePressMotionFor, useReduceMotion } from '@/player/motion';
+import { ON_ART, PLAY_PRESS_DELAY_MS } from '@/theme/tokens';
 
 import { Artwork } from './Artwork';
 import { Glyph, type GlyphName } from './Glyph';
 import { showsPause } from './player/MiniPlayer';
-import { usePlayer, usePlayerRelease } from './player/playerState';
-import { isCurrent, usePlay, type RowRelease } from './playable';
+import { usePlayer } from './player/playerState';
+import { useInTransport, usePlay, type RowRelease } from './playable';
 import { useSpokenActions, type OpenMenu } from './RowMenu';
 import { useTakenBySwipe } from './WishlistSwipe';
 
@@ -59,6 +58,9 @@ type Props = {
   hitSlop?: Insets | number;
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
+  /** Optional transport state and reduce-motion flag already read by an enclosing row. */
+  state?: ArtState;
+  reduced?: boolean;
 };
 
 /**
@@ -97,11 +99,6 @@ function PauseWatch({ onPause }: { onPause: (pause: boolean) => void }) {
 
 export type ArtState = { live: boolean; pause: boolean; watch: ReactNode };
 
-/** Whether `release` is the one in the transport, playing or not; it changes only when another Release plays. */
-export function useInTransport(release: RowRelease): boolean {
-  return isCurrent(usePlayerRelease(), release);
-}
-
 /** Whether `release` is the one in the transport and shows pause; render `watch` to keep `pause` current. */
 export function useArtState(release: RowRelease): ArtState {
   const live = useInTransport(release);
@@ -109,15 +106,19 @@ export function useArtState(release: RowRelease): ArtState {
   return { live, pause: live && pause, watch: live ? <PauseWatch onPause={setPause} /> : null };
 }
 
-export function PlayArt({ release, size, radius, onLongPress, from, named, spoken, badge = null, day = null, faces = null, hitSlop, style, children }: Props) {
+function PlayArtBody({ release, size, radius, onLongPress, from, named, spoken, badge = null, day = null, faces = null, hitSlop, style, children, state, reduced }: Props & { state: ArtState; reduced: boolean }) {
   const play = usePlay();
-  const { live, pause, watch } = useArtState(release);
+  const { live, pause, watch } = state;
   const actions = useSpokenActions();
-  const { progress, onPressIn, onPressOut } = usePressMotion();
+  const { progress, onPressIn, onPressOut } = usePressMotionFor(reduced);
   const body = useContext(BodyPress);
-  const reduced = useReduceMotion();
-  const lift = useAnimatedStyle(() => ({ transform: [{ scale: reduced ? 1 : 1 - (1 - PRESS_SCALE) * (progress.get() + (body?.get() ?? 0)) }] }));
-  const shade = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get() + (body?.get() ?? 0)) * PRESS_SHADE }));
+  const { lift, shade } = useMemo(() => {
+    const held = body ? Animated.add(progress, body) : progress;
+    return {
+      lift: reduced ? undefined : { transform: [{ scale: Animated.add(1, Animated.multiply(held, PRESS_SCALE - 1)) }] },
+      shade: { opacity: Animated.multiply(held, PRESS_SHADE) },
+    };
+  }, [body, progress, reduced]);
   const taken = useTakenBySwipe();
   const glyph = pause ? 'pause' : 'play';
   return (
@@ -128,7 +129,7 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
       onLongPress={onLongPress}
       onPressIn={onPressIn}
       onPressOut={onPressOut}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       hitSlop={hitSlop}
       accessibilityRole="button"
       accessibilityLabel={pause ? copy.pause(named ?? release.title, spoken) : copy.play(named ?? release.title, spoken)}
@@ -147,4 +148,17 @@ export function PlayArt({ release, size, radius, onLongPress, from, named, spoke
       {children}
     </Pressable>
   );
+}
+
+function StandalonePlayArt(props: Props) {
+  const state = useArtState(props.release);
+  const reduced = useReduceMotion();
+  return <PlayArtBody {...props} state={state} reduced={reduced} />;
+}
+
+export function PlayArt(props: Props) {
+  if (props.state !== undefined && props.reduced !== undefined) {
+    return <PlayArtBody {...props} state={props.state} reduced={props.reduced} />;
+  }
+  return <StandalonePlayArt {...props} />;
 }

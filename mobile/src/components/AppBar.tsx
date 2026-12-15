@@ -1,21 +1,24 @@
 /** The expanded tab title and the compact bar that takes over on scroll. Both hold the same trailing status. */
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, Platform, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { copy } from '@/copy';
+import type { useRefresh } from '@/state/refresh';
 import { largeTitleSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
+import { PullSpace, PullSurface, Separator, usePullWave } from './PullWave';
 import { Type } from './Type';
+import { SIGNAL_ROOM } from './waveform';
 
 const ios = Platform.OS === 'ios';
-export const BAR = ios ? 48 : 64;
-const TITLE_TOP = ios ? 18 : 8;
+export const BAR = ios ? 44 : 56;
+const TITLE_TOP = ios ? 14 : 8;
 const TITLE_LINE = 36;
 const titleRow = { flexDirection: 'row', alignItems: 'baseline', gap: 20 } as const;
 /**
- * The bar is whole as the expanded title's bottom edge, where a first week band starts, meets the bar's own, and no
+ * The bar is whole as the expanded title's baseline meets the compact separator, and no
  * sooner than SOONEST, so a short title still scrolls first. Over the last scroll before that its surface covers the
  * expanded words, which end at least 12 above the edge, and only then do its own come in, so none reads twice.
  */
@@ -26,13 +29,16 @@ const WORDS = [-6, -2] as const;
 const AWAY = -1000;
 
 type Frame = {
+  wrap: (list: ReactElement) => ReactElement;
+  onScroll: ReturnType<typeof usePullWave>['onScroll'];
+  bounces: boolean;
+  extension: Animated.Value;
   tab: keyof typeof copy.views;
   status: (count: number | null) => ReactNode;
   count: number | null;
   setCount: (count: number | null) => void;
   subtitle: string | null;
   setSubtitle: (s: string | null) => void;
-  setFill: (fill: ReactNode) => void;
   /** The list's offset, written by its native scroll events, and the offset at which the bar is whole. */
   scroll: Animated.Value;
   whole: Animated.Value;
@@ -42,7 +48,7 @@ const FrameContext = createContext<Frame | null>(null);
 
 type List = { getNativeScrollRef: () => unknown };
 
-/** What a tab's list spreads on itself: the ref that ties the bar to its scroll,. */
+/** The native driver follows the title while the pull reads the same scroll events on the UI thread. */
 export function useAppBar(count: number | null = null) {
   const frame = useContext(FrameContext);
   const setCount = frame?.setCount;
@@ -56,7 +62,10 @@ export function useAppBar(count: number | null = null) {
     },
     [offset],
   );
-  return { scroll: frame === null ? {} : { ref } };
+  return {
+    wrap: frame?.wrap ?? ((list: ReactElement) => list),
+    scroll: frame === null ? {} : { ref, onScroll: frame.onScroll, bounces: frame.bounces, scrollEventThrottle: 16, overScrollMode: 'never' as const },
+  };
 }
 
 /** What replaces a tab's scrolled list, its screen having thrown, starts at the top and sends no scroll event. */
@@ -66,43 +75,45 @@ export function useAppBarAtRest(): void {
   useEffect(() => offset?.setValue(ios ? -top : 0), [offset, top]);
 }
 
-/** Draws `fill` behind the collapsed bar's words while the calling list is mounted: the week bands' colour (WeekHead). */
-export function useAppBarFill(fill: ReactNode): void {
-  const setFill = useContext(FrameContext)?.setFill;
-  useEffect(() => {
-    if (fill === null) return undefined;
-    setFill?.(fill);
-    return () => setFill?.(null);
-  }, [setFill, fill]);
-}
-
 export function AppBarTitle({ subtitle, children }: { subtitle: string | null; children?: ReactNode }) {
   const frame = useContext(FrameContext);
   const insets = useSafeAreaInsets();
   const { c, type } = useTokens();
   const { fontScale } = useWindowDimensions();
   const setSubtitle = frame?.setSubtitle;
+  const scroll = frame?.scroll;
+  const pin = useMemo(() => ios ? scroll?.interpolate({
+    inputRange: [-insets.top - 1, -insets.top], outputRange: [-1, 0], extrapolateRight: 'clamp',
+  }) : undefined, [insets.top, scroll]);
   useEffect(() => setSubtitle?.(subtitle), [setSubtitle, subtitle]);
   if (frame === null) return null;
   // iOS supplies the top inset and starts the scroll offset at its negative.
   const inset = ios ? 0 : insets.top;
   return (
-    <View
-      onLayout={(e) => frame.whole.setValue(Math.max(e.nativeEvent.layout.height - inset - BAR, SOONEST) - (ios ? insets.top : 0))}
-      style={{ paddingTop: inset + TITLE_TOP }}
-    >
-      <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 16 }}>
-        <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
-          allowFontScaling={!ios}
-          style={{ flexShrink: 1, color: c.ink, ...(ios ? { fontSize: largeTitleSize(fontScale), fontWeight: '700', letterSpacing: -0.7 } : { fontSize: type.viewTitle, lineHeight: TITLE_LINE }) }}>{copy.views[frame.tab]}</Type>
-        {frame.status(frame.count)}
-      </View>
-      {children}
-    </View>
+    <>
+      <Animated.View
+        onLayout={({ nativeEvent: { layout } }) => {
+          const extension = Math.max(0, layout.height - inset - BAR);
+          frame.extension.setValue(extension);
+          frame.whole.setValue(Math.max(extension, SOONEST) - (ios ? insets.top : 0));
+        }}
+        style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin ? [{ translateY: pin }] : undefined }}
+      >
+        <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 12 }}>
+          <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
+            allowFontScaling={!ios}
+            style={{ flexShrink: 1, color: c.ink, ...(ios ? { fontSize: largeTitleSize(fontScale), fontWeight: '700', letterSpacing: -0.7 } : { fontSize: type.viewTitle, lineHeight: TITLE_LINE }) }}>{copy.views[frame.tab]}</Type>
+          {frame.status(frame.count)}
+        </View>
+        {children}
+      </Animated.View>
+      <View style={{ height: SIGNAL_ROOM }} />
+      {ios ? null : <PullSpace />}
+    </>
   );
 }
 
-function CollapsedBar({ frame, background, fill }: { frame: Frame; background: string; fill: ReactNode }) {
+function CollapsedBar({ frame, background }: { frame: Frame; background: string }) {
   const { c } = useTokens();
   const insets = useSafeAreaInsets();
   const [{ reach, surface, words }] = useState(() => {
@@ -115,7 +126,7 @@ function CollapsedBar({ frame, background, fill }: { frame: Frame; background: s
     <>
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: background, pointerEvents: 'none' }} />
       <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + BAR, transform: [{ translateY: reach }] }}>
-        <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', backgroundColor: c.raised, opacity: surface }}>{fill}</Animated.View>
+        <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: -SIGNAL_ROOM, backgroundColor: background, opacity: surface }} />
         <Animated.View style={{ flex: 1, justifyContent: 'center', paddingTop: insets.top, paddingHorizontal: ios ? 20 : 16, opacity: words }}>
           <View style={titleRow}>
             <View accessible accessibilityRole="header" style={{ flexShrink: 1 }}>
@@ -131,18 +142,34 @@ function CollapsedBar({ frame, background, fill }: { frame: Frame; background: s
 }
 
 /** The bar belongs to the root screen, so a pushed screen covers it. */
-export function AppBarFrame({ tab, status, background, children }: { tab: Frame['tab']; status: Frame['status']; background: string; children: ReactNode }) {
+export function AppBarFrame({ refresh, tab, status, background, children }: { refresh: ReturnType<typeof useRefresh>; tab: Frame['tab']; status: Frame['status']; background: string; children: ReactNode }) {
   const [count, setCount] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
-  const [fill, setFill] = useState<ReactNode>(null);
   const { top } = useSafeAreaInsets();
-  const [{ scroll, whole }] = useState(() => ({ scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }), whole: new Animated.Value(SOONEST, { useNativeDriver: true }) }));
-  const frame = { tab, status, count, setCount, subtitle, setSubtitle, setFill, scroll, whole };
+  const [{ scroll, whole, extension }] = useState(() => ({
+    scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }),
+    whole: new Animated.Value(SOONEST, { useNativeDriver: true }),
+    extension: new Animated.Value(ios ? 24 : 0, { useNativeDriver: true }),
+  }));
+  // The separator stays on one baseline. Content and sticky headings start below its lower peaks.
+  const edge = useMemo(() => {
+    const positive = (v: Animated.AnimatedAddition | Animated.AnimatedSubtraction) =>
+      v.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolateLeft: 'clamp' });
+    return positive(Animated.subtract(extension, positive(Animated.add(scroll, ios ? top : 0))));
+  }, [extension, scroll, top]);
+  const pull = usePullWave(refresh);
+  const frame = useMemo(
+    () => ({ wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole }),
+    [pull.wrap, pull.onScroll, pull.bounces, extension, tab, status, count, subtitle, scroll, whole],
+  );
   return (
     <FrameContext value={frame}>
       <View style={{ flex: 1 }}>
-        {children}
-        <CollapsedBar frame={frame} background={background} fill={fill} />
+        <PullSurface pull={pull}>{children}</PullSurface>
+        <CollapsedBar frame={frame} background={background} />
+        <Animated.View pointerEvents="none" style={{ position: 'absolute', top: top + BAR, left: 0, right: 0, transform: [{ translateY: edge }] }}>
+          <Separator pull={pull} />
+        </Animated.View>
       </View>
     </FrameContext>
   );

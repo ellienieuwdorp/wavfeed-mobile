@@ -4,13 +4,13 @@
  * minute. The rig advances retry waits and moves the foreground state supplied by test/register.mjs (ADR-0017).
  */
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { followingBandsFirstPage, nrEntry, purchaseAt } from '../../test/fixtures';
 import { FAN, feedAnswer, ok, PAGE_SIZE, START, stories, type Story } from '../../test/gatherRig';
 import { openTestStore } from '../../test/nodeDb';
+import { chainStopped, FAILED_RETRIES, gatherOnClock, readDue, STALL_TURNS } from '../../test/runner';
 import type { FeedUpdatesPage, OnDocument } from '../bandcamp/session';
 import type { BandcampAnswer, Identity } from '../bandcamp/wire';
 import { loadDemo } from '../demo/demo';
@@ -23,14 +23,6 @@ import type { Tally } from '../tally/catalogue';
 import { GATHER_KEY, patchGather, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
 
-const stub = (source: string) => ({ url: `data:text/javascript,${encodeURIComponent(source)}`, shortCircuit: true });
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === './appState' && context.parentURL?.endsWith('/state/gather.ts')) return stub('export function useAppState() {}');
-    return next(specifier, context);
-  },
-});
-const { chainStopped, FAILED_RETRIES, readDue, runner, STALL_TURNS } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string; heard?: (next: string) => void } };
 
 const REQUEST_MS = 10_000;
@@ -58,6 +50,7 @@ function servedPage(olderThan: number, entryAt = purchaseAt): BandcampAnswer<Fee
 }
 
 const session: GatherSession = {
+  fetchCollectionPage: async () => ({ kind: 'ok', value: { purchases: {}, next: null } }),
   async probeIdentity() {
     turns += 1;
     events.push('probe');
@@ -87,16 +80,7 @@ const app = (): RunnerDeps => ({
 });
 
 async function gather(reason: GatherReason = 'open'): Promise<void> {
-  let ended = false;
-  const run = runner(reason, app()).finally(() => {
-    ended = true;
-  });
-  // oxlint-disable-next-line typescript/no-unnecessary-condition -- the finally callback sets ended, which narrowing cannot see
-  while (!ended) {
-    await new Promise((resolve) => setImmediate(resolve));
-    mock.timers.runAll();
-  }
-  return run;
+  return gatherOnClock(app(), reason);
 }
 
 const walk = () => readKv<WalkState>(db, WALK_KEY);
@@ -421,14 +405,13 @@ test('while the first walk runs, the Feed and New releases reach back no further
 for (const answer of [{ kind: 'unreachable' }, { kind: 'error', status: 403 }] as const) {
   test(`a first walk ${answer.kind === 'error' ? 'Bandcamp refuses' : 'nobody answers'} hides nothing once its chain ends, until a page lands`, async () => {
     longHistory(60);
-    // The walk's own first page is asked for from now; the depth probe's cursors lie years back.
-    const cut = await watched('open', (olderThan) => (olderThan > (feed[0]?.at ?? 0) ? answer : announced(olderThan)));
+    const cut = await watched('open', (olderThan) => (olderThan === feed[PAGE_SIZE - 1]?.at ? answer : announced(olderThan)));
     assert.equal(await walkDone(), false);
     const probed = whole().releases.slice(60);
-    assert.deepEqual(cut.at(-1)?.releases, probed);
+    assert.deepEqual(cut.at(-1)?.releases, [...newest(PAGE_SIZE), ...probed]);
 
     const reads = await watched('refresh');
-    assert.deepEqual(reads[0]?.releases, probed);
+    assert.deepEqual(reads[0]?.releases, [...newest(PAGE_SIZE), ...probed]);
     assert.ok(reads.some(({ releases }) => releases.length > 0 && !releases.some((itemId) => probed.includes(itemId))));
     assert.deepEqual(reads.at(-1), whole());
   });
@@ -438,12 +421,12 @@ test('a sign-out from Settings while the first walk runs ends the hiding', async
   longHistory(10);
   const reads: Drawn[] = [];
   await watched('open', async (olderThan) => {
-    if (olderThan <= (feed[0]?.at ?? 0)) return announced(olderThan);
+    if (olderThan !== feed[PAGE_SIZE - 1]?.at) return announced(olderThan);
     await patchGather(app(), { pausedReason: 'not_connected' });
     reads.push(await drawn());
     return { kind: 'unreachable' };
   });
-  assert.deepEqual(reads[0]?.releases, whole().releases.slice(10), 'before the chain has ended, as a kill there would leave it');
+  assert.deepEqual(reads[0]?.releases, [...newest(PAGE_SIZE), ...whole().releases.slice(10)], 'before the chain has ended, as a kill there would leave it');
 });
 
 test('a first walk that replaces another hides nothing the store held', async () => {
@@ -478,6 +461,22 @@ test('a poll hides nothing, even with the clock set back since the first walk', 
   assert.deepEqual(during[0], whole());
 });
 
+test('a short return recovers missing follows without retrying a recent attempt or waking in background', async () => {
+  const now = Date.now();
+  await patchGather(app(), {
+    initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'incomplete',
+    collection: { fanId: FAN.fanId, askedAt: now, fetchedAt: null, next: null, pending: [], published: [] },
+  });
+  assert.equal(await readDue(db, now, 'background'), 'no');
+  assert.equal(await readDue(db, now), 'due');
+  await patchGather(app(), { followsAskedAt: now });
+  assert.equal(await readDue(db, now), 'no');
+  await patchGather(app(), { followsAskedAt: now - GATHER_INTERVAL_MS });
+  assert.equal(await readDue(db, now), 'due');
+  await patchGather(app(), { followsStatus: 'complete-empty', followsFetchedAt: now });
+  assert.equal(await readDue(db, now), 'no');
+});
+
 test('opening resumes the missing discographies after a short background turn and skips fresh ones', async (t) => {
   await patchGather(app(), { initialWalkDone: true, identity: FAN });
   feed = [];
@@ -497,4 +496,14 @@ test('opening resumes the missing discographies after a short background turn an
   assert.deepEqual(asked, ids);
   await gather('refresh');
   assert.deepEqual(asked, ids);
+});
+
+test('an upgrade with a current Feed and follows gathers a missing collection once in the foreground', async () => {
+  const now = Date.now();
+  await patchGather(app(), { initialWalkDone: true, identity: FAN, lastTurnAt: now, followsStatus: 'complete', followsFetchedAt: now });
+  assert.equal(await readDue(db, now, 'background'), 'no');
+  assert.equal(await readDue(db, now), 'due');
+  feed = [];
+  await gather('open');
+  assert.equal(await readDue(db, Date.now()), 'no');
 });

@@ -4,19 +4,23 @@
  * not drawn; all three empty draw the view's empty state.
  */
 import { router, useNavigation } from 'expo-router';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { useLayoutEffect } from 'react';
+import { ScrollView, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
 import { CaptionLevel } from '@/components/CaptionLevel';
-import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
+import { Discovery } from '@/components/discovery/Discovery';
+import { EMPTY_PLACE } from '@/components/EmptyState';
 import { FirstLoadLanding } from '@/components/filter/FilterEase';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
+import { feedRead } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
+import { Invitation } from '@/notifications/ui/Invitation';
 import { useLiveQuery } from '@/state/appState';
-import { useRefresh } from '@/state/refresh';
 import { readCurated } from '@/store/queries';
 import { useTokens } from '@/theme/tokens';
 
@@ -35,22 +39,25 @@ export default function Feed() {
   const clearance = useDockClearance();
   const now = useNow();
   const curated = useLiveQuery((db) => readCurated(db));
-  const refresh = useRefresh('feed');
+  const loaded = curated !== null;
+  useLayoutEffect(() => {
+    if (loaded) feedRead();
+  }, [loaded]);
   const appBar = useAppBar();
   const openReleases = useOpenReleases();
   const empty =
     curated !== null && curated.newFromPages.length === 0 && curated.boughtByFollowed.length === 0 && curated.inTheirOwnWords.length === 0;
 
-  return (
-    <ScrollView
+  return appBar.wrap(
+    <Animated.ScrollView
       {...appBar.scroll}
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
-      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
+      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
     >
       <ScreenHeader />
+      <Invitation ready={loaded} />
       {curated !== null && !empty ? (
-        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 4 }}>
+        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 8 }}>
           {curated.newFromPages.length > 0 ? (
             <View>
               {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
@@ -88,11 +95,7 @@ export default function Feed() {
           ) : null}
         </FirstLoadLanding>
       ) : null}
-      {empty ? (
-        <View style={EMPTY_PLACE}>
-          <EmptyState skeleton="feed" filling={copy.empty.fillingCurated} nothing={copy.empty.curated} />
-        </View>
-      ) : null}
-    </ScrollView>
+      {curated !== null ? <Discovery tab="feed" empty={empty} /> : null}
+    </Animated.ScrollView>
   );
 }

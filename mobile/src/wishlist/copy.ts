@@ -9,6 +9,11 @@ export const wishlistCopy = {
   unknown: (title: string) => `Checking your wishlist for ${title}`,
   /** An album's heart names it as one, so a title Track's row reads apart from it. */
   album: (title: string) => `the album ${title}`,
+  reminder: {
+    offer: (title: string) => `When ${title} comes out`,
+    add: 'Remind me',
+    cancel: 'Cancel reminder',
+  },
   notice: {
     loggedOut: `Bandcamp signed you out on ${thisDevice}, so that didn't reach your wishlist.`,
     notSignedIn: `You aren't signed in to Bandcamp on ${thisDevice}, so that didn't reach your wishlist.`,

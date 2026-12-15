@@ -9,9 +9,10 @@ import { useEffect } from 'react';
 import { FILTERS_ROUTE } from '@/components/filter/FilterButton';
 import { TabStack } from '@/components/TabStack';
 import { copy } from '@/copy';
+import { useLaunchSettled } from '@/lib/launch';
 import { releaseDayKey, useNow } from '@/lib/useNow';
 import { useAppState, useLiveQuery } from '@/state/appState';
-import { endLink, publishView } from '@/state/releaseFilter';
+import { endLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
 import { readNewReleases } from '@/store/queries';
 
 const PUSHED = [{ name: 'upcoming', title: copy.upcoming.title }];
@@ -20,12 +21,18 @@ export default function Layout() {
   const navigation = useNavigation();
   const { db } = useAppState();
   // One query serves both lists and stays live behind Filters. Classification changes at GMT midnight (ADR-0017).
-  const filtersOpen = usePathname() === FILTERS_ROUTE;
+  const path = usePathname();
+  const filtersOpen = path === FILTERS_ROUTE;
+  // Native tabs mount together. Keep the full history off the launch path unless it is the destination.
+  const ready = useLaunchSettled() || path.startsWith('/releases') || filtersOpen;
   const releaseDate = releaseDayKey(useNow());
-  const view = useLiveQuery((store) => readNewReleases(store, { now: new Date() }), releaseDate, filtersOpen);
+  const { visit } = useReleaseFilter();
+  const answer = useLiveQuery(async (store) => ready ? ({
+    visit, view: await readNewReleases(store, { now: new Date(), include: visit?.keys }),
+  }) : null, `${ready}:${releaseDate}:${visit?.id ?? ''}`, filtersOpen, 'history');
   useEffect(() => {
-    if (view !== null) publishView(db, view);
-  }, [db, view]);
+    if (answer !== null) publishView(db, answer.view, answer.visit);
+  }, [db, answer]);
   useEffect(
     () =>
       navigation.addListener('state', ({ data: { state } }) => {

@@ -16,22 +16,22 @@ async function settle() {
   for (let i = 0; i < 5; i += 1) await new Promise<void>((done) => setImmediate(done));
 }
 
-/** Every request that reached the wire, by its album name, each answered 404 when the test says so. */
+/** Every request that reached the wire, by its album name, each answered when the test says so. */
 function bandcamp(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   t.mock.method(Math, 'random', () => 0);
   const sent: string[] = [];
-  const answers = new Map<string, () => void>();
+  const answers = new Map<string, (response: Response) => void>();
   t.mock.method(globalThis, 'fetch', (input: string | URL, init: RequestInit = {}) =>
     new Promise<Response>((resolve, reject) => {
       const name = String(input).split('/').at(-1) ?? '';
       sent.push(name);
       init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
-      answers.set(name, () => resolve(new Response('', { status: 404 })));
+      answers.set(name, resolve);
     }),
   );
-  const answer = async (name: string) => {
-    answers.get(name)?.();
+  const answer = async (name: string, response = new Response('', { status: 404 })) => {
+    answers.get(name)?.(response);
     await settle();
   };
   return { session: new BandcampSession(), sent, answer, tick: async (ms: number) => { t.mock.timers.tick(ms); await settle(); } };
@@ -108,7 +108,7 @@ test('a request on the wire is cut through its fetch signal and answers aborted'
 test('every request a gather makes is cut by its signal, and reads as unanswered', async (t) => {
   const at = bandcamp(t);
   const asks: ((signal: AbortSignal) => Promise<unknown>)[] = [
-    (signal) => at.session.probeIdentity(signal),
+    (signal) => at.session.probeIdentity({ signal }),
     (signal) => at.session.pokeFeedPage('diggerfan', signal),
     (signal) => at.session.fetchFeedUpdates(1, 1_000, signal),
     (signal) => at.session.fetchWishlistItems(1, async () => undefined, signal),
@@ -150,4 +150,38 @@ test('a press waits for the request on the wire, then goes ahead of the waiting 
   assert.deepEqual(at.sent, ['turn', 'pressed', 'second', 'waiting'], 'paced from the last press, not the first');
   await at.answer('waiting');
   assert.deepEqual(await waiting, GONE);
+});
+
+test('one heart skips one gap and its paced write and retry stay ahead of the gather', async (t) => {
+  const at = bandcamp(t);
+  const item = { itemType: 'a', itemId: '4', fanId: 1, bandId: '2', releaseUrl: url('crumb'), standInUrl: null } as const;
+  const turn = at.session.fetchReleasePage(url('turn'), KEY);
+  const waiting = at.session.fetchReleasePage(url('waiting'), KEY);
+  await settle();
+  const heart = at.session.collectItem(item);
+  assert.deepEqual(at.sent, ['turn']);
+  await at.answer('turn');
+  await turn;
+  assert.deepEqual(at.sent, ['turn', 'crumb']);
+  await at.answer('crumb', new Response(`<meta id="js-crumbs-data" data-crumbs='{"collect_item_cb":"first"}'>`));
+  await at.tick(PACING_MIN_MS - 1);
+  assert.equal(at.sent.length, 2);
+  await at.tick(1);
+  assert.equal(at.sent.at(-1), 'collect_item_cb');
+  await at.answer('collect_item_cb', Response.json({ error: 'invalid_crumb', crumb: 'second' }, { status: 403 }));
+  const logout = at.session.signOut();
+  await settle();
+  assert.equal(at.sent.at(-1), 'logout');
+  await at.answer('logout');
+  await logout;
+  await at.tick(PACING_MIN_MS - 1);
+  assert.equal(at.sent.length, 4);
+  await at.tick(1);
+  assert.equal(at.sent.at(-1), 'collect_item_cb');
+  await at.answer('collect_item_cb', Response.json({ ok: true }));
+  assert.ok((await heart).ok);
+  await at.tick(PACING_MIN_MS);
+  assert.equal(at.sent.at(-1), 'waiting');
+  await at.answer('waiting');
+  await waiting;
 });

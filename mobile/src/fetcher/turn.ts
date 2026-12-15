@@ -1,20 +1,22 @@
 /**
  * One gather turn: the probe; while a walk is pending, the due lists and a small band details sweep (ADR-0017), so
- * hearts and Upcoming hold truth while history fills; a depth probe before a first walk's first page; the feed walk or
- * poll to `sinceTs`; once caught up, the due lists; then public pages for undated Releases (ADR-0011), owed Drop Tracks
- * and due Upcoming Releases, with time held back for all three. A failed list is noted and the turn goes on; a feed or
+ * hearts and Upcoming hold truth while history fills; a depth probe after the first page; the feed walk or
+ * poll to `sinceTs`; once caught up, the due lists; then public pages for undated Releases (ADR-0011), owed Drop Tracks,
+ * due Upcoming Releases and reminders (ADR-0031). A failed list is noted and the turn goes on; a feed or
  * depth answer of 403, 429 or 5xx fails the turn (ADR-0017), and any other non-page asks the probe and, signed in,
  * retries once. The cursor is written after every page and the store folds after every batch, so a killed turn resumes.
  * The older history cursor is independent of the current feed poll (ADR-0030).
  */
-import type { BandcampSession } from '../bandcamp/session';
+import type { BandcampSession, ListWalk, OnDocument } from '../bandcamp/session';
+import { parseFeedUpdates } from '../domain/parse';
 import { parseReleasePage } from '../domain/parseReleasePage';
 import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHost, originOf, refusedOrDown } from '../bandcamp/wire';
-import { FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { COLLECTION_ITEMS_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
+import { DAY_MS } from '../lib/time';
 import type { DueRelease, OwedTrackPage } from '../store/enrichment';
-import { afterAnswer, backedOff, type BackoffFamily } from './backoff';
+import { backedOff, booked } from './backoff';
 import { elapsed, GATHER_INTERVAL_MS } from './cadence';
-import { ForeignFanError, type GatherFailure, type GatherSink, type GatherState, type StorySample, type WalkState } from './sink';
+import { complete as listComplete, ForeignFanError, type Collection, type GatherFailure, type GatherSink, type GatherState, type ListStatus, type StorySample, type WalkState } from './sink';
 
 export type GatherSession = Pick<
   BandcampSession,
@@ -22,6 +24,7 @@ export type GatherSession = Pick<
   | 'pokeFeedPage'
   | 'fetchFeedUpdates'
   | 'fetchFollowingBands'
+  | 'fetchCollectionPage'
   | 'fetchWishlistItems'
   | 'fetchBandDetails'
   | 'fetchReleasePage'
@@ -32,12 +35,16 @@ export type GatherReason = 'open' | 'refresh' | 'timer' | 'background';
 export type Batch = { phase: 'dating' | 'sweeping'; done: number; total: number };
 
 export type GatherOptions = {
+  /** A foreground turn yields at its next request boundary to a pull during history. */
+  readonly yieldToPull?: () => boolean;
+  /** A manual head check, or the continuation immediately after it. */
+  readonly mode?: 'recent' | 'resume';
   readonly onBatch?: (batch: Batch) => void;
   readonly now: () => number;
   readonly reason: GatherReason;
   readonly budgetMs: number;
-  /** A new pull may retry incomplete lists; its chain continuations retain the attempt gate. */
-  readonly bypassListAttemptGate?: boolean;
+  /** Only the first turn of a pull gets a priority probe and may retry incomplete lists. */
+  readonly freshPull?: boolean;
   /** Ends the turn at its next step, with any request on the wire withdrawn. */
   readonly signal?: AbortSignal;
   /** The pause before the feed's one retry; a timer unless a test passes its own clock. */
@@ -86,6 +93,8 @@ export const RATE_PAGES = 5;
 export const FEED_RETRY_AFTER_MS = 5_000;
 
 type Ctx = {
+  readonly yieldToPull: GatherOptions['yieldToPull'];
+  readonly mode: GatherOptions['mode'];
   readonly onBatch: GatherOptions['onBatch'];
   readonly session: GatherSession;
   readonly sink: GatherSink;
@@ -93,7 +102,7 @@ type Ctx = {
   readonly reason: GatherReason;
   readonly signal: AbortSignal | undefined;
   readonly budgetMs: number;
-  readonly bypassListAttemptGate: boolean;
+  readonly freshPull: boolean;
   deadline: number;
   /** When this turn's last feed answer landed: `lastSuccessAt` once the feed step ends `done` or `pending`. */
   feedReadAt: number | null;
@@ -130,6 +139,8 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 async function turn(session: GatherSession, sink: GatherSink, options: GatherOptions): Promise<TurnSummary> {
   const ctx: Ctx = {
+    yieldToPull: options.yieldToPull,
+    mode: options.mode,
     onBatch: options.onBatch,
     session,
     sink,
@@ -137,7 +148,7 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
     reason: options.reason,
     signal: options.signal,
     budgetMs: options.budgetMs,
-    bypassListAttemptGate: options.bypassListAttemptGate ?? options.reason === 'refresh',
+    freshPull: options.freshPull ?? options.reason === 'refresh',
     deadline: options.now() + options.budgetMs,
     feedReadAt: null,
     wait: options.wait ?? ((ms) => pause(ms, options.signal)),
@@ -148,8 +159,11 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
   let summary: TurnSummary;
   try {
     const outcome = await gather(ctx);
-    const counts = await sink.readReleaseDateCounts();
-    await sink.patchGatherState({ releasesDated: counts.dated, releasesUndated: counts.undated });
+    // A pull splits one turn into three. Leave the library-wide count to the
+    // continuation so it does not run on both sides of the head request.
+    const handoff = (ctx.mode === 'recent' && outcome === 'done') ||
+      (ctx.yieldToPull?.() && (outcome === 'out_of_budget' || outcome === 'done'));
+    const counts = handoff ? null : await sink.readReleaseDateCounts();
     const after = await sink.readGatherState();
     summary = {
       reason: options.reason,
@@ -159,7 +173,9 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
       failedStep: outcome === 'failed' ? ctx.failedStep : null,
       feedRetried: ctx.feedRetried,
     };
-    await sink.patchGatherState({ phase: 'idle' });
+    await sink.patchGatherState(counts
+      ? { phase: 'idle', releasesDated: counts.dated, releasesUndated: counts.undated }
+      : { phase: 'idle' });
   } catch (error) {
     // The sink threw: a store message, never a Bandcamp body (the session returns values).
     console.warn('gather turn stopped on the store:', error instanceof Error ? error.message : String(error));
@@ -174,7 +190,7 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
  * `reserveMs` ends a step early, keeping that much for the steps after it.
  */
 function outOfBudget(ctx: Ctx, reserveMs = 0): boolean {
-  if (ctx.signal?.aborted === true) return true;
+  if (ctx.signal?.aborted === true || ctx.yieldToPull?.()) return true;
   const at = ctx.now();
   if (at - ctx.deadline > ctx.budgetMs) ctx.deadline = at + ctx.budgetMs;
   return at >= ctx.deadline - reserveMs;
@@ -195,16 +211,8 @@ function withdrawn(ctx: Ctx, answer: Refusal): boolean {
   return answer.kind === 'unreachable' && ctx.signal?.aborted === true;
 }
 
-/** Books an answer in its family's back-off, in the store before the turn asks again. */
-async function booked<T>(ctx: Ctx, family: BackoffFamily, answer: BandcampAnswer<T>): Promise<BandcampAnswer<T>> {
-  const held = await ctx.sink.readBackoff(family);
-  const next = afterAnswer(held, family, answer, ctx.now());
-  if (next !== held) await ctx.sink.writeBackoff(family, next);
-  return answer;
-}
-
-async function probeIdentity(ctx: Ctx): Promise<BandcampAnswer<Identity>> {
-  return booked(ctx, 'feed', await ctx.session.probeIdentity(ctx.signal));
+async function probeIdentity(ctx: Ctx, press = false): Promise<BandcampAnswer<Identity>> {
+  return booked(ctx, 'feed', await ctx.session.probeIdentity({ signal: ctx.signal, press }));
 }
 
 /** `step` names a request whose failure fails the turn; the lists' failures do not. */
@@ -272,7 +280,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const before = await sink.readGatherState();
   await sink.patchGatherState({ lastTurnAt: ctx.now(), phase: 'probing' });
 
-  const probe = await probeIdentity(ctx);
+  const probe = await probeIdentity(ctx, ctx.freshPull);
   if (probe.kind === 'logged_out') {
     // The probe answered, so no failure stands; `gather_finished` reads `lastError` as this turn's.
     await sink.patchGatherState({
@@ -298,7 +306,9 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
       lastStatus: null,
       // A different Fan signed in: nothing gathered for the last one speaks for this one.
       ...(otherFan
-        ? { initialWalkDone: false, storiesSoFar: 0, newestStoryDate: null, followsFetchedAt: null, followsAskedAt: null, wishlistFetchedAt: null, wishlistAskedAt: null }
+        ? { initialWalkDone: false, storiesSoFar: 0, newestStoryDate: null,
+          followsFetchedAt: null, followsAskedAt: null, followsStatus: 'pending',
+          wishlistFetchedAt: null, wishlistAskedAt: null, wishlistStatus: 'pending' }
         : {}),
     });
   } catch (error) {
@@ -308,26 +318,40 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     return 'paused';
   }
 
+  if (ctx.mode === 'recent') return recentFeed(ctx, identity);
   const state = await sink.readGatherState();
   const held = await sink.readWalk();
   const walkPending = !state.initialWalkDone || held?.kind === 'feed_walk';
-  // While a walk is pending the lists come first, as the sweep before the walk reads only followed Pages; a caught-up
-  // turn reads the feed first and the lists after it. An unreachable list is noted and left
-  // for the next turn; the steps behind it still run.
-  if (walkPending && (await runLists(ctx, identity)) === 'paused') return 'paused';
-  const swept = walkPending && !outOfBudget(ctx) ? await runSweep(ctx, PRE_WALK_SWEEP) : 0;
+  // Recover a missing follow list before a long or failed poll can strand the picker (ADR-0031).
+  // Once complete, routine follow refreshes keep their usual place after the poll.
+  const recover = state.initialWalkDone && !listComplete(state.followsStatus);
+  if (recover && (await runFollows(ctx, identity, state)) === 'paused') return 'paused';
+  const firstCollection = state.collection?.fetchedAt == null;
+  if (state.initialWalkDone && firstCollection) await runCollection(ctx, identity, state);
+  let swept = 0;
+  if (walkPending) {
+    const firstCatalog = async () => {
+      if (!outOfBudget(ctx)) swept = await runSweep(ctx, 1);
+    };
+    if ((await runLists(ctx, identity, recover, firstCatalog)) === 'paused') return 'paused';
+    if (!outOfBudget(ctx)) swept += await runSweep(ctx, PRE_WALK_SWEEP - swept);
+  }
 
   // A poll is a few pages, so only a walk, which spends the whole budget, holds time back for release pages.
   const dating = walkPending ? RELEASE_PAGES_WALKING : RELEASE_PAGES_CAUGHT_UP;
   const queued = walkPending
     ? Math.min(dating, new Set((await releasePageQueues(ctx, dating)).flat().map((page) => `${page.key.itemType}:${page.key.itemId}`)).size)
     : 0;
-  const feed = await runFeed(ctx, identity, queued * RELEASE_PAGE_RESERVE_MS);
+  // The head was just read. Resume an interrupted poll or first walk at its
+  // cursor, but go directly back to the remaining lists, dates or history repair.
+  const resumeReads = ctx.mode === 'resume' && state.initialWalkDone && held === null;
+  const feed = resumeReads ? 'done' : await runFeed(ctx, identity, queued * RELEASE_PAGE_RESERVE_MS);
   if (feed === 'paused') return 'paused';
   if (feed === 'unreachable' || feed === 'error') return 'failed';
   if (ctx.feedReadAt !== null) await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
 
-  if (!walkPending && (await runLists(ctx, identity)) === 'paused') return 'paused';
+  if (!walkPending && (await runLists(ctx, identity, recover)) === 'paused') return 'paused';
+  if (state.initialWalkDone && !firstCollection) await runCollection(ctx, identity, state);
   if (!outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
   if (!outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
   if (state.repair !== null && feed === 'done') {
@@ -337,6 +361,35 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
     if (history !== 'done') return history === 'pending' ? 'out_of_budget' : 'failed';
   }
   return feed === 'pending' || outOfBudget(ctx) ? 'out_of_budget' : 'done';
+}
+
+// Read the head once without writing either cursor or advancing the high-water mark.
+// The next complete poll must still cover any gap below this page (ADR-0030).
+async function recentFeed(ctx: Ctx, identity: Identity): Promise<TurnOutcome> {
+  const { sink, session } = ctx;
+  const refuse = async (answer: Refusal, step: FailedStep): Promise<TurnOutcome> => {
+    const end = await settle(ctx, 'recent feed', answer, step);
+    return end === 'paused' ? 'paused' : end === 'pending' ? 'out_of_budget' : 'failed';
+  };
+  await sink.patchGatherState({ phase: 'walking' });
+  const username = identity.username;
+  if (username !== null) {
+    const poke = await askFeed(ctx, () => session.pokeFeedPage(username, ctx.signal));
+    if (poke.kind !== 'ok') return refuse(poke, 'feed_poke');
+    await store(ctx, poke.value);
+  }
+  if (outOfBudget(ctx)) return 'out_of_budget';
+  const cursor = Math.floor(ctx.now() / 1000);
+  const page = await askFeed(ctx, () => session.fetchFeedUpdates(identity.fanId, cursor, ctx.signal));
+  if (page.kind !== 'ok') return refuse(page, 'feed_page');
+  await store(ctx, page.value.document);
+  await sink.afterDocuments();
+  await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
+  const { releases } = parseFeedUpdates(page.value.document.payload);
+  if (releases.length > 0 && !outOfBudget(ctx)) {
+    await runReleasePages(ctx, RELEASE_PAGES_CAUGHT_UP, releases);
+  }
+  return 'done';
 }
 
 function planWalk(state: GatherState, identity: Identity, nowMs: number): WalkState {
@@ -399,8 +452,8 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
 
   let sinceFold = 0;
   for (;;) {
-    // A repair checks for a real page below the old cap before spending requests on its depth.
-    if ((catchingUp || (history && walk.pagesDone > 0)) && !walk.probed && walk.kind === 'feed_walk') {
+    // Show the newest page before estimating history. Resume a probe already begun by an earlier build.
+    if ((walk.pagesDone > 0 || (walk.probeChecks ?? 0) > 0) && !walk.probed && walk.kind === 'feed_walk') {
       if (outOfBudget(ctx, reserveMs)) return 'pending';
       const probed = await probeDepth(ctx, walk, reserveMs, save);
       if (typeof probed === 'string') return probed;
@@ -455,8 +508,9 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
       // Bandcamp replayed the same window; following it never ends. Nor would a feed that goes on past its own start.
       oldest >= walk.olderThan ||
       oldest <= DEPTH_PROBE_LOWER ||
-      // Already held: the walk has reached what we have.
-      (!history && walk.dedupedRun >= DEDUP_STOP_RUN) ||
+      // A manual pull can have stored isolated pages above the last complete poll.
+      // Keep following a known boundary even when those pages repeat.
+      (catchingUp && !history && walk.dedupedRun >= DEDUP_STOP_RUN) ||
       // Older than the newest Story a finished walk reached (server feed.ts, stop condition 3).
       (walk.sinceTs !== null && oldest <= walk.sinceTs);
     if (oldest === null || reachedKnown) {
@@ -472,7 +526,7 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
     walk = { ...walk, olderThan: oldest };
     await save(walk);
     sinceFold += 1;
-    if (sinceFold >= PAGES_PER_BATCH) {
+    if ((catchingUp && walk.pagesDone === 1) || sinceFold >= PAGES_PER_BATCH) {
       sinceFold = 0;
       await sink.afterDocuments();
     }
@@ -549,47 +603,108 @@ async function finishWalk(ctx: Ctx, walk: WalkState): Promise<FeedEnd> {
 /** Incomplete reads stay due, with automatic attempts spaced by the gather cadence. */
 function listDue(ctx: Ctx, fetchedAt: number | null, askedAt: number | null): boolean {
   return elapsed(fetchedAt, ctx.now(), LIST_INTERVAL_MS) &&
-    (ctx.bypassListAttemptGate || elapsed(askedAt, ctx.now(), GATHER_INTERVAL_MS));
+    (ctx.freshPull || elapsed(askedAt, ctx.now(), GATHER_INTERVAL_MS));
 }
 
-async function runLists(ctx: Ctx, identity: Identity): Promise<Step> {
-  const { session, sink } = ctx;
-  const state = await sink.readGatherState();
-  let wrote = false;
-  const onDocument = async (doc: BandcampDocument): Promise<void> => {
+/** Publish the first batch before paging. Only a complete snapshot can attest to an empty list (ADR-0031). */
+async function runList(
+  ctx: Ctx, list: 'wishlist' | 'follows', fetchList: (receive: OnDocument) => Promise<BandcampAnswer<ListWalk>>,
+  afterFirst?: () => Promise<void>,
+): Promise<Step> {
+  const { sink } = ctx;
+  let pages = 0;
+  const answer = await fetchList(async (doc) => {
     await store(ctx, doc);
-    wrote = true;
-  };
+    pages += 1;
+    if (pages !== 1 || !afterFirst) return;
+    await sink.patchGatherState(list === 'wishlist' ? { wishlistStatus: 'incomplete' } : { followsStatus: 'incomplete' });
+    await sink.afterDocuments();
+    await afterFirst();
+  });
+  if (pages > (afterFirst ? 1 : 0)) await sink.afterDocuments();
+
+  let status: ListStatus;
+  if (answer.kind !== 'ok') {
+    const end = await settle(ctx, list === 'wishlist' ? 'wishlist walk' : list, answer);
+    if (end === 'paused') return end;
+    status = pages > 0 ? 'incomplete' : 'failed';
+  } else {
+    status = !answer.value.complete ? 'incomplete' : answer.value.seen === 0 ? 'complete-empty' : 'complete';
+  }
+  const at = ctx.now();
+  const complete = status === 'complete' || status === 'complete-empty';
+  await sink.patchGatherState(list === 'wishlist'
+    ? { wishlistStatus: status, wishlistAskedAt: at, ...(complete ? { wishlistFetchedAt: at } : {}) }
+    : { followsStatus: status, followsAskedAt: at, ...(complete ? { followsFetchedAt: at } : {}) });
+  return answer.kind === 'unreachable' ? 'unreachable' : 'go';
+}
+
+// Foreground only. Publish the initial pages as they arrive. Later reads replace the list only at the end (ADR-0031).
+async function runCollection(ctx: Ctx, { fanId }: Identity, state: GatherState) {
+  if (ctx.reason === 'background' || outOfBudget(ctx)) return;
+  const previous = state.collection?.fanId === fanId ? state.collection : null;
+  if (previous && (!elapsed(previous.fetchedAt, ctx.now(), DAY_MS) ||
+      (!ctx.freshPull && !elapsed(previous.askedAt, ctx.now(), GATHER_INTERVAL_MS)))) return;
+  if (backedOff(await ctx.sink.readBackoff('collection'), ctx.now())) return;
+  let index: Collection = previous ?? { fanId, askedAt: ctx.now(), fetchedAt: null, next: null, pending: [], published: [] };
+  for (let page = 0; page < 2 && !outOfBudget(ctx); page += 1) {
+    const answer = await booked(ctx, 'collection', await ctx.session.fetchCollectionPage(fanId, index.next, ctx.signal));
+    const at = ctx.now();
+    if (answer.kind !== 'ok') {
+      await ctx.sink.patchGatherState({ collection: { ...index, askedAt: at } });
+      break;
+    }
+    const { purchases, next } = answer.value;
+    const { id } = await ctx.sink.putRaw({
+      endpoint: COLLECTION_ITEMS_ENDPOINT, payload: { fanId, purchases }, fetchedAt: new Date(at).toISOString(),
+    });
+    // A looping continuation cannot grow the stored page list indefinitely.
+    if (next !== null && index.pending.includes(id)) {
+      await ctx.sink.patchGatherState({ collection: { ...index, askedAt: at, pending: [], next: null } });
+      break;
+    }
+    const pages = [...index.pending, id];
+    index = next === null
+      ? { fanId, askedAt: at, fetchedAt: at, published: pages, pending: [], next }
+      : { ...index, askedAt: at, pending: pages, next };
+    await ctx.sink.patchGatherState({ collection: index });
+    if (next === null) break;
+  }
+}
+
+async function runFollows(ctx: Ctx, identity: Identity, state: GatherState, firstCatalog?: () => Promise<void>): Promise<Step> {
+  const { fanId, username } = identity;
+  const fetchedAt = listComplete(state.followsStatus) ? state.followsFetchedAt : null;
+  if (!username || !listDue(ctx, fetchedAt, state.followsAskedAt) || outOfBudget(ctx)) return 'go';
+  await ctx.sink.patchGatherState({ phase: 'lists' });
+  return runList(ctx, 'follows', (receive) => ctx.session.fetchFollowingBands(fanId, username, receive, ctx.signal, () => !outOfBudget(ctx)),
+    !state.initialWalkDone && state.followsFetchedAt === null ? async () => {
+      await firstCatalog?.();
+      await ctx.sink.patchGatherState({ phase: 'lists' });
+    } : undefined);
+}
+
+async function runLists(ctx: Ctx, identity: Identity, checkedFollows: boolean, firstCatalog?: () => Promise<void>): Promise<Step> {
+  const { session, sink } = ctx;
+  const { fanId } = identity;
+  const state = await sink.readGatherState();
+  const canContinue = () => !outOfBudget(ctx);
   await sink.patchGatherState({ phase: 'lists' });
 
-  // The wishlist first: until it answers once, every heart is not asked yet.
-  if (listDue(ctx, state.wishlistFetchedAt, state.wishlistAskedAt) && !outOfBudget(ctx)) {
-    const wishlist = await session.fetchWishlistItems(identity.fanId, onDocument, ctx.signal);
-    if (wishlist.kind === 'ok') {
-      // An admitted partial walk enables hearts, but only a complete read starts the six-hour gate.
-      await sink.patchGatherState({ wishlistAskedAt: ctx.now(), ...(wishlist.value.complete ? { wishlistFetchedAt: ctx.now() } : {}) });
-    } else {
-      const end = await settle(ctx, 'wishlist walk', wishlist);
-      if (end === 'paused') return finishLists(ctx, wrote, end);
-      await sink.patchGatherState({ wishlistAskedAt: ctx.now() });
-      if (end === 'unreachable') return finishLists(ctx, wrote, end);
-    }
-  }
+  const follows = async () => {
+    if (checkedFollows) return;
+    checkedFollows = true;
+    await runFollows(ctx, identity, state, firstCatalog);
+    if (!state.initialWalkDone) await runCollection(ctx, identity, state);
+  };
 
-  // The follow page is addressed by handle; a Fan Bandcamp did not name waits for one.
-  if (identity.username !== null && listDue(ctx, state.followsFetchedAt, state.followsAskedAt) && !outOfBudget(ctx)) {
-    const follows = await session.fetchFollowingBands(identity.fanId, identity.username, onDocument, ctx.signal);
-    await sink.patchGatherState({ followsAskedAt: ctx.now() });
-    if (follows.kind === 'ok') {
-      if (follows.value.complete) await sink.patchGatherState({ followsFetchedAt: ctx.now() });
-    } else if ((await settle(ctx, 'follows', follows)) === 'unreachable') return finishLists(ctx, wrote, 'unreachable');
+  if (listDue(ctx, state.wishlistFetchedAt, state.wishlistAskedAt) && canContinue()) {
+    const step = await runList(ctx, 'wishlist', (receive) => session.fetchWishlistItems(fanId, receive, ctx.signal, canContinue),
+      !state.initialWalkDone && state.wishlistFetchedAt === null ? follows : undefined);
+    if (step !== 'go') return step;
   }
-  return finishLists(ctx, wrote, 'go');
-}
-
-async function finishLists(ctx: Ctx, wrote: boolean, step: Step): Promise<Step> {
-  if (wrote) await ctx.sink.afterDocuments();
-  return step;
+  await follows();
+  return 'go';
 }
 
 function namesReleaseDate(payload: unknown): boolean {
@@ -614,6 +729,7 @@ async function refused(ctx: Ctx, what: string, url: string, key: ReleaseKey, ans
 async function readPublicPage(ctx: Ctx, what: string, url: string, key: ReleaseKey): Promise<BandcampDocument | 'none' | 'refused'> {
   const answer = await ctx.session.fetchReleasePage(url, key, { signal: ctx.signal, putRaw: (doc) => ctx.sink.putRaw(doc) });
   if (answer.kind === 'aborted') return 'refused';
+  await booked(ctx, 'release_page', answer);
   if (answer.kind !== 'ok') {
     await refused(ctx, what, url, key, answer);
     return 'refused';
@@ -629,8 +745,8 @@ async function readPublicPage(ctx: Ctx, what: string, url: string, key: ReleaseK
 }
 
 /** A page due this pass, addressed by the source's URL or Track path. */
-type DuePage = { readonly what: string; readonly url: string; readonly key: ReleaseKey };
-type ReleasePageQueues = [DuePage[], DuePage[], DuePage[]];
+type DuePage = { readonly what: 'release page' | 'track page' | 'reminder check'; readonly url: string; readonly key: ReleaseKey };
+type ReleasePageQueues = [DuePage[], DuePage[], DuePage[], DuePage[]];
 
 function release(due: DueRelease): DuePage {
   return { what: 'release page', url: due.url, key: { itemType: due.itemType, itemId: due.itemId } };
@@ -645,26 +761,29 @@ function tracks(owed: readonly OwedTrackPage[]): DuePage[] {
 }
 
 /** The same due queues govern the walk's reserved time and the bounded enrichment pass. */
-async function releasePageQueues(ctx: Ctx, quota: number): Promise<ReleasePageQueues> {
-  const undated = await ctx.sink.readUndatedReleases(ctx.now(), quota);
-  const owed = await ctx.sink.readOwedTrackPages(ctx.now(), quota);
-  const upcoming = await ctx.sink.readUpcomingDue(ctx.now(), quota);
-  return [undated.map(release), tracks(owed), upcoming.map(release)];
+async function releasePageQueues(ctx: Ctx, quota: number, keys?: readonly ReleaseKey[]): Promise<ReleasePageQueues> {
+  if (backedOff(await ctx.sink.readBackoff('release_page'), ctx.now())) return [[], [], [], []];
+  const undated = await ctx.sink.readUndatedReleases(ctx.now(), quota, keys);
+  const owed = await ctx.sink.readOwedTrackPages(ctx.now(), quota, undefined, keys);
+  const upcoming = await ctx.sink.readUpcomingDue(ctx.now(), quota, undefined, keys);
+  // A pull during history only dates the recent feed. The resumed queue handles reminders.
+  const checks = keys ? [] : await ctx.sink.readReminderChecks(ctx.now());
+  return [undated.map(release), tracks(owed), upcoming.map(release), checks.map((due) => ({ ...release(due), what: 'reminder check' }))];
 }
 
 /**
- * Up to `quota` public pages, rotating undated Releases, owed Drop Tracks and Upcoming Releases. Each page
+ * Up to `quota` public pages, rotating reminder checks, undated Releases, owed Drop Tracks and Upcoming Releases. Each page
  * lands and folds before newly owed Tracks or its due parent album enter their queues, so dependent work shares the
  * allowance without crowding out planned pages. The store's attempt book gates every dependency too. A page left by
  * quota or budget stays due next pass; one refused request ends the pass (ADR-0001).
  */
-async function runReleasePages(ctx: Ctx, quota: number): Promise<void> {
+async function runReleasePages(ctx: Ctx, quota: number, keys?: readonly ReleaseKey[]): Promise<void> {
   const { sink } = ctx;
-  const queues = await releasePageQueues(ctx, quota);
+  const queues = await releasePageQueues(ctx, quota, keys);
   if (queues.every((queue) => queue.length === 0)) return;
   await sink.patchGatherState({ phase: 'dating' });
   let asked = 0;
-  let next = 0;
+  let next = queues.length - 1;
   const requested = new Set<string>();
   const keyOf = (key: ReleaseKey): string => `${key.itemType}:${key.itemId}`;
   const enqueue = (queue: DuePage[], page: DuePage, first = false): void => {
@@ -693,6 +812,12 @@ async function runReleasePages(ctx: Ctx, quota: number): Promise<void> {
       }
     }
     if (page === undefined) break;
+    if (page.what === 'reminder check') {
+      const [current] = await sink.readReminderChecks(ctx.now(), page.key);
+      if (!current) continue;
+      page = { ...release(current), what: 'reminder check' };
+    }
+    if (outOfBudget(ctx)) break;
     // A response can add a parent or its tracks to the remaining work.
     const queued = new Set(queues.flat().map((entry) => keyOf(entry.key)).filter((key) => !requested.has(key)));
     queued.add(keyOf(page.key));

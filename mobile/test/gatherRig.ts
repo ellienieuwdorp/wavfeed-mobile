@@ -56,6 +56,7 @@ export function feedAnswer(page: Story[], fetchedAt: string, entryAt = purchaseA
 }
 
 export const session: GatherSession = {
+  fetchCollectionPage: async () => ({ kind: 'ok', value: { purchases: {}, next: null } }),
   async probeIdentity() {
     rig.probes += 1;
     return rig.probe;

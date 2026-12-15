@@ -38,13 +38,17 @@ export function itemKey(row: { readonly itemType: string; readonly itemId: numbe
 
 export function groupByItem(rows: readonly FeedStoryRow[]): ReadonlyMap<string, readonly FeedStoryRow[]> {
   const groups = new Map<string, FeedStoryRow[]>();
+  addStories(groups, rows);
+  return groups;
+}
+
+export function addStories(groups: Map<string, FeedStoryRow[]>, rows: readonly FeedStoryRow[]) {
   for (const row of rows) {
     const key = itemKey(row);
     const existing = groups.get(key);
     if (existing === undefined) groups.set(key, [row]);
     else existing.push(row);
   }
-  return groups;
 }
 
 export function byStoryDateDesc(a: FeedStoryRow, b: FeedStoryRow): number {
@@ -261,7 +265,7 @@ export function elementSortKey(element: FeedElement, sort: FeedSort): ElementSor
 }
 
 /** Every sort date is `toISOString` output, whose code unit order is its collation order, so only a tie pays for `localeCompare`. */
-function compareSortKeys(a: ElementSortKey, b: ElementSortKey): number {
+export function compareSortKeys(a: ElementSortKey, b: ElementSortKey): number {
   if (a.sortDate !== b.sortDate) return a.sortDate < b.sortDate ? 1 : -1;
   return a.tiebreak.localeCompare(b.tiebreak);
 }

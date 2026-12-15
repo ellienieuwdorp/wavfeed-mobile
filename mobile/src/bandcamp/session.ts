@@ -1,10 +1,9 @@
 /**
- * Every request the phone makes to Bandcamp. A credentialed call is a plain `fetch` with `credentials: 'include'` and no
- * `Cookie` header, so the jar the sign-in WebView shares attaches the session and nothing here can read it
- * (ADR-0018); public calls pass `credentials: 'omit'`. One request on the wire at a time, and a request waits 500 to
- * 1000 ms after the last one ended (ADR-0001), except a press: a request a Fan's own tap asks for now, which goes ahead
- * of every waiting request without the gap. A request whose signal aborts before it goes out is never sent, and one on
- * the wire is aborted through `fetch`. Nothing throws or logs: a failure leaves as an answer kind and a status (ADR-0003).
+ * The sign-in WebView shares the jar used by `credentials: 'include'`. No call reads a Cookie header. Public calls
+ * omit credentials (ADR-0018). One request goes out at a time. Presses jump the queue and skip the 500 to 1000 ms
+ * gap. Follow-ups to a heart press keep the gap and precede the gather (ADR-0001, ADR-0016). Aborting withdraws a
+ * waiting request or cuts it through `fetch`. Network failures return an answer kind and status without logging
+ * (ADR-0003).
  */
 import {
   BAND_DETAILS_ENDPOINT,
@@ -20,8 +19,9 @@ import {
 import { Platform } from 'react-native';
 
 import { catalogBandId, catalogLink } from '../domain/catalogAddress';
-import { utf8Bytes } from '../domain/hash';
 import { followBatch, parseFollowingBands } from '../domain/parseFollowingBands';
+import { collectionPage, type CollectionPage } from './collection';
+import { parseWishlistItems } from '../domain/parseWishlistItems';
 import { asCount, asRecord } from '../domain/wire';
 import { SAMPLE_MODE } from '../dev/sampleMode';
 import { retryAfterMs } from '../lib/retryAfter';
@@ -56,6 +56,7 @@ import {
   type BandcampDocument,
   COLLECT_ITEM_ENDPOINT,
   COLLECT_ITEM_PATH,
+  COLLECTION_ITEMS_PATH,
   COLLECTION_SUMMARY_PATH,
   CRUMBS_PAGE_ENDPOINT,
   DEFAULT_BANDCAMP_BASE_URL,
@@ -138,8 +139,12 @@ export type ReleasePage =
 /** Its signal aborted before the answer arrived: never sent, or cut on the wire. */
 export type Aborted = { readonly kind: 'aborted' };
 
-/** `press` goes ahead of every waiting request without the gap; `signal` withdraws the request. */
-export type SendRequest = { readonly press?: boolean; readonly signal?: AbortSignal };
+/** One heart press spans any Release lookup, a crumb page and the write, including retries (ADR-0016). */
+export type WishlistPress = { started: boolean };
+type SendRequest = {
+  readonly press?: boolean | WishlistPress;
+  readonly signal?: AbortSignal;
+};
 type PageRequest = SendRequest & { readonly putRaw?: (document: BandcampDocument) => Promise<unknown> };
 type Address = string | Exclude<ReleasePage, { kind: 'page' }>;
 
@@ -175,7 +180,7 @@ type SendSpec = {
 type Ticket = {
   readonly url: string;
   readonly spec: SendSpec;
-  readonly press: boolean;
+  readonly priority: 'press' | 'continuation' | 'ordinary';
   readonly signal: AbortSignal | undefined;
   readonly settle: (sent: Wire | null | 'aborted') => void;
   readonly withdraw: () => void;
@@ -212,7 +217,7 @@ function crumbPageOf(item: WishlistItem): string {
 function extractFollowingBands(html: string): Record<string, unknown> | null {
   const blob = asRecord(readJsonAttribute(html, 'blob', 'pagedata'));
   if (blob === undefined) return null;
-  const sequence = asRecord(blob.following_bands);
+  const sequence = asRecord(blob.following_bands_data) ?? asRecord(blob.following_bands);
   const cache = asRecord(asRecord(blob.item_cache)?.following_bands);
   if (sequence === undefined && cache === undefined) return null;
   return {
@@ -240,54 +245,63 @@ export class BandcampSession {
     this.baseOrigin = originOf(this.baseUrl) ?? DEFAULT_BANDCAMP_BASE_URL;
   }
 
-  private send(url: string, spec: SendSpec): Promise<Wire | null>;
-  private send(url: string, spec: SendSpec, request: SendRequest): Promise<Wire | null | 'aborted'>;
-  private send(url: string, spec: SendSpec, request: SendRequest = {}): Promise<Wire | null | 'aborted'> {
-    const { signal } = request;
+  private send(url: string, spec: SendSpec, { signal, press }: SendRequest): Promise<Wire | null | 'aborted'> {
     if (signal?.aborted === true) return Promise.resolve('aborted');
+    // Only the first send of a heart press skips the gap. Later steps still precede the gather.
+    const continuation = typeof press === 'object' && press.started;
+    if (typeof press === 'object') press.started = true;
     return new Promise((resolve) => {
       const ticket: Ticket = {
         url,
         spec,
-        press: request.press === true,
+        priority: continuation ? 'continuation' : press ? 'press' : 'ordinary',
         signal,
         settle: resolve,
         withdraw: () => {
-          const at = this.waiting.indexOf(ticket);
-          if (at === -1) return;
-          this.waiting.splice(at, 1);
+          this.remove(ticket);
           resolve('aborted');
           this.wake?.();
         },
       };
       signal?.addEventListener('abort', ticket.withdraw);
       this.waiting.push(ticket);
-      if (ticket.press) this.wake?.();
+      if (ticket.priority === 'press') this.wake?.();
       if (!this.pumping) void this.pump();
     });
   }
 
-  /** A gather's request: withdrawn, it reads as one nobody answered. */
-  private async ask(url: string, spec: SendSpec, signal: AbortSignal | undefined): Promise<Wire | null> {
-    const wire = await this.send(url, spec, { signal });
+  /** Outside playback, a withdrawn request reads as one nobody answered. */
+  private async ask(url: string, spec: SendSpec, request: SendRequest): Promise<Wire | null> {
+    const wire = await this.send(url, spec, request);
     return wire === 'aborted' ? null : wire;
+  }
+
+  private next(): Ticket | undefined {
+    return this.waiting.find((waiting) => waiting.priority === 'press')
+      ?? this.waiting.find((waiting) => waiting.priority === 'continuation')
+      ?? this.waiting[0];
+  }
+
+  private remove(ticket: Ticket): void {
+    const index = this.waiting.indexOf(ticket);
+    if (index >= 0) this.waiting.splice(index, 1);
+    ticket.signal?.removeEventListener('abort', ticket.withdraw);
   }
 
   private async pump(): Promise<void> {
     this.pumping = true;
     try {
       for (;;) {
-        const ticket = this.waiting.find((waiting) => waiting.press) ?? this.waiting[0];
+        const ticket = this.next();
         if (ticket === undefined) return;
         // Never further off than a gap, or a clock set back would hold every request until it caught up.
         this.readyAt = Math.min(this.readyAt, Date.now() + PACING_MAX_MS);
         const wait = this.readyAt - Date.now();
-        if (!ticket.press && wait > 0) {
+        if (ticket.priority !== 'press' && wait > 0) {
           await this.nap(wait);
           continue;
         }
-        this.waiting.splice(this.waiting.indexOf(ticket), 1);
-        ticket.signal?.removeEventListener('abort', ticket.withdraw);
+        this.remove(ticket);
         ticket.settle(await this.sendNow(ticket.url, ticket.spec, ticket.signal));
       }
     } finally {
@@ -341,11 +355,11 @@ export class BandcampSession {
     }
   }
 
-  async probeIdentity(signal?: AbortSignal): Promise<BandcampAnswer<Identity>> {
+  async probeIdentity(request: SendRequest = {}): Promise<BandcampAnswer<Identity>> {
     const wire = await this.ask(`${this.baseUrl}${COLLECTION_SUMMARY_PATH}`, {
       headers: { Accept: JSON_ACCEPT },
       credentials: 'include',
-    }, signal);
+    }, request);
     return readProbe(wire);
   }
 
@@ -356,10 +370,10 @@ export class BandcampSession {
   async pokeFeedPage(username: string, signal?: AbortSignal): Promise<BandcampAnswer<BandcampDocument>> {
     const url = `${this.baseUrl}/${encodeURIComponent(username)}/feed`;
     const fetchedAt = nowIso();
-    const wire = await this.ask(url, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, signal);
+    const wire = await this.ask(url, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, { signal });
     if (wire === null) return { kind: 'unreachable' };
     if (!wire.ok) return errorOf(wire);
-    const payload: FeedPageEnvelope = { url, status: wire.status, bytes: utf8Bytes(wire.text).length };
+    const payload: FeedPageEnvelope = { url, status: wire.status, bytes: new TextEncoder().encode(wire.text).byteLength };
     return { kind: 'ok', value: { endpoint: FEED_PAGE_ENDPOINT, payload, fetchedAt } };
   }
 
@@ -373,7 +387,7 @@ export class BandcampSession {
       headers: { Accept: JSON_ACCEPT, 'Content-Type': FORM_CONTENT_TYPE },
       body: formBody({ fan_id: String(fanId), older_than: String(Math.floor(olderThan)) }),
       credentials: 'include',
-    }, signal);
+    }, { signal });
     if (wire === null) return { kind: 'unreachable' };
     if (!wire.ok) return errorOf(wire);
     // Not JSON reads as signed out, as a dead session's 400 reads as an error; the turn asks the probe.
@@ -399,11 +413,12 @@ export class BandcampSession {
     username: string,
     onDocument: OnDocument,
     signal?: AbortSignal,
+    canContinue?: () => boolean,
   ): Promise<BandcampAnswer<ListWalk>> {
     const snapshotStartedAt = nowIso();
     const pageUrl = `${this.baseUrl}/${encodeURIComponent(username)}/following/artists_and_labels`;
     const fetchedAt = nowIso();
-    const first = await this.ask(pageUrl, { headers: { Accept: HTML_ACCEPT }, credentials: 'omit' }, signal);
+    const first = await this.ask(pageUrl, { headers: { Accept: HTML_ACCEPT }, credentials: 'omit' }, { signal });
     if (first === null) return { kind: 'unreachable' };
     if (!first.ok) return { kind: 'error', status: first.status };
     const followingBands = extractFollowingBands(first.text);
@@ -426,6 +441,7 @@ export class BandcampSession {
     let pages = 1;
 
     for (let page = 2; page <= FOLLOWING_BANDS_MAX_PAGES && !complete && token !== null; page += 1) {
+      if (canContinue && !canContinue()) break;
       const request = { fan_id: fanId, older_than_token: token, count: FOLLOWING_BANDS_PAGE_SIZE };
       const pageFetchedAt = nowIso();
       const wire = await this.ask(`${this.baseUrl}${FOLLOWING_BANDS_PATH}`, {
@@ -433,7 +449,7 @@ export class BandcampSession {
         headers: { Accept: JSON_ACCEPT, 'Content-Type': JSON_CONTENT_TYPE },
         body: JSON.stringify(request),
         credentials: 'omit',
-      }, signal);
+      }, { signal });
       if (wire === null) return { kind: 'unreachable' };
       if (!wire.ok) return { kind: 'error', status: wire.status };
       const body = asRecord(parseJson(wire.text));
@@ -457,7 +473,21 @@ export class BandcampSession {
     return { kind: 'ok', value: { pages, seen: ids.size, complete } };
   }
 
-  async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal): Promise<BandcampAnswer<ListWalk>> {
+  async fetchCollectionPage(fanId: number, cursor: string | null, signal?: AbortSignal): Promise<BandcampAnswer<CollectionPage>> {
+    const token = cursor ?? `${Math.floor(Date.now() / 1000)}::a::`;
+    const wire = await this.ask(`${this.baseUrl}${COLLECTION_ITEMS_PATH}`, {
+      method: 'POST',
+      headers: { Accept: JSON_ACCEPT, 'Content-Type': JSON_CONTENT_TYPE },
+      body: JSON.stringify({ fan_id: fanId, older_than_token: token, count: 250 }),
+      credentials: 'include',
+    }, { signal });
+    if (!wire) return { kind: 'unreachable' };
+    if (!wire.ok) return errorOf(wire);
+    const page = collectionPage(fanId, token, parseJson(wire.text));
+    return page ? { kind: 'ok', value: page } : errorOf(wire);
+  }
+
+  async fetchWishlistItems(fanId: number, onDocument: OnDocument, signal?: AbortSignal, canContinue?: () => boolean): Promise<BandcampAnswer<ListWalk>> {
     const startedAt = new Date();
     const snapshotStartedAt = startedAt.toISOString();
     const url = `${this.baseUrl}${WISHLIST_ITEMS_PATH}`;
@@ -466,6 +496,7 @@ export class BandcampSession {
     let pages = 0;
 
     for (let page = 0; page < WISHLIST_ITEMS_MAX_PAGES; page += 1) {
+      if (page > 0 && canContinue && !canContinue()) break;
       const request = { fan_id: fanId, older_than_token: token, count: WISHLIST_ITEMS_PAGE_SIZE };
       const fetchedAt = nowIso();
       const wire = await this.ask(url, {
@@ -473,7 +504,7 @@ export class BandcampSession {
         headers: { Accept: JSON_ACCEPT, 'Content-Type': JSON_CONTENT_TYPE },
         body: JSON.stringify(request),
         credentials: 'include',
-      }, signal);
+      }, { signal });
       if (wire === null) return { kind: 'unreachable' };
       if (refusedOrDown(wire.status)) return { kind: 'error', status: wire.status };
       const body = asRecord(parseJson(wire.text));
@@ -481,16 +512,14 @@ export class BandcampSession {
       if (looksSignedOut(body, wire.text)) return { kind: 'logged_out' };
       if (body === undefined || !Array.isArray(body.items)) return { kind: 'error', status: wire.status };
 
-      await onDocument({
-        endpoint: WISHLIST_ITEMS_ENDPOINT,
-        payload: {
-          url, snapshot_started_at: snapshotStartedAt, request, response: body,
-          snapshotPage: { number: page + 1, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
-        },
-        fetchedAt,
-      });
+      const payload = {
+        url, snapshot_started_at: snapshotStartedAt, request, response: body,
+        snapshotPage: { number: page + 1, inputToken: token, nextToken: body.more_available === false ? null : body.last_token ?? null },
+      };
+      await onDocument({ endpoint: WISHLIST_ITEMS_ENDPOINT, payload, fetchedAt });
       pages += 1;
       seen += body.items.length;
+      if (parseWishlistItems(payload).skipped.unparsable > 0) break;
       // An empty page with more_available is not the end: gifts are filtered server-side.
       if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: body.more_available === false } };
       const next = typeof body.last_token === 'string' ? body.last_token : null;
@@ -505,7 +534,7 @@ export class BandcampSession {
     const wire = await this.ask(`${this.baseUrl}${BAND_DETAILS_PATH}?band_id=${bandId}`, {
       headers: { Accept: JSON_ACCEPT },
       credentials: 'omit',
-    }, signal);
+    }, { signal });
     if (wire === null) return { kind: 'unreachable' };
     if (GONE_STATUSES.includes(wire.status)) return { kind: 'ok', value: { kind: 'gone', status: wire.status } };
     if (!wire.ok) return errorOf(wire);
@@ -558,7 +587,7 @@ export class BandcampSession {
       return { kind: 'ok', value: { kind: 'refused' } };
     }
     if (GONE_STATUSES.includes(wire.status)) return { kind: 'ok', value: { kind: 'gone', status: wire.status } };
-    if (!wire.ok) return { kind: 'error', status: wire.status };
+    if (!wire.ok) return errorOf(wire);
 
     const tralbum = readJsonAttribute(wire.text, 'tralbum');
     if (tralbum === undefined || tralbum === null) return { kind: 'ok', value: { kind: 'unparsable' } };
@@ -585,17 +614,17 @@ export class BandcampSession {
   async signOut(): Promise<'ok' | 'unreachable'> {
     this.crumbs.clear();
     if (SAMPLE_MODE) return 'ok';
-    const wire = await this.send(`${this.baseUrl}${LOGOUT_PATH}`, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' });
+    const wire = await this.ask(`${this.baseUrl}${LOGOUT_PATH}`, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, { press: true });
     const answered = wire !== null && (wire.ok || (wire.status >= 300 && wire.status < 400));
     return answered ? 'ok' : 'unreachable';
   }
 
-  collectItem(item: WishlistItem): Promise<WishlistWriteOutcome> {
-    return this.writeWishlist('add', item);
+  collectItem(item: WishlistItem, press: WishlistPress = { started: false }): Promise<WishlistWriteOutcome> {
+    return this.writeWishlist('add', item, press);
   }
 
-  uncollectItem(item: WishlistItem): Promise<WishlistWriteOutcome> {
-    return this.writeWishlist('remove', item);
+  uncollectItem(item: WishlistItem, press: WishlistPress = { started: false }): Promise<WishlistWriteOutcome> {
+    return this.writeWishlist('remove', item, press);
   }
 
   /**
@@ -603,10 +632,10 @@ export class BandcampSession {
    * read and the page itself is dropped. The target guard runs before and after redirects, as for `fetchReleasePage`;
    * a custom domain passes it but gets no Bandcamp cookie from the jar, so the host it was served from is kept too.
    */
-  private async readCrumbPage(url: string): Promise<CrumbPage> {
+  private async readCrumbPage(url: string, press: WishlistPress): Promise<CrumbPage> {
     if (!isFetchableTarget(url, this.baseOrigin)) return { kind: 'refused' };
     const fetchedAt = nowIso();
-    const wire = await this.send(url, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' });
+    const wire = await this.ask(url, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, { press });
     if (wire === null) return { kind: 'unreachable' };
     if (wire.url !== '' && !isFetchableTarget(wire.url, this.baseOrigin)) return { kind: 'refused' };
     const crumbs = wire.ok ? (readPageCrumbs(wire.text) ?? null) : null;
@@ -639,7 +668,7 @@ export class BandcampSession {
    * `MAX_CRUMB_REPLAYS` times; a page with no crumb goes to the probe, so signed out reads as signed out. Every crumb
    * the press sees is cut out of what it returns.
    */
-  private async writeWishlist(action: WishlistWriteKind, item: WishlistItem): Promise<WishlistWriteOutcome> {
+  private async writeWishlist(action: WishlistWriteKind, item: WishlistItem, press: WishlistPress): Promise<WishlistWriteOutcome> {
     // The rig answers the two writes itself, with no request (dev/sampleWishlist.ts); the literal `__DEV__` folds the
     // branch and its require out of a release bundle (review ARCH-5).
     if (__DEV__ && SAMPLE_MODE) {
@@ -693,7 +722,7 @@ export class BandcampSession {
     // The path's crumb off the page into memory, or the outcome that ends the press without one.
     const readPage = async (): Promise<string | WishlistWriteOutcome> => {
       pages += 1;
-      const page = await this.readCrumbPage(crumbPageOf(item));
+      const page = await this.readCrumbPage(crumbPageOf(item), press);
       if (page.kind === 'unreachable') return unreachable('page_no_answer', 'the release page did not come back');
       if (page.kind === 'refused') return rejected('page_refused', 'the release page is not an address to fetch');
       documents.push(page.document);
@@ -705,7 +734,7 @@ export class BandcampSession {
       const fresh = this.crumbs.get(key);
       if (fresh !== undefined) return fresh;
       const end = !page.onBandcamp ? 'page_off_bandcamp' : page.crumbs === null ? 'no_crumb_map' : 'no_page_crumb';
-      return await this.classifyByProbe(documents, seen(end), `the release page carried no ${key} crumb`);
+      return await this.classifyByProbe(press, documents, seen(end), `the release page carried no ${key} crumb`);
     };
 
     if (crumb === null) {
@@ -717,12 +746,12 @@ export class BandcampSession {
     for (let attempt = 0; attempt <= MAX_CRUMB_REPLAYS; attempt += 1) {
       const fetchedAt = nowIso();
       seenCrumbs.add(crumb);
-      const wire = await this.send(url, {
+      const wire = await this.ask(url, {
         method: 'POST',
         headers,
         body: wishlistRequestBody(item, crumb),
         credentials: 'include',
-      });
+      }, { press });
       if (wire === null) return unreachable('no_answer', 'the request did not come back');
       const parsed = parseJson(wire.text);
       const body = asRecord(parsed);
@@ -760,7 +789,7 @@ export class BandcampSession {
       if (wire.status >= 500 || wire.status === 429) return unreachable('server_status', `HTTP ${wire.status}`);
       if (body === undefined || wire.status === 401) {
         return await this.classifyByProbe(
-          documents,
+          press, documents,
           seen(body === undefined ? 'not_json' : 'http_401'),
           `HTTP ${wire.status}, non-JSON body`,
         );
@@ -780,11 +809,12 @@ export class BandcampSession {
 
   /** A login page, a bare 401 or a page with no crumb could mean signed out or Bandcamp being strange; the probe decides. */
   private async classifyByProbe(
+    press: WishlistPress,
     documents: readonly BandcampDocument[],
     wire: WishlistWire,
     signedInDetail: string,
   ): Promise<WishlistWriteOutcome> {
-    const probe = await this.probeIdentity();
+    const probe = await this.probeIdentity({ press });
     if (probe.kind === 'logged_out') {
       const detail = 'Bandcamp is not signed in on this device';
       return { ok: false, failure: 'logged_out', detail, reason: null, wire, documents };

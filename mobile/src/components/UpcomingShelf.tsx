@@ -9,7 +9,7 @@
  * more" pushes the full list.
  */
 import { useNavigation } from 'expo-router';
-import { memo } from 'react';
+import { memo, useMemo } from 'react';
 import { FlatList, Platform, View } from 'react-native';
 
 import { copy, creditText, tracksOutPhrase, tracksOutBadge } from '@/copy';
@@ -25,6 +25,7 @@ import { PlayArt } from './PlayArt';
 import { creditOf, type RowRelease } from './playable';
 import { ROW_LIST } from './ReleaseRow';
 import { heardParts } from './rowActions';
+import { keyedRows, sameRow } from './rowData';
 import { RowMenu } from './RowMenu';
 import { Type } from './Type';
 
@@ -99,26 +100,26 @@ const Card = memo(function Card({ card }: { card: ShelfCard }) {
 }, (a, b) => sameCard(a.card, b.card));
 
 function sameCard(a: ShelfCard, b: ShelfCard): boolean {
-  return a.release === b.release && a.day === b.day && a.out === b.out && a.tracksOut === b.tracksOut && a.numTracks === b.numTracks && a.buyers === b.buyers;
+  return a === b || sameRow(
+    { release: a.release, day: a.day, heardDay: a.out, tracksOut: a.tracksOut, numTracks: a.numTracks, buyers: a.buyers, rule: false },
+    { release: b.release, day: b.day, heardDay: b.out, tracksOut: b.tracksOut, numTracks: b.numTracks, buyers: b.buyers, rule: false },
+  );
 }
 
-const keyOf = (card: ShelfCard) => card.key;
-const renderCard = ({ item }: { item: ShelfCard }) => <Card card={item} />;
 const Gap = () => <View style={{ width: GAP }} />;
 
-export function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
+export const UpcomingShelf = memo(function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
   const { type } = useTokens();
+  const list = useMemo(() => keyedRows(cards, ({ item }) => <Card card={item} />), [cards]);
   // The tab's own stack: the app's router would push a second set of tabs over an open Filters sheet.
   const navigation = useNavigation<{ navigate: (screen: 'upcoming') => void }>();
   return (
     <View style={{ paddingTop: ios ? 0 : 8, paddingBottom: UNDER_SHELF }}>
       <ModuleHead title={copy.upcoming.title} more={() => navigation.navigate('upcoming')} />
-      <CaptionLevel tiles={cards.map(keyOf)}>
+      <CaptionLevel tiles={list.data}>
         <FlatList
           horizontal
-          data={cards}
-          keyExtractor={keyOf}
-          renderItem={renderCard}
+          {...list}
           ItemSeparatorComponent={Gap}
           CellRendererComponent={FilterEaseCardCell}
           {...ROW_LIST}
@@ -129,4 +130,4 @@ export function UpcomingShelf({ cards }: { cards: readonly ShelfCard[] }) {
       </CaptionLevel>
     </View>
   );
-}
+});

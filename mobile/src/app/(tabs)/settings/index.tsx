@@ -4,9 +4,10 @@
  */
 import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, RefreshControl, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
 import { useAppBar } from '@/components/AppBar';
@@ -23,10 +24,11 @@ import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { reconcile } from '@/notifications/runtime';
+import { NotificationEntry } from '@/notifications/ui/Entry';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { turnRunning } from '@/state/gather';
 import { patchGather, readStoredIdentity } from '@/state/gatherSink';
-import { useRefresh } from '@/state/refresh';
 import { standingOf } from '@/state/standing';
 import { countRawDocuments } from '@/store/rawDocuments';
 import { readOverview } from '@/store/queries';
@@ -89,17 +91,17 @@ function heldLine(held: Held | null, lastError: string | null): string {
 export default function Settings() {
   const { c } = useTokens();
   const app = useAppState();
-  const facts = useLiveQuery<Held>(async (db) => {
+  const focused = useIsFocused();
+  const facts = useLiveQuery<Held | null>(async (db) => {
+    if (!__DEV__ || !focused) return null;
     const o = await readOverview(db);
     return { documents: await countRawDocuments(db), stories: o.storyCount, releases: o.releaseCount, follows: o.followCount };
-  });
+  }, Number(focused));
   const { gather } = app;
   const now = useNow();
   const clearance = useDockClearance();
-  const appBar = useAppBar();
   const scheme = useAppearanceChoice();
   const [signingOut, setSigningOut] = useState(false);
-  const refresh = useRefresh('settings');
   const identity = useLiveQuery(readStoredIdentity) ?? null;
   const connect = () => router.push(connectHref('settings'));
   const usage = useSharing();
@@ -147,7 +149,10 @@ export default function Settings() {
   const finishSignOut = async () => {
     const result = await app.session.signOut();
     usage.track({ name: 'signed_out', props: { result } });
-    if (result === 'ok') await patchGather(app, { pausedReason: 'not_connected' });
+    if (result === 'ok') {
+      await patchGather(app, { pausedReason: 'not_connected' });
+      await reconcile(app.db);
+    }
     setSignOutUnreachable(result === 'unreachable');
     setSigningOut(false);
   };
@@ -161,6 +166,7 @@ export default function Settings() {
   // not happen. The row shows a spinner and takes no press while it runs. Bandcamp's art and Fan faces that expo-image
   // keeps on disk go too, so nothing gathered outlives the press (finding PRIV-3, the privacy page).
   const [removing, setRemoving] = useState(false);
+  const appBar = useAppBar();
   const remove = () => {
     setRemoving(true);
     void (async () => {
@@ -254,6 +260,7 @@ export default function Settings() {
       )}
       {ios && !connected ? <Cell title={s.signIn} tone="accent" onPress={connect} /> : null}
       {!ios && connected ? <KeepUpSwitch /> : null}
+      {!ios && connected ? <NotificationEntry /> : null}
     </Group>
   );
   const usageGroup = canShare ? (
@@ -318,10 +325,9 @@ export default function Settings() {
     </>
   );
 
-  return (
-    <ScrollView
+  return appBar.wrap(
+    <Animated.ScrollView
       {...appBar.scroll}
-      refreshControl={refresh.enabled && !signingOut && !removing ? <RefreshControl {...refresh} /> : undefined}
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: 40 + clearance }}
     >
@@ -331,6 +337,7 @@ export default function Settings() {
       {account}
       <GroupFoot text={custody} />
       {ios && connected ? <KeepUpSwitch /> : null}
+      {ios && connected ? <Group gapAbove><NotificationEntry /></Group> : null}
       <GroupHead label={s.appearanceHead} />
       <Group>
         {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
@@ -342,6 +349,6 @@ export default function Settings() {
       {usageGroup}
       <GroupHead label={s.aboutHead} />
       {ios ? iosActions : androidActions}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }

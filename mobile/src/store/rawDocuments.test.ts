@@ -1,6 +1,7 @@
 /// <reference types="node" />
 /** Catalog observations preserve reversions and replay without duplicating immutable bodies. */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import { bandDetailsPayload, discographyItem, feedPayload, ITEM_ID, nrEntry, releasePagePayload } from '../../test/fixtures';
@@ -14,6 +15,25 @@ const CHANGED = '2026-10-11T12:00:00.000Z';
 const RESTORED = '2026-10-12T12:00:00.000Z';
 const A = '2026-10-13T00:00:00.000Z';
 const B = '2026-11-13T00:00:00.000Z';
+
+test('concurrent bodies keep arrival order and the existing SHA-256 keys over UTF-8 JSON', async (t) => {
+  const db = await testDb(t);
+  const texts = [
+    '',
+    'abc',
+    ...[53, 54, 61, 62, 63, 117, 118, 1000].map((n) => 'x'.repeat(n)),
+    'Café Tacvba, Björk, Sigur Rós',
+    'emoji 🎧, CJK 音楽 and the last code point \u{10ffff}',
+    'a lone surrogate \ud800 and a stray low \udc00',
+  ];
+  const write = (payload: string) => insertRawDocument(db, { endpoint: FEED_UPDATES_ENDPOINT, payload, fetchedAt: FIRST });
+  const bodies = ['音楽'.repeat(60_000), ...texts];
+  await Promise.all(bodies.map(write));
+  const rows = await db.getAllAsync<{ content_hash: string }>('select content_hash from raw_documents order by id');
+  assert.deepEqual(rows.map((row) => row.content_hash), bodies.map((text) =>
+    createHash('sha256').update(JSON.stringify(text), 'utf8').digest('hex')));
+  for (const body of bodies) assert.equal((await write(body)).deduped, true);
+});
 
 for (const endpoint of [BAND_DETAILS_ENDPOINT, RELEASE_PAGE_ENDPOINT]) {
   test(`${endpoint}: returning to an earlier date is a new observation and survives replay`, async (t) => {

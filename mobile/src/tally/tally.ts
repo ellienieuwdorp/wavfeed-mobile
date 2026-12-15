@@ -60,6 +60,8 @@ const SCREEN_PATHS: Readonly<Record<string, Screen>> = {
   '/bought-by': 'bought_by',
   // The ask shows only while sharing is off and holds the same switch as the Settings group, so it counts as settings.
   '/usage': 'settings',
+  '/notifications': 'settings',
+  '/notifications/pages': 'settings',
   // New releases' Filters sheet belongs to New releases and is not counted.
   '/filters': 'releases',
 };

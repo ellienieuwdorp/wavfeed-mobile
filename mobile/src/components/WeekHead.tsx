@@ -1,6 +1,6 @@
 /** Week headings stick beneath the compact tab title or the native bar of a pushed screen. The first band's
- * colour extends into the bar as the two meet. A pushed list that opens on a band has the fill from the start. */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+ * colour extends into a pushed glass bar as the two meet. A pushed list that opens on a band has the fill from the start. */
+import { createContext, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type Ref } from 'react';
 import { Animated, Platform, View, type LayoutChangeEvent } from 'react-native';
 // @ts-expect-error: React Native ships ScrollView's own sticky header with no types at its path.
 import ScrollViewStickyHeader from 'react-native/Libraries/Components/ScrollView/ScrollViewStickyHeader';
@@ -8,7 +8,6 @@ import { useNavigation } from 'expo-router';
 import type { NativeStackNavigationOptions } from 'expo-router/native-stack';
 import { SafeAreaListener } from 'react-native-safe-area-context';
 
-import { useAppBarFill } from '@/components/AppBar';
 import { glassBar, useBarCover } from '@/components/TabStack';
 import { sep } from '@/copy';
 import { setOnChange, sharedBy } from '@/lib/sharedValues';
@@ -19,6 +18,7 @@ import { Type } from './Type';
 const ios = Platform.OS === 'ios';
 /** 1 + 10 + 14 + 10 + 1: the band is 36 high at the default text size, its rules included; larger text grows it. */
 const BAND_PAD = 10;
+const TAB_PAD = 8;
 const LINE = 14;
 /** A stuck band stops this far under the bar's edge, so its top rule sits under the filled bar and leaves no seam. */
 const TUCK = 1;
@@ -39,31 +39,48 @@ const NO_BAND = 1e6;
 /** Taller than any bar and the furthest pull under it; the fill is this high and slid up so its bottom edge meets the bar's. */
 const FILL_SPAN = 600;
 
+const WeekOpacity = createContext<Animated.AnimatedInterpolation<number> | null>(null);
+
 /** `opens`: the list's first item, whose colour runs on up under the glass bar, at rest and through a pull. */
-export function WeekHead({ week, range, opens = false }: { week: string; range?: string; opens?: boolean }) {
+export function WeekHead({ week, range, opens = false, pushed = false }: { week: string; range?: string; opens?: boolean; pushed?: boolean }) {
   const { c, type } = useTokens();
+  // Tab headings share the title background. Pushed weeks join the native glass bar.
   const joined = opens && glassBar;
+  const opacity = useContext(WeekOpacity);
   return (
     <View
       accessible
       accessibilityRole="header"
       accessibilityLabel={range ? week + sep + range : week}
-      style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingHorizontal: type.gutter, paddingVertical: BAND_PAD, backgroundColor: c.weekBand, borderTopWidth: 1, borderBottomWidth: 1, borderColor: c.weekBandEdge, borderTopColor: joined ? c.weekBand : c.weekBandEdge }}
+      style={{ backgroundColor: pushed ? c.weekBand : c.bg }}
     >
       {joined ? <View style={{ position: 'absolute', left: 0, right: 0, bottom: '100%', height: FILL_SPAN, backgroundColor: c.weekBand }} /> : null}
-      <Type style={{ fontSize: 11, lineHeight: LINE, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: c.ink, fontVariant: ['tabular-nums'] }}>{week}</Type>
-      {range ? (
-        <>
-          <Type style={{ fontSize: 12, lineHeight: LINE, color: c.sub }}>{sep.trim()}</Type>
-          <Type style={{ fontSize: 12, lineHeight: LINE, color: c.sub, fontVariant: ['tabular-nums'] }}>{range}</Type>
-        </>
-      ) : null}
+      <Animated.View style={{
+        flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, paddingHorizontal: type.gutter,
+        paddingVertical: pushed ? BAND_PAD : TAB_PAD, opacity: opacity ?? 1, borderBottomWidth: 1,
+        borderColor: c.weekBandEdge, borderTopWidth: pushed ? 1 : 0, borderTopColor: joined ? c.weekBand : c.weekBandEdge,
+      }}>
+        <Type style={{ fontSize: 11, lineHeight: LINE, fontWeight: '700', letterSpacing: 1, textTransform: 'uppercase', color: c.ink, fontVariant: ['tabular-nums'] }}>{week}</Type>
+        {range ? (
+          <>
+            <Type style={{ fontSize: 12, lineHeight: LINE, color: c.sub }}>{sep.trim()}</Type>
+            <Type style={{ fontSize: 12, lineHeight: LINE, color: c.sub, fontVariant: ['tabular-nums'] }}>{range}</Type>
+          </>
+        ) : null}
+      </Animated.View>
     </View>
   );
 }
 
 /** What ScrollView hands its sticky header (ScrollView.js): the scroll offset, the header's layout and the next one's. */
-type StickyProps = { scrollAnimatedValue: Animated.Value; onLayout: (event: LayoutChangeEvent) => void; [prop: string]: unknown };
+type StickyHandle = { setNextHeaderY: (y: number) => void };
+type StickyProps<T = Animated.Value> = {
+  ref?: Ref<StickyHandle>;
+  nextHeaderLayoutY?: number;
+  scrollAnimatedValue: T;
+  onLayout: (event: LayoutChangeEvent) => void;
+  [prop: string]: unknown;
+};
 
 /** React Native's header only interpolates the scroll value, so an offset shifted by the cover drives it as well. */
 const Sticky: ComponentType<{ scrollAnimatedValue: Animated.AnimatedAddition; [prop: string]: unknown }> = ScrollViewStickyHeader;
@@ -141,12 +158,46 @@ const solidOn = sharedBy((shifted: Animated.AnimatedAddition, bands: Bands) => {
   return () => shifted.removeListener(id);
 });
 
+// ScrollView reports the next week's position through the sticky ref. The outgoing
+// row keeps its opaque background while its words fade over the first eight points
+// of the collision, before their top edge reaches the title. No scroll listeners.
+function TabWeek({ ref, scrollAnimatedValue, onLayout, ...props }: StickyProps<Animated.AnimatedAddition>) {
+  const sticky = useRef<StickyHandle>(null);
+  const [edge] = useState(() => {
+    const next = new Animated.Value(props.nextHeaderLayoutY ?? NO_BAND);
+    const height = new Animated.Value(0);
+    return {
+      start: Animated.subtract(next, height),
+      move: setOnChange(next, props.nextHeaderLayoutY ?? NO_BAND),
+      measure: setOnChange(height, 0),
+    };
+  });
+  useImperativeHandle(ref, () => ({
+    setNextHeaderY(y) {
+      sticky.current?.setNextHeaderY(y);
+      edge.move(y);
+    },
+  }), [edge]);
+  const opacity = useMemo(() => Animated.subtract(scrollAnimatedValue, edge.start).interpolate({
+    inputRange: [0, TAB_PAD], outputRange: [1, 0], extrapolate: 'clamp',
+  }), [edge, scrollAnimatedValue]);
+  const measure = (event: LayoutChangeEvent) => {
+    edge.measure(event.nativeEvent.layout.height);
+    onLayout(event);
+  };
+  return (
+    <WeekOpacity value={opacity}>
+      <Sticky {...props} ref={sticky} onLayout={measure} scrollAnimatedValue={scrollAnimatedValue} />
+    </WeekOpacity>
+  );
+}
+
 function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: StickyProps & { pushed: boolean; bands: Bands }) {
   const cover = useCover(bands, pushed);
   const { shifted } = useMemo(() => lineOf(bands, scrollAnimatedValue, cover), [bands, scrollAnimatedValue, cover]);
   useEffect(() => bands.show(), [bands, shifted]);
   useEffect(() => (ios ? gateOn(scrollAnimatedValue, bands) : undefined), [scrollAnimatedValue, bands]);
-  useEffect(() => solidOn(shifted, bands), [shifted, bands]);
+  useEffect(() => pushed && glassBar ? solidOn(shifted, bands) : undefined, [bands, pushed, shifted]);
   const [band] = useState(() => ({}));
   useEffect(
     () => () => {
@@ -162,6 +213,7 @@ function Stuck({ pushed, bands, scrollAnimatedValue, onLayout, ...props }: Stick
     if (firstOf(bands) === 0) bands.solid(true);
     onLayout(event);
   };
+  if (!pushed) return <TabWeek {...props} onLayout={laidOut} scrollAnimatedValue={shifted} />;
   return <Sticky {...props} onLayout={laidOut} scrollAnimatedValue={shifted} />;
 }
 
@@ -201,7 +253,7 @@ type Options = { setOptions: (options: Partial<NativeStackNavigationOptions>) =>
 
 /**
  * A FlatList's props that stick its week heads, the items of kind `week`; `pushed` is a screen the tab's view pushed,
- * which draws `fill` after its list. The tab's own view has the fill in its bar. Once the bar is solid
+ * which draws `fill` after its list. The tab keeps a separate sticky row below the signal. Once the bar is solid
  * the list's top scroll edge effect is hidden.
  */
 export function useWeekBands(items: readonly { kind: string }[], pushed = false) {
@@ -242,8 +294,10 @@ export function useWeekBands(items: readonly { kind: string }[], pushed = false)
     };
   });
   const [StickyHeaderComponent] = useState(() => stuckIn(bands, pushed));
-  const appBarFill = useMemo(() => (pushed ? null : <BarFill bands={bands} pushed={false} />), [bands, pushed]);
-  useAppBarFill(appBarFill);
-  const stickyHeaderIndices = useMemo(() => items.flatMap((item, at) => (item.kind === 'week' ? [at] : [])), [items]);
+  const stickyHeaderIndices = useMemo(() => {
+    const out: number[] = [];
+    for (let i = 0; i < items.length; i++) if (items[i]?.kind === 'week') out.push(i);
+    return out;
+  }, [items]);
   return { bands: { stickyHeaderIndices, StickyHeaderComponent }, fill: glassBar && pushed ? <PushedFill bands={bands} /> : null };
 }

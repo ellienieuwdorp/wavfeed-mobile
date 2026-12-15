@@ -11,7 +11,7 @@ import { DEPTH_PROBE_RESOLUTION_S, POLL_MAX_PAGES, RATE_PAGES } from './turn';
 beforeEach(resetRig);
 
 describe('the depth probe', () => {
-  test('a first walk finds the oldest Story first, and every Story counts once, when the walk reaches it', async () => {
+  test('a first walk estimates its depth after the newest page, and every Story counts once, when the walk reaches it', async () => {
     rig.feed = [...stories(40, 1000), ...daily(12, 2000, 2014, 2, 10)];
     const oldest = Math.min(...rig.feed.map((story) => story.at));
     assert.equal((await turn(10_000)).outcome, 'out_of_budget');
@@ -134,7 +134,8 @@ describe('the depth probe', () => {
     assert.equal(rig.cursors.length, 2, 'nothing is asked after the refusal');
     const held = await rig.sink.readWalk();
     assert.equal(held?.probed, false);
-    assert.equal(held.pagesDone, 0);
+    assert.equal(held.pagesDone, 1);
+    assert.equal(await storyCount(), PAGE_SIZE, 'the first page was published before probing');
 
     rig.refuseFeed = () => null;
     assert.equal((await turn()).outcome, 'done');
@@ -143,9 +144,10 @@ describe('the depth probe', () => {
 
   test('a probe answer that does not arrive ends the probe and the walk still runs', async () => {
     rig.feed = stories(40, 1000);
-    rig.refuseFeed = (asked) => (asked === 0 ? { kind: 'unreachable' } : null);
+    rig.refuseFeed = (asked) => (asked === 1 ? { kind: 'unreachable' } : null);
     assert.equal((await turn()).outcome, 'done');
-    assert.equal(rig.cursors[1], START_S, "the walk's first page follows the failed probe");
+    assert.equal(rig.cursors[0], START_S);
+    assert.equal(rig.cursors[2], rig.feed[PAGE_SIZE - 1]?.at, 'the failed probe leaves the cursor alone');
     assert.equal(await storyCount(), 40);
   });
 

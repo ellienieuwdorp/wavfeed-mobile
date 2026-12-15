@@ -6,8 +6,9 @@
  * frame (`useResume`).
  */
 import { usePathname } from 'expo-router';
-import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { listeners } from '@/lib/listeners';
 import type { PlayableRelease } from '@/player/transport';
 import { useResume } from '@/player/useResume';
 import { useTransport, type PlayerClock, type Transport } from '@/player/useTransport';
@@ -23,6 +24,41 @@ export type Player = Omit<Transport, 'restore' | 'forget'>;
 const PlayerContext = createContext<Player | null>(null);
 const ActionsContext = createContext<PlayerActions | null>(null);
 const ReleaseContext = createContext<PlayableRelease | null>(null);
+// Only the rows entering and leaving the transport need to redraw. Keep this local to each
+// provider so opening a silent preview cannot change which Release is lit underneath it.
+function selection(initial: PlayableRelease | null) {
+  const { subscribe, notify } = listeners();
+  let current = initial;
+  return {
+    subscribe,
+    read: () => current,
+    commit(release: PlayableRelease | null) {
+      if (current === release) return;
+      current = release;
+      notify();
+    },
+  };
+}
+
+const SelectionContext = createContext<ReturnType<typeof selection> | null>(null);
+
+function usePlayerTree(player: Player, actions: PlayerActions, clock: PlayerClock, children: ReactNode) {
+  const { release } = player;
+  const [store] = useState(() => selection(release));
+  useLayoutEffect(() => store.commit(release), [store, release]);
+  const timed = createElement(ClockContext.Provider, { value: clock }, children);
+  const rows = createElement(SelectionContext.Provider, { value: store }, timed);
+  const controls = createElement(PlayerContext.Provider, { value: player }, rows);
+  const current = createElement(ReleaseContext.Provider, { value: release }, controls);
+  return createElement(ActionsContext.Provider, { value: actions }, current);
+}
+
+export function useReleaseSelection() {
+  const store = useContext(SelectionContext);
+  if (!store) throw new Error('useReleaseSelection needs a PlayerProvider above it');
+  return store;
+}
+
 const ClockContext = createContext<PlayerClock>({ position: 0, duration: 0 });
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -36,17 +72,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const app = useAppState();
   const { transport, clock } = useTransport({ ...app, track, screen });
   const ready = useResume(transport, clock, app.db, app.gather.identity?.fanId ?? null);
-  const { play, toggle, next, previous, seek, playAt, isPlaying, release } = transport;
+  const { play, toggle, next, previous, seek, playAt, isPlaying } = transport;
   const actions = useMemo<PlayerActions>(
     () => ({ play, toggle, next, previous, seek, playAt, isPlaying }),
     [play, toggle, next, previous, seek, playAt, isPlaying],
   );
-  const tree = createElement(ClockContext.Provider, { value: clock }, ready ? children : null);
-  return createElement(
-    ActionsContext.Provider,
-    { value: actions },
-    createElement(ReleaseContext.Provider, { value: release }, createElement(PlayerContext.Provider, { value: transport }, tree)),
-  );
+  return usePlayerTree(transport, actions, clock, ready ? children : null);
+}
+
+/** A notification sheet can show a different Release while the mini player keeps the live transport (ADR-0031). */
+export function PreviewProvider({ preview, children }: { preview: Player; children: ReactNode }) {
+  return usePlayerTree(preview, preview, { position: 0, duration: 0 }, children);
 }
 
 export function usePlayer(): Player {

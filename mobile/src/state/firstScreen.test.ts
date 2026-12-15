@@ -37,6 +37,7 @@ function screens(hasFan: boolean) {
     'expo-router': { usePathname: () => '/', Stack: { Protected: 'protected', Screen: 'screen' } },
     'react-native': { Platform: { OS: 'ios' }, PlatformColor: () => '' },
     '@/copy': { copy: { connect: {} } },
+    '@/notifications/native': { installHandler: () => undefined },
     '@/dev/rig': { sampleRig: null },
     '@/state/appState': { useAppState: () => ({ gather: { identity: hasFan ? {} : null } }) },
     '@/tally/errors': { installErrorCapture: () => undefined },
@@ -61,6 +62,8 @@ function redirect(route: string, hasFan: boolean): string {
 }
 
 test('with no Fan a launch lands on the first screen, not on Connect', () => {
+  assert.equal(redirect('player', false), '/welcome');
+  assert.equal(redirect('notifications', false), '/welcome');
   assert.equal(redirect('(tabs)', false), '/welcome');
   assert.equal(redirect('welcome', false), 'stays');
 });

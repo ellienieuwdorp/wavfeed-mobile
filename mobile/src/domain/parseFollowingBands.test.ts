@@ -19,6 +19,7 @@ describe('parseFollowingBands', () => {
       // The batch is an object keyed by band id, and JavaScript walks integer keys in ascending order, so this is
       // the document's order as anything can read it.
       bandIds: [771204, BAND_ID],
+      pages: [771204, BAND_ID].map((bandId) => ({ bandId, name: `Band ${bandId}`, imageId: 40118822, url: null, genreId: null })),
       terminal: true,
       skipped: { unknownStoryType: 0, unparsable: 0, missingFanInfo: 0 },
     });

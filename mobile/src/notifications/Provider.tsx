@@ -1,0 +1,115 @@
+/** Prompts follow a press. A tap waits for the store and navigator, even after a cold launch (ADR-0031). */
+import { useRootNavigationState } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
+
+import { useLaunchSettled } from '@/lib/launch';
+import { dayKey, useNow } from '@/lib/useNow';
+import { SAMPLE_MODE } from '@/dev/sampleMode';
+import { useAppState, useStoreVersion } from '@/state/appState';
+import { historyReads } from '@/state/historyReads';
+import { reminderAlbums, type ReminderAlbums } from '@/wishlist/reminders';
+import { standingOf } from '@/state/standing';
+
+import { NotificationContext, type NotificationState } from './context';
+import { useNoticeDestination } from './destination';
+import { readFacts } from './facts';
+import { listen, permission } from './native';
+import { changes, readPreferences } from './preferences';
+import { editChoices, reconcile, takeTap } from './runtime';
+import { NO_REMINDERS, pageChoices, type Preferences, type ReleaseFact } from './types';
+
+const initial = { loaded: false, preferences: NO_REMINDERS, permission: 'unavailable' as NotificationState['permission'] };
+const empty = new Map<string, ReleaseFact>();
+
+function useTaps(owner: number | null) {
+  const { db } = useAppState();
+  const ready = !!useRootNavigationState().key;
+  const visit = useNoticeDestination();
+  useEffect(() => {
+    if (!ready || owner === null) return;
+    let alive = true;
+    const remove = listen((id) => {
+      void takeTap(db, owner, id).then((target) => {
+        if (alive && target) visit(target);
+      }).catch(() => undefined);
+    });
+    return () => { alive = false; remove(); };
+  }, [db, owner, ready, visit]);
+}
+
+export function NotificationsProvider({ children }: { children: ReactNode }) {
+  const { db, gather } = useAppState();
+  const version = useStoreVersion();
+  const owner = !SAMPLE_MODE && standingOf(gather.identity, gather.pausedReason) === 'connected'
+    ? gather.identity?.fanId ?? null : null;
+  useTaps(owner);
+  const settled = useLaunchSettled();
+  const now = useNow();
+  const day = dayKey(now);
+  const offset = now.getTimezoneOffset();
+  const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
+  const wantsFacts = snapshot.owner === owner && !snapshot.preferences.paused && snapshot.preferences.wishlist !== 'off';
+  const [music, setMusic] = useState<ReminderAlbums>({ owner: null, facts: empty, checkedAt: 0 });
+  const read = useCallback(async () => {
+    if (owner === null) return;
+    const [preferences, status] = await Promise.all([readPreferences(db), permission()]);
+    setSnapshot({ owner, preferences, permission: status, loaded: true });
+  }, [db, owner]);
+
+  useEffect(() => {
+    const refresh = () => { void read().catch(() => undefined); };
+    refresh();
+    const unsubscribe = changes.subscribe(refresh);
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
+    return () => { unsubscribe(); sub.remove(); };
+  }, [read, day, offset]);
+
+  useEffect(() => {
+    if (!settled) return;
+    const resume = () => { void reconcile(db); };
+    resume();
+    const sub = AppState.addEventListener('change', (state) => { if (state === 'active') resume(); });
+    return () => sub.remove();
+  }, [db, owner, day, offset, settled]);
+
+  const factsReader = useRef<ReturnType<typeof historyReads> | null>(null);
+  useEffect(() => {
+    if (!settled || !wantsFacts || owner === null) return;
+    let active = true;
+    const reader = historyReads(async () => {
+      const checkedAt = Date.now();
+      const facts = await readFacts(db, checkedAt).catch(() => null);
+      if (active && facts !== null) setMusic((old) => reminderAlbums(old, owner, checkedAt, facts));
+    });
+    factsReader.current = reader;
+    return () => {
+      active = false;
+      reader.stop();
+      factsReader.current = null;
+    };
+  }, [db, owner, wantsFacts, settled]);
+  useEffect(() => factsReader.current?.request(), [db, owner, wantsFacts, settled, version]);
+
+  const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = true) => {
+    if (owner === null) return;
+    await editChoices(db, owner, patch, ask);
+    await read();
+  }, [db, owner, read]);
+  const value = useMemo<NotificationState>(() => ({
+    ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
+    facts: owner === music.owner ? music.facts : empty,
+    checkedAt: owner === music.owner ? music.checkedAt : 0,
+    update: (patch) => edit(() => patch, false),
+    request: async () => {
+      if (owner === null) return;
+      await permission(true);
+      await read();
+      await reconcile(db);
+    },
+    setPage: (id, mode) => edit((p) => ({ pages: pageChoices(p, id, mode) }), mode !== 'off'),
+    watch: (key, enabled) => edit((p) =>
+      p.paused || p.wishlist === 'off' ? {} : { watches: { ...p.watches, [key]: enabled } }, enabled),
+  }), [snapshot, music, owner, edit, read, db]);
+  return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
+}

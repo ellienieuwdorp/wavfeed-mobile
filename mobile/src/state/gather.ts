@@ -12,17 +12,18 @@ import { AppState as NativeAppState } from 'react-native';
 
 import { isDemoFan } from '@/demo/fan';
 import { backedOff } from '@/fetcher/backoff';
-import { dueFrom, type Due } from '@/fetcher/cadence';
+import { dueFrom, elapsed, GATHER_INTERVAL_MS, type Due } from '@/fetcher/cadence';
 import { useGatherSchedule } from '@/fetcher/schedule';
-import type { GatherSink, GatherState, PausedReason, WalkState } from '@/fetcher/sink';
+import { complete, type GatherSink, type GatherState, type PausedReason, type WalkState } from '@/fetcher/sink';
 import { runGatherTurn, type Batch, type GatherReason, type TurnSummary } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { listeners } from '@/lib/listeners';
+import { reconcile } from '@/notifications/runtime';
 import { catalogCoverage, readChainCounts } from '@/store/queries';
 import { readKv } from '@/store/kv';
 import { gatherTallies, projectionSkipped, type ChainFacts } from '@/tally/tally';
 
-import { useAppState, type AppState } from './appState';
+import { useAppState, useGatherDetail, type AppState } from './appState';
 import { createGatherSink, GATHER_KEY, readBackoff, readStoredIdentity, readStoredWalk, WALK_KEY } from './gatherSink';
 import type { RunnerDeps } from './mountedScreens';
 
@@ -30,10 +31,33 @@ import type { RunnerDeps } from './mountedScreens';
 export const BUDGET_MS: Readonly<Record<GatherReason, number>> = { open: 60_000, timer: 60_000, refresh: 120_000, background: 20_000 };
 
 let running: Promise<TurnSummary> | null = null;
-let chain: { readonly reason: GatherReason; readonly ended: Promise<void> } | null = null;
+let chain: { readonly reason: GatherReason; readonly ended: Promise<void>; closing: boolean } | null = null;
+let recent: { stage: 'feed' | 'dates'; done: Promise<void>; finish: () => void } | null = null;
 
 const changes = listeners();
 export const gatherRunning = () => chain !== null;
+export const checkingRecent = () => recent !== null;
+export function useRecentStage() {
+  return useSyncExternalStore(changes.subscribe, () => recent?.stage ?? null);
+}
+
+function finishRecent() {
+  recent?.finish();
+  recent = null;
+  changes.notify();
+}
+
+function requestRecent() {
+  if (recent === null) {
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => { finish = resolve; });
+    recent = { stage: 'feed', done, finish };
+    changes.notify();
+    return done;
+  }
+  return recent.done;
+}
+
 let progress = { revision: 0, withHistory: false, batch: null as Batch | null };
 
 export function useGatherProgress() {
@@ -63,14 +87,16 @@ export const FAILED_RETRIES = 2;
 export const RETRY_AFTER_MS = 10_000;
 
 export async function runner(reason: GatherReason, app: RunnerDeps, signal?: AbortSignal): Promise<void> {
-  // A caller arriving mid-chain waits for the turn on the wire, not the whole chain, then re-reads the store.
+  // A pull can interrupt foreground work at a saved boundary. A background wake owns its bounded turn.
   if (chain !== null) {
     if (reason === 'background') return;
     const joined = chain;
-    await (joined.reason === 'background' ? joined.ended : running?.catch(() => undefined));
+    if (reason === 'refresh' && joined.reason !== 'background' && !joined.closing) return requestRecent();
+    const waitForEnd = joined.reason === 'background' || joined.closing;
+    await (waitForEnd ? joined.ended : running?.catch(() => undefined));
     app.invalidate();
-    // A background chain ends after one short turn, so what it left due is this caller's.
-    if (joined.reason !== 'background') return;
+    // Once the owner has finished, recheck what it left due.
+    if (!waitForEnd) return;
     if (reason === 'refresh' || (await readDue(app.db, Date.now())) !== 'no') await runner(reason, app);
     return;
   }
@@ -81,10 +107,10 @@ export async function runner(reason: GatherReason, app: RunnerDeps, signal?: Abo
     })
     .finally(() => {
       chain = null;
-      changes.notify();
+      finishRecent();
     });
   progress = { revision: 0, withHistory: false, batch: null };
-  chain = { reason, ended };
+  chain = { reason, ended, closing: false };
   changes.notify();
   await ended;
 }
@@ -109,6 +135,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
   const walkAtStart = await readStoredWalk(app.db);
   const sweepBackoff = await sink.readBackoff('band_details');
   const end = await runTurns(reason, app, sink, signal);
+  if (chain) chain.closing = true;
   if (end === null) return;
   // One `gather_finished` per chain, after `sync_run_finished` when this chain ended the first walk.
   const endedAt = Date.now();
@@ -128,6 +155,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
     sweepBreakerOpened: (await sink.readBackoff('band_details')).openUntil !== sweepBackoff.openUntil,
   };
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
+  await reconcile(app.db, signal);
 }
 
 /** With the app in front and no turn to come, the views stop waiting for the held walk; the next open resumes any other. */
@@ -168,6 +196,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
   let retries = 0;
   let stalled = 0;
   let missing = Infinity;
+  let resume = false;
   const ran = (cut = false): ChainEnd | null =>
     last === null ? null : { last, turns, retries: retriesUsed, cut, stalled: stalled >= STALL_TURNS };
   for (let turn = 0; ; turn += 1) {
@@ -175,29 +204,48 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     // ends when the app leaves the foreground and the schedule's 'open' wake resumes it. A sign-out from
     // Settings mid-chain ends it too, before the next probe can turn it into Bandcamp's.
     if (turn > 0 && (NativeAppState.currentState !== 'active' || (await holdsNoTurn(app.db)))) return ran(true);
+    const pull = recent;
+    if (pull && (backedOff(await sink.readBackoff('feed'), Date.now()) || (await sink.readGatherState()).pausedReason !== null)) {
+      return ran(true);
+    }
     const before = await walkSpot(app.db);
     const startedAt = Date.now();
     running = runGatherTurn(app.session, sink, {
-      now: Date.now, reason, signal, budgetMs: BUDGET_MS[reason],
+      now: Date.now, reason, signal, budgetMs: BUDGET_MS[pull ? 'refresh' : reason],
+      mode: pull ? 'recent' : resume ? 'resume' : undefined,
+      yieldToPull: pull ? undefined : checkingRecent,
       onBatch(batch) {
-        progress = { ...progress, batch };
+        if (pull) pull.stage = 'dates';
+        else progress = { ...progress, batch };
         changes.notify();
       },
       // A manual pull retries due lists once; continuing its feed walk retains the attempt gate.
-      bypassListAttemptGate: reason === 'refresh' && turn === 0,
+      freshPull: pull !== null || (reason === 'refresh' && turn === 0),
     }).then((summary) => noteUnreached(sink, summary, startedAt)).finally(() => {
       running = null;
     });
-    const summary = await running;
+    const summary: TurnSummary = await running;
     last = summary;
     turns += 1;
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
-    app.invalidate();
+    // During a pull the sink already publishes new documents and cursor changes.
+    // Avoid reloading every screen just because the runner changed turns.
+    if (!checkingRecent() || summary.outcome === 'failed' || summary.outcome === 'paused') app.invalidate();
     if (reason === 'background') return ran(true);
+    resume = pull !== null && turn > 0 && summary.outcome === 'done';
+    if (pull) {
+      finishRecent();
+      if (summary.outcome === 'done') continue;
+    }
+    // A yielded turn has saved its cursor. It is not a stalled turn, even on a
+    // pull during the depth probe or a sweep that has not moved history yet.
+    if (checkingRecent() && (summary.outcome === 'done' || summary.outcome === 'out_of_budget')) continue;
     if (!summary.walkPending && (summary.outcome === 'done' || summary.outcome === 'out_of_budget')) {
       const { remaining } = await catalogCoverage(app.db);
-      if (remaining === 0 || remaining >= missing || backedOff(await sink.readBackoff('band_details'), Date.now())) return ran();
-      if ((await sink.readGatherState()).lastError !== null) return ran();
+      const done = remaining === 0 || remaining >= missing || backedOff(await sink.readBackoff('band_details'), Date.now())
+        || (await sink.readGatherState()).lastError !== null;
+      if (checkingRecent()) continue;
+      if (done) return ran();
       missing = remaining;
       continue;
     }
@@ -209,6 +257,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
       retries = 0;
     }
     stalled = Math.max(stalled, await failedAlike(sink, summary, spot));
+    if (checkingRecent() && summary.outcome === 'out_of_budget') continue;
     if (stalled >= STALL_TURNS) return ran();
     if (summary.outcome === 'failed' && summary.status === null && summary.walkPending && retries < FAILED_RETRIES) {
       retries += 1;
@@ -253,6 +302,10 @@ export async function readDue(db: AppState['db'], now: number, wake: 'foreground
   const due = dueFrom(walkHeld || (connected && state?.initialWalkDone !== true), state?.lastTurnAt ?? null, at);
   if (due !== 'no' || wake === 'background' || !connected) return due;
   // A short trip away from the app must not strand half a catalog until the next timer.
+  if (state?.identity?.username && !complete(state.followsStatus ?? 'pending') &&
+      elapsed(state.followsAskedAt ?? null, at, GATHER_INTERVAL_MS)) return 'due';
+  // The first foreground return after upgrading can have fresh follows and no collection index.
+  if (state?.identity && state.collection == null && !backedOff(await readBackoff(db, 'collection'), at)) return 'due';
   if (state?.repair != null) return 'walk';
   if (backedOff(await readBackoff(db, 'band_details'), at)) return 'no';
   return (await catalogCoverage(db)).remaining > 0 ? 'due' : 'no';
@@ -265,7 +318,7 @@ export function turnRunning(): Promise<TurnSummary> | null {
 
 /** Mounted once under the app state; renders nothing. */
 export function GatherSchedule({ connecting }: { connecting: boolean }) {
-  const { db, runGather, gather, setGather, invalidate } = useAppState();
+  const { db, runGather, setGather, invalidate } = useAppState();
   const due = useCallback(
     async (now: number) => {
       // Connect owns the foreground check while the Fan is away confirming a sign-in.
@@ -278,7 +331,7 @@ export function GatherSchedule({ connecting }: { connecting: boolean }) {
   );
   useGatherSchedule(runGather, due);
   // iOS suspends a locked phone, so the screen stays on while a turn runs and the first walk is still pending.
-  const busy = gather.phase !== 'idle';
+  const busy = useGatherDetail().phase !== 'idle';
   useEffect(() => {
     if (!busy) return;
     void activateKeepAwakeAsync(KEEP_AWAKE_TAG);

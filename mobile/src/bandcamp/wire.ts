@@ -18,6 +18,7 @@ export const CRUMBS_PAGE_ENDPOINT = 'crumbs_page';
 export const COLLECTION_SUMMARY_PATH = '/api/fan/2/collection_summary';
 export const FEED_UPDATES_PATH = '/fan_dash_feed_updates';
 export const FOLLOWING_BANDS_PATH = '/api/fancollection/1/following_bands';
+export const COLLECTION_ITEMS_PATH = '/api/fancollection/1/collection_items';
 export const WISHLIST_ITEMS_PATH = '/api/fancollection/1/wishlist_items';
 export const TRALBUM_DETAILS_PATH = '/api/mobile/22/tralbum_details';
 export const BAND_DETAILS_PATH = '/api/mobile/24/band_details';

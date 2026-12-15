@@ -42,7 +42,8 @@ test('a press shows at once, and a queued tap leaves from its own surface after 
   const { db, travel, sent } = await offHeart();
   const surfaces: string[] = [];
   const on = (surface: string): Travel => ({ ...travel, send: (wanted) => (surfaces.push(surface), travel.send(wanted)) });
-  pressItem(KEY, true, on('row_menu'));
+  const offers: string[] = [];
+  pressItem(KEY, true, { ...on('row_menu'), added: (key) => offers.push(key) });
   assert.equal(shownOf(db, KEY), 'on');
   pressItem(KEY, false, on('swipe'));
   assert.equal(shownOf(db, KEY), 'off');
@@ -55,6 +56,7 @@ test('a press shows at once, and a queued tap leaves from its own surface after 
   assert.equal(shownOf(db, KEY), 'off');
 
   await answer(sent[1], true);
+  assert.deepEqual(offers, [], 'Undo suppresses the confirmation offer');
   assert.deepEqual([membershipOf(db, KEY), shownOf(db, KEY), intentOf(db, KEY)], ['off', 'off', null]);
 });
 
@@ -62,8 +64,11 @@ test('taps that come back to what is travelling send nothing more', async () => 
   const { db, travel, sent } = await offHeart();
   pressItem(KEY, true, travel);
   pressItem(KEY, false, travel);
-  pressItem(KEY, true, travel);
+  const offers: string[] = [];
+  pressItem(KEY, true, { ...travel, added: (key) => offers.push(key) });
+  assert.deepEqual(offers, []);
   await answer(sent[0], true);
+  assert.deepEqual(offers, [KEY]);
   assert.equal(sent.length, 1);
   assert.deepEqual([membershipOf(db, KEY), shownOf(db, KEY), intentOf(db, KEY)], ['on', 'on', null]);
 });

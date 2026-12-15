@@ -15,7 +15,7 @@ import { Glyph } from '@/components/Glyph';
 import { copy } from '@/copy';
 import { isActive } from '@/state/filterSettings';
 import { useReleaseFilter } from '@/state/releaseFilter';
-import { FAB_SHADOW, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { FAB_ELEVATION, pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 export const FILTERS_ROUTE = '/filters';
 
@@ -49,7 +49,7 @@ export function FilterButton() {
     );
   } else {
     face = (
-      <View style={{ width: BUTTON, height: BUTTON, borderRadius: radius, backgroundColor: c.tint, boxShadow: FAB_SHADOW }}>
+      <View style={{ width: BUTTON, height: BUTTON, borderRadius: radius, backgroundColor: c.tint, elevation: FAB_ELEVATION }}>
         <Pressable
           onPress={open}
           {...a11y}

@@ -22,7 +22,7 @@ import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from 
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './appState') return { url: 'data:text/javascript,export function useAppState() {}', shortCircuit: true };
+    if (specifier === './appState') return { url: 'data:text/javascript,export function useAppState() {} export function useGatherDetail() {}', shortCircuit: true };
     return next(specifier, context);
   },
 });

@@ -9,7 +9,7 @@
  * reduce motion on neither is raised.
  */
 import { useDeferredValue, useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import type { VirtualizedListProps, ViewProps } from 'react-native';
+import { View, type VirtualizedListProps, type ViewProps } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -27,6 +27,8 @@ import Animated, {
 import { listeners } from '@/lib/listeners';
 import { useReduceMotion } from '@/player/motion';
 import { NOTHING_CHOSEN, type FilterSettings } from '@/state/filterSettings';
+
+import { rowMetrics } from '../rowMetrics';
 
 // Material's standard curve, slow off the mark and slow to land; arrivals wait out most of the leaving fade.
 const MOVE = { duration: 260, easing: Easing.bezier(0.4, 0, 0.2, 1) };
@@ -261,11 +263,25 @@ type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRe
  * A FlatList's `CellRendererComponent` for a vertical list the filter narrows. It passes on `onFocusCapture`, which
  * moves the list's render window to a cell keyboard focus enters; ViewProps does not type it, so it goes by spread.
  */
-export function FilterEaseCell({ children, style, onLayout, onFocusCapture }: CellRendererProps) {
+export function FilterEaseCell({ children, style, pooled, shift, onLayout, onFocusCapture, onTouchStart }:
+  Partial<CellRendererProps> & Pick<ViewProps, 'onTouchStart'> & {
+    pooled?: boolean;
+    // Sticky headers transfer style to their parent. Keep the pull on the animated child.
+    shift?: ComponentProps<typeof Animated.View>['style'];
+  }) {
   const on = useArmed();
   const landing = useLanding('releases');
+  // Keep the shelf and focusable list mounted when the filter sheet arms animations.
+  if (pooled && !on && !landing && !shift) {
+    return (
+      <View style={style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}>
+        {children}
+      </View>
+    );
+  }
   return (
-    <Animated.View style={style} onLayout={onLayout} {...{ onFocusCapture }} entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
+    <Animated.View style={shift ? [style, shift] : style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}
+      entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
       {children}
     </Animated.View>
   );
@@ -289,4 +305,18 @@ export function FilterEaseLine({ children }: { children: ReactNode }) {
       {children}
     </Animated.View>
   );
+}
+
+// Keep the renderer identity across folds so the visible gestures stay mounted.
+export function useReleaseCells(minHeight: number) {
+  return useState(() => {
+    const metrics = rowMetrics(minHeight);
+    function Cell(props: CellRendererProps) {
+      return <FilterEaseCell {...props} onLayout={(event) => {
+        metrics.measure(props.cellKey, event.nativeEvent.layout.height);
+        props.onLayout?.(event);
+      }} />;
+    }
+    return { getItemLayout: metrics.layout, CellRendererComponent: Cell, windowSize: 3, maxToRenderPerBatch: 4, updateCellsBatchingPeriod: 16 };
+  })[0];
 }

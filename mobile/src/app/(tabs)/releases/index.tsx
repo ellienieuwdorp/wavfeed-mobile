@@ -10,16 +10,18 @@
  */
 import { useLocalSearchParams, useNavigation } from 'expo-router';
 import { useEffect, useEffectEvent, useMemo } from 'react';
-import { FlatList, RefreshControl } from 'react-native';
 
-import { useAppBar } from '@/components/AppBar';
-import { EMPTY_PLACE, EmptyState } from '@/components/EmptyState';
-import { FilterEaseCell, useListFilter } from '@/components/filter/FilterEase';
+import { useAppBar, useAppBarAtRest } from '@/components/AppBar';
+import { Discovery } from '@/components/discovery/Discovery';
+import { EmptyState } from '@/components/EmptyState';
+import { useListFilter } from '@/components/filter/FilterEase';
 import { NothingMatches } from '@/components/filter/NothingMatches';
 import { GapRow } from '@/components/GapRow';
 import { useDockClearance } from '@/components/player/Dock';
 import type { RowRelease } from '@/components/playable';
-import { ReleaseRow, ROW_LIST } from '@/components/ReleaseRow';
+import { keyedRows } from '@/components/rowData';
+import { ReleaseWindow } from '@/components/ReleaseWindow';
+import { ReleaseRow } from '@/components/ReleaseRow';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { UpcomingShelf, type ShelfCard } from '@/components/UpcomingShelf';
 import { useWeekBands, WeekHead } from '@/components/WeekHead';
@@ -31,13 +33,12 @@ import { dayKey, useNow } from '@/lib/useNow';
 import { buildSectionsFromWeeks, narrowSections } from '@/lib/weekSections';
 import { useAppState } from '@/state/appState';
 import { isActive, namedFilter, toReleaseFilter } from '@/state/filterSettings';
-import { followLink, useReleaseFilter } from '@/state/releaseFilter';
-import { useRefresh } from '@/state/refresh';
+import { endLink, followLink, useReleaseFilter } from '@/state/releaseFilter';
 
 type Row = RowRelease & { readonly buyers: readonly FanRef[] };
 
 type Item =
-  | { key: string; kind: 'header'; filteredBy: string | null }
+  | { key: string; kind: 'header'; filteredBy: string | null; clear?: () => void; explanation?: string | null }
   | { key: string; kind: 'nomatch'; named: string }
   | { key: string; kind: 'shelf'; cards: readonly ShelfCard[] }
   | { key: string; kind: 'week'; heading: string; detail: string }
@@ -45,10 +46,15 @@ type Item =
   | { key: string; kind: 'drop'; release: Row; heardDay: string; tracksOut: number; numTracks: number | null; from: string | null; rule: boolean }
   | { key: string; kind: 'gap'; text: string };
 
+function ReleaseHeader({ item }: { item: Extract<Item, { kind: 'header' }> }) {
+  useAppBarAtRest();
+  return <ScreenHeader filteredBy={item.filteredBy} clear={item.clear} explanation={item.explanation} />;
+}
+
 function render({ item }: { item: Item }) {
   switch (item.kind) {
     case 'header':
-      return <ScreenHeader filteredBy={item.filteredBy} />;
+      return <ReleaseHeader item={item} />;
     case 'nomatch':
       return <NothingMatches named={item.named} />;
     case 'shelf':
@@ -68,12 +74,13 @@ export default function NewReleases() {
   const clearance = useDockClearance();
   const now = useNow();
   const day = dayKey(now);
-  const refresh = useRefresh('releases');
   const { db } = useAppState();
-  const { loaded, settings, view } = useReleaseFilter();
+  const { loaded, saved, settings, view, visit, selection } = useReleaseFilter();
   // The Filters sheet takes a tap at once; this list follows a beat later, eased (components/filter/FilterEase.tsx).
-  const applied = useListFilter(settings, loaded);
-  const filtered = useMemo(() => (view === null ? null : filterNewReleases(view, toReleaseFilter(applied))), [view, applied]);
+  const deferred = useListFilter(visit ? saved : settings, loaded);
+  const applied = visit ? null : deferred;
+  const source = visit ? selection?.view ?? null : view;
+  const filtered = useMemo(() => (source === null ? null : filterNewReleases(source, toReleaseFilter(applied))), [source, applied]);
   const appBar = useAppBar(filtered?.matching ?? null);
   // The quiet runs are the whole view's, so a week the filter empties never reads as a quiet one.
   const sections = useMemo(() => (view === null ? null : buildSectionsFromWeeks(view.weeks.map((w) => ({ start: w.weekStart, entries: w.releases })), new Date(day))), [view, day]);
@@ -82,12 +89,12 @@ export default function NewReleases() {
   const { people } = useLocalSearchParams<{ people?: string }>();
   const navigation = useNavigation<{ setParams: (params: { people?: string }) => void }>();
   const takeLink = useEffectEvent((link: string) => {
-    followLink(db, link);
+    if (!visit) followLink(db, link);
     navigation.setParams({ people: undefined });
   });
   useEffect(() => {
     if (loaded && people !== undefined) takeLink(people);
-  }, [loaded, people]);
+  }, [loaded, people, visit]);
 
   const items = useMemo(() => {
     const named = applied !== null && isActive(applied) && filtered !== null ? namedFilter(applied, filtered.tags) : null;
@@ -95,7 +102,9 @@ export default function NewReleases() {
       {
         key: 'header',
         kind: 'header',
-        filteredBy: named === null ? null : copy.filter.filteredBy(named.min, named.tags),
+        filteredBy: selection?.label ?? (named === null ? null : copy.filter.filteredBy(named.min, named.tags)),
+        clear: visit ? () => endLink(db) : undefined,
+        explanation: selection?.explanation,
       },
     ];
     if (filtered === null || view === null || sections === null) return list;
@@ -108,8 +117,11 @@ export default function NewReleases() {
       });
       list.push({ key: 'shelf', kind: 'shelf', cards });
     }
-    const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
-    const released = shown === view ? sections : narrowSections(sections, (placed) => kept.has(placed.key));
+    let released = sections;
+    if (shown !== view) {
+      const kept = new Set(shown.weeks.flatMap((w) => w.releases.map((placed) => placed.key)));
+      released = narrowSections(sections, (placed) => kept.has(placed.key));
+    }
     for (const section of released) {
       if (section.kind === 'gap') {
         list.push({ key: section.key, kind: 'gap', text: section.label });
@@ -122,36 +134,29 @@ export default function NewReleases() {
         // A Drop's key names its day, so a Release's Drops and later its own row never share one.
         if (placed.kind === 'drop') {
           const { tracksOut, numTracks } = placed;
+          let heard: string | undefined;
           // A Drop draws no day line either; its label says the day it is out (the author's request of 2026-10-15).
-          const heardDay = outOnPhrase(placed.releaseDay, at);
-          list.push({ key: placed.key, kind: 'drop', release: placed.release, heardDay, tracksOut, numTracks, from: placed.newestTrackId, rule });
+          list.push({ key: placed.key, kind: 'drop', release: placed.release, get heardDay() { return (heard ??= outOnPhrase(placed.releaseDay, at)); }, tracksOut, numTracks, from: placed.newestTrackId, rule });
         } else {
+          let heard: string | undefined;
           // A released row draws no day, its week head dates it; the label still says it (amended by the author 2026-10-14).
-          list.push({ key: placed.key, kind: 'release', release: placed.release, heardDay: dayLabel(placed.date, at), rule });
+          list.push({ key: placed.key, kind: 'release', release: placed.release, get heardDay() { return (heard ??= dayLabel(placed.date, at)); }, rule });
         }
       });
     }
     if (list.length === 1 && named !== null && filtered.total > 0) list.push({ key: 'nomatch', kind: 'nomatch', named: copy.filter.nothingNamed(named.min, named.tags) });
     return list;
-  }, [view, sections, filtered, applied, day]);
+  }, [view, sections, filtered, applied, day, selection, visit, db]);
 
+  const listProps = useMemo(() => keyedRows(items, render), [items]);
   const { bands } = useWeekBands(items);
   const empty = filtered !== null && items.length === 1;
 
   return (
-    <FlatList
-      data={items}
-      keyExtractor={(i) => i.key}
-      renderItem={render}
-      CellRendererComponent={FilterEaseCell}
-      {...ROW_LIST}
-      {...bands}
-      {...appBar.scroll}
-      contentInsetAdjustmentBehavior="automatic"
-      ListFooterComponent={empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
-      ListFooterComponentStyle={EMPTY_PLACE}
-      contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: empty ? 0 : 32 + clearance }}
-      refreshControl={refresh.enabled ? <RefreshControl {...refresh} /> : undefined}
+    <ReleaseWindow key={visit?.id ?? 'ordinary'} {...listProps} appBar={appBar} bands={bands} visit={!!visit} bottom={32 + clearance}
+      footer={filtered !== null && loaded && !isActive(settings) && source === view
+        ? <Discovery tab="releases" empty={empty} />
+        : empty ? <EmptyState skeleton="releases" filling={copy.empty.fillingReleases} nothing={copy.empty.nothing} /> : undefined}
     />
   );
 }

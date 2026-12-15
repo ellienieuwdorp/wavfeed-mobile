@@ -11,27 +11,29 @@
 import { Box, DropdownMenu, DropdownMenuItem, Host as ComposeHost, Text as ComposeText } from '@expo/ui/jetpack-compose';
 import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
-import { createContext, useContext, useState, type ReactElement, type ReactNode } from 'react';
-import { ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
-import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { Animated, ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
 import type { FanRef } from '@/domain/views';
+import { useScreenReader } from '@/lib/a11y';
 import { webUrl } from '@/lib/format';
 import { BodyPress, usePressMotion } from '@/player/motion';
-import { useAppState } from '@/state/appState';
+import { useRowState } from '@/state/appState';
 import { releaseLink } from '@/state/releaseLink';
 import { useSharing } from '@/tally/Sharing';
-import { ripple, SCROLL_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
+import { ripple, PLAY_PRESS_DELAY_MS, useTokens } from '@/theme/tokens';
 import type { WishlistTarget } from '@/wishlist/exchange';
+import { useWishlistReminder } from '@/wishlist/Reminder';
 import { useMembership, useWishlistPress } from '@/wishlist/state';
 
 import { openBoughtBy } from './AvatarStack';
 import { isCurrent, usePlay, type RowRelease } from './playable';
-import { usePlayerActions, usePlayerRelease } from './player/playerState';
+import { usePlayerActions, useReleaseSelection } from './player/playerState';
 import { playAction, spokenActions, type RowAction, type SpokenActions } from './rowActions';
 
 const ios = Platform.OS === 'ios';
+
 /** The row takes this for its `onLongPress`: it opens the menu. */
 export type OpenMenu = () => void;
 
@@ -39,13 +41,14 @@ export type OpenMenu = () => void;
 function useRowActions(release: RowRelease, from: string | null | undefined): { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean } {
   const play = usePlay();
   const { isPlaying } = usePlayerActions();
-  // The transport's Release changes only when another one plays, as PlayArt's useInTransport reads it.
-  const live = isCurrent(usePlayerRelease(), release);
+  // Pause is decided when the menu opens. A change of song need not rebuild every menu.
+  const current = useReleaseSelection();
   const { track } = useSharing();
   const membership = useMembership(release.itemType, release.itemId);
+  const reminder = useWishlistReminder(release.itemType, release.itemId);
   const press = useWishlistPress('row_menu');
   const on = membership.known && membership.on;
-  const app = useAppState();
+  const app = useRowState();
   const url = webUrl(release.itemUrl);
   const link = (held: string) => releaseLink(app, held, { itemType: release.itemType, itemId: Number(release.itemId) });
   const key = { itemType: release.itemType, itemId: release.itemId };
@@ -58,10 +61,10 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
       enabled: membership.known,
       run: () => void press(target, on ? 'remove' : 'add'),
     },
+    ...(on && reminder ? [{ key: 'reminder', enabled: true, ...reminder }] : []),
     {
       key: 'open',
       label: copy.rowMenu.open,
-     
       enabled: url !== null,
       run: () => {
         if (url === null) return;
@@ -72,14 +75,13 @@ function useRowActions(release: RowRelease, from: string | null | undefined): { 
     {
       key: 'share',
       label: copy.rowMenu.share,
-     
       enabled: url !== null,
       run: () => {
         if (url !== null) link(url).then((own) => Share.share(ios ? { url: own } : { message: own, title: release.title })).catch(() => undefined);
       },
     },
   ];
-  return { items, paused: () => live && isPlaying() };
+  return { items, paused: () => isCurrent(current.read(), release) && isPlaying() };
 }
 
 function showSheet(title: string, actions: readonly RowAction[]) {
@@ -90,40 +92,81 @@ function showSheet(title: string, actions: readonly RowAction[]) {
   );
 }
 
-function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean; children: (open: OpenMenu) => ReactElement }) {
+function AndroidDropdown({ actions, onClose }: { actions: readonly RowAction[]; onClose: () => void }) {
   const { c, dark } = useTokens();
+  return (
+    <ComposeHost pointerEvents="none" style={StyleSheet.absoluteFill} colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent}>
+      <DropdownMenu expanded onDismissRequest={onClose} color={c.surface}>
+        <DropdownMenu.Trigger>
+          <Box modifiers={[fillMaxSize()]} />
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Items>
+          {actions.map((a) => (
+            <DropdownMenuItem
+              key={a.key}
+              enabled={a.enabled}
+              elementColors={{ textColor: c.ink, disabledTextColor: c.faint }}
+              onClick={() => {
+                onClose();
+                a.run();
+              }}
+            >
+              <DropdownMenuItem.Text>
+                <ComposeText color={a.enabled ? c.ink : c.faint} style={{ fontSize: 16 }}>{a.label}</ComposeText>
+              </DropdownMenuItem.Text>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenu.Items>
+      </DropdownMenu>
+    </ComposeHost>
+  );
+}
+
+function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => readonly RowAction[]; paused: () => boolean; children: (open: OpenMenu) => ReactElement }) {
   // Null while closed, else whether the Release was playing when the menu opened.
   const [open, setOpen] = useState<boolean | null>(null);
-  const actions = open === null ? [] : items(open);
   return (
     <View>
       {children(() => setOpen(paused()))}
-      {open !== null ? (
-        <ComposeHost pointerEvents="none" style={StyleSheet.absoluteFill} colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent}>
-          <DropdownMenu expanded onDismissRequest={() => setOpen(null)} color={c.surface}>
-            <DropdownMenu.Trigger>
-              <Box modifiers={[fillMaxSize()]} />
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Items>
-              {actions.map((a) => (
-                <DropdownMenuItem
-                  key={a.key}
-                  enabled={a.enabled}
-                  elementColors={{ textColor: c.ink, disabledTextColor: c.faint }}
-                  onClick={() => {
-                    setOpen(null);
-                    a.run();
-                  }}
-                >
-                  <DropdownMenuItem.Text>
-                    <ComposeText color={a.enabled ? c.ink : c.faint} style={{ fontSize: 16 }}>{a.label}</ComposeText>
-                  </DropdownMenuItem.Text>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenu.Items>
-          </DropdownMenu>
-        </ComposeHost>
-      ) : null}
+      {open !== null ? <AndroidDropdown actions={items(open)} onClose={() => setOpen(null)} /> : null}
+    </View>
+  );
+}
+
+/** Resolves row menu hooks only after a long press when no screen reader needs live rotor actions. */
+function OpenedMenu({ release, from, onClose }: { release: RowRelease; from: string | null | undefined; onClose: () => void }) {
+  const { items, paused } = useRowActions(release, from);
+  const [playing] = useState(paused);
+  const actions = items(playing);
+  const presented = useRef(false);
+  useEffect(() => {
+    if (!ios || presented.current) return;
+    presented.current = true;
+    showSheet(release.title, actions);
+    onClose();
+  }, [actions, onClose, release.title]);
+  return ios ? null : <AndroidDropdown actions={actions} onClose={onClose} />;
+}
+
+const NO_SPOKEN: SpokenActions = { accessibilityActions: [], onAccessibilityAction: () => undefined };
+
+function LazyMenu({ release, from, children }: RowMenuProps) {
+  const [open, setOpen] = useState(false);
+  const trigger = useCallback(() => setOpen(true), []);
+  const close = useCallback(() => setOpen(false), []);
+  const body = children(trigger, NO_SPOKEN);
+  if (ios) {
+    return (
+      <>
+        {body}
+        {open ? <OpenedMenu release={release} from={from} onClose={close} /> : null}
+      </>
+    );
+  }
+  return (
+    <View>
+      {body}
+      {open ? <OpenedMenu release={release} from={from} onClose={close} /> : null}
     </View>
   );
 }
@@ -137,7 +180,6 @@ function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => 
 export function RowSurface({ open, onPress, radius, style, children }: { open: OpenMenu; onPress?: () => void; radius?: number; style: StyleProp<ViewStyle>; children: ReactNode }) {
   const { c } = useTokens();
   const { progress, onPressIn, onPressOut } = usePressMotion();
-  const lit = useAnimatedStyle(() => ({ opacity: Math.max(0, progress.get()) }));
   const pressed = onPress !== undefined;
   const lights = ios && pressed;
   return (
@@ -146,12 +188,12 @@ export function RowSurface({ open, onPress, radius, style, children }: { open: O
       onLongPress={open}
       onPressIn={pressed ? onPressIn : undefined}
       onPressOut={pressed ? onPressOut : undefined}
-      unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
+      unstable_pressDelay={PLAY_PRESS_DELAY_MS}
       android_ripple={pressed ? ripple(c.track) : undefined}
       accessible={false}
       style={style}
     >
-      {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track }, lit]} /> : null}
+      {lights ? <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius, backgroundColor: c.track, opacity: progress }]} /> : null}
       <BodyPress.Provider value={progress}>{children}</BodyPress.Provider>
     </Pressable>
   );
@@ -174,7 +216,13 @@ type RowMenuProps = {
   children: (open: OpenMenu, spoken: SpokenActions) => ReactElement;
 };
 
-export function RowMenu({ release, boughtBy, from, children }: RowMenuProps) {
+export function RowMenu(props: RowMenuProps) {
+  const reader = useScreenReader();
+  if (!reader) return <LazyMenu {...props} />;
+  return <SpokenMenu {...props} />;
+}
+
+function SpokenMenu({ release, boughtBy, from, children }: RowMenuProps) {
   const { items, paused } = useRowActions(release, from);
   // The screen reader leaves the play item to the control's activation, so its label does not matter there.
   const spoken = spokenActions(items(false), boughtBy ?? [], openBoughtBy);

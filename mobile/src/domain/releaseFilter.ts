@@ -131,10 +131,11 @@ export function filterNewReleases(view: NewReleasesView, filter: ReleaseFilter):
 
   const byPeople = (release: Judged): boolean => !filter.people.on || release.bought >= min;
   const byTags = (release: Judged): boolean => chosen.size === 0 || release.tags.some((tag) => chosen.has(tag.normName));
-  const kept = new Set<string>();
-  for (const release of index.releases) if (byPeople(release) && byTags(release)) kept.add(release.key);
-
   const active = filter.people.on || chosen.size > 0;
+  const kept = new Set<string>();
+  if (active) {
+    for (const release of index.releases) if (byPeople(release) && byTags(release)) kept.add(release.key);
+  }
   const keeps = (release: { readonly itemType: string; readonly itemId: string }): boolean => kept.has(keyOf(release));
   const filtered: NewReleasesView = active
     ? {
@@ -144,7 +145,12 @@ export function filterNewReleases(view: NewReleasesView, filter: ReleaseFilter):
           .filter((week) => week.releases.length > 0),
       }
     : view;
-  const result: FilteredNewReleases = { view: filtered, total: index.releases.length, matching: kept.size, byMinimum: index.byMinimum, tags: tagCounts(index, byPeople, people) };
+  const result: FilteredNewReleases = {
+    view: filtered, total: index.releases.length, matching: active ? kept.size : index.releases.length,
+    byMinimum: index.byMinimum,
+    // Alphabetical tie-breaks across all tags are only needed when showing the filter.
+    get tags() { return tagCounts(index, byPeople, people); },
+  };
   if (index.results.size >= HELD_RESULTS) index.results.delete(index.results.keys().next().value as string);
   index.results.set(key, result);
   return result;
