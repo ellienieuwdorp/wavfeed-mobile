@@ -9,11 +9,13 @@ import { largeTitleSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 import { PullSpace, PullSurface, Separator, usePullWave } from './PullWave';
+import { TUCK } from './sectionGeometry';
 import { Type } from './Type';
 import { SIGNAL_ROOM } from './waveform';
 
 const ios = Platform.OS === 'ios';
-export const BAR = ios ? 44 : 56;
+const BAR = ios ? 44 : 56;
+export const TAB_COVER = BAR + SIGNAL_ROOM;
 const TITLE_TOP = ios ? 14 : 8;
 const TITLE_LINE = 36;
 const titleRow = { flexDirection: 'row', alignItems: 'baseline', gap: 20 } as const;
@@ -33,6 +35,7 @@ type Frame = {
   onScroll: ReturnType<typeof usePullWave>['onScroll'];
   bounces: boolean;
   extension: Animated.Value;
+  intro: Animated.Value;
   tab: keyof typeof copy.views;
   status: (count: number | null) => ReactNode;
   count: number | null;
@@ -97,7 +100,7 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
           frame.extension.setValue(extension);
           frame.whole.setValue(Math.max(extension, SOONEST) - (ios ? insets.top : 0));
         }}
-        style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin ? [{ translateY: pin }] : undefined }}
+        style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin && frame.tab !== 'settings' ? [{ translateY: pin }] : undefined }}
       >
         <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 12 }}>
           <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
@@ -113,13 +116,38 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
   );
 }
 
+// The update banner and Feed invitation come after the Android pull spacer. Measure
+// their combined height inside a stationary parent so dragging never reports a new y.
+export function AppBarIntro({ children }: { children: ReactNode }) {
+  const frame = useContext(FrameContext);
+  return (
+    <View>
+      <View onLayout={event => frame?.intro.setValue(event.nativeEvent.layout.height)}>{children}</View>
+    </View>
+  );
+}
+
+export function useModuleScroll() {
+  const frame = useContext(FrameContext);
+  const { top } = useSafeAreaInsets();
+  const scroll = frame?.scroll;
+  const extension = frame?.extension;
+  const intro = frame?.intro;
+  return useMemo(() => {
+    if (!scroll || !extension || !intro) return null;
+    // The title and band share the same bar and signal room. Only the extension,
+    // optional content and the one-point overlap remain in content coordinates.
+    return { distance: Animated.add(scroll, ios ? top : 0), first: Animated.add(Animated.add(extension, intro), TUCK) };
+  }, [scroll, top, extension, intro]);
+}
+
 function CollapsedBar({ frame, background }: { frame: Frame; background: string }) {
   const { c } = useTokens();
   const insets = useSafeAreaInsets();
-  const [{ reach, surface, words }] = useState(() => {
+  const [{ reach, surface, words, rule }] = useState(() => {
     const past = Animated.subtract(frame.scroll, frame.whole);
     const over = (inputRange: readonly number[], outputRange: readonly number[]) => past.interpolate({ inputRange, outputRange, extrapolate: 'clamp' });
-    return { reach: over([SURFACE[0] - 1, SURFACE[0]], [AWAY, 0]), surface: over(SURFACE, [0, 1]), words: over(WORDS, [0, 1]) };
+    return { rule: over([-6, 0], [0, 1]), reach: over([SURFACE[0] - 1, SURFACE[0]], [AWAY, 0]), surface: over(SURFACE, [0, 1]), words: over(WORDS, [0, 1]) };
   });
   const subtitle = ios ? null : frame.subtitle;
   return (
@@ -127,6 +155,9 @@ function CollapsedBar({ frame, background }: { frame: Frame; background: string 
       <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: background, pointerEvents: 'none' }} />
       <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + BAR, transform: [{ translateY: reach }] }}>
         <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: -SIGNAL_ROOM, backgroundColor: background, opacity: surface }} />
+        {frame.tab === 'settings' ? (
+          <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: '100%', marginTop: SIGNAL_ROOM, height: 1, backgroundColor: c.weekBandEdge, opacity: rule }} />
+        ) : null}
         <Animated.View style={{ flex: 1, justifyContent: 'center', paddingTop: insets.top, paddingHorizontal: ios ? 20 : 16, opacity: words }}>
           <View style={titleRow}>
             <View accessible accessibilityRole="header" style={{ flexShrink: 1 }}>
@@ -146,9 +177,10 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
   const [count, setCount] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const { top } = useSafeAreaInsets();
-  const [{ scroll, whole, extension }] = useState(() => ({
+  const [{ scroll, whole, extension, intro }] = useState(() => ({
     scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }),
     whole: new Animated.Value(SOONEST, { useNativeDriver: true }),
+    intro: new Animated.Value(0),
     extension: new Animated.Value(ios ? 24 : 0, { useNativeDriver: true }),
   }));
   // The separator stays on one baseline. Content and sticky headings start below its lower peaks.
@@ -159,8 +191,8 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
   }, [extension, scroll, top]);
   const pull = usePullWave(refresh);
   const frame = useMemo(
-    () => ({ wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole }),
-    [pull.wrap, pull.onScroll, pull.bounces, extension, tab, status, count, subtitle, scroll, whole],
+    () => ({ wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, intro, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole }),
+    [pull.wrap, pull.onScroll, pull.bounces, extension, intro, tab, status, count, subtitle, scroll, whole],
   );
   return (
     <FrameContext value={frame}>
