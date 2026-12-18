@@ -42,17 +42,17 @@ export function GroupFoot({ text }: { text: string }) {
   return <Type style={{ ...FOOT_BOX, fontSize: FOOT_SIZE, lineHeight: FOOT_LINE, color: c.sub }}>{text}</Type>;
 }
 
-export function Group({ children, marginTop = 0 }: { children: ReactNode; marginTop?: number }) {
+export function Group({ children }: { children: ReactNode }) {
   const { c } = useTokens();
   // The group's own corners round the first and last tile, and flex leaves no gap for a child that renders nothing.
-  if (!ios) return <View style={{ marginHorizontal: MARGIN, marginTop, gap: 2, borderRadius: 20, overflow: 'hidden' }}>{children}</View>;
+  if (!ios) return <View style={{ marginHorizontal: MARGIN, gap: 2, borderRadius: 20, overflow: 'hidden' }}>{children}</View>;
   const all = Children.toArray(children);
   const rows = all.map((child, n) => (
     <LastInGroup key={n} value={n === all.length - 1}>
       {child}
     </LastInGroup>
   ));
-  return <View style={{ marginHorizontal: MARGIN, marginTop, backgroundColor: c.surface, borderRadius: GROUP_RADIUS, borderCurve: 'continuous', overflow: 'hidden' }}>{rows}</View>;
+  return <View style={{ marginHorizontal: MARGIN, backgroundColor: c.surface, borderRadius: GROUP_RADIUS, borderCurve: 'continuous', overflow: 'hidden' }}>{rows}</View>;
 }
 
 type Tone = 'ink' | 'accent' | 'danger';
@@ -169,12 +169,16 @@ export function TileRow({
 
 const ICON_SIZE = ios ? 22 : 24;
 
+export function SettingsLeading({ children }: { children: ReactNode }) {
+  return <View aria-hidden style={{ width: ICON_SIZE, alignItems: 'center' }}>{children}</View>;
+}
+
 function SettingsIcon({ name, danger }: { name?: GlyphName; danger?: boolean }) {
   const { c } = useTokens();
   return (
-    <View aria-hidden style={{ width: ICON_SIZE }}>
+    <SettingsLeading>
       {name ? <Glyph name={name} size={ICON_SIZE} colour={danger ? c.danger : c.sub} weight="regular" /> : null}
-    </View>
+    </SettingsLeading>
   );
 }
 
