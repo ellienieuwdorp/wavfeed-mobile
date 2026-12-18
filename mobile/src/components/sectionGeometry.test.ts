@@ -12,7 +12,7 @@ import { SIGNAL_ROOM } from './waveform';
 
 type Node = { __getValue: () => number };
 const { Animated } = createRequire(import.meta.url)('react-native-web') as {
-  Animated: { Value: new (initial: number) => Node & { setValue: (n: number) => void } };
+  Animated: { Value: new (initial: number) => Node & { setValue: (n: number) => void; interpolate: (config: ReturnType<typeof geometry.titleGeometry>['scale']) => Node } };
 };
 
 test('the iOS indicator follows the waveform through a pull, a filtered title and collapse', () => {
@@ -25,6 +25,23 @@ test('the iOS indicator follows the waveform through a pull, a filtered title an
     assert.equal(inset(-safe + 30), cover);
     assert.equal(inset(2000), cover);
   }
+});
+
+test('a fitted large title and its baseline follow a pull, collapse and reversal', () => {
+  const layout = { start: -59, run: 34, top: 14, height: 52, baseline: 41, center: 22, ratio: 0.5, slot: 210, width: 280, reduce: false };
+  const scroll = new Animated.Value(layout.start);
+  const { scale, shift } = geometry.titleGeometry(layout);
+  const size = scroll.interpolate(scale);
+  const row = scroll.interpolate(shift);
+  const reduced = scroll.interpolate(geometry.titleGeometry({ ...layout, reduce: true }).scale);
+  const at = (distance: number) => {
+    scroll.setValue(layout.start + distance);
+    return [size.__getValue(), row.__getValue(), reduced.__getValue()];
+  };
+  assert.deepEqual([-50, 0, 17, 34, 900, 17].map(at), [
+    [0.75, -3.75, 0.75], [0.75, -3.75, 0.75], [0.625, -14.625, 0.5],
+    [0.5, -25.5, 0.5], [0.5, -25.5, 0.5], [0.625, -14.625, 0.5],
+  ]);
 });
 
 function week() {
