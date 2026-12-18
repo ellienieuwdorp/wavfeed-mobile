@@ -8,7 +8,7 @@ import { useReduceMotion } from '@/player/motion';
 const ease = { duration: 240, easing: Easing.inOut(Easing.cubic) };
 
 export function Reveal({ on, show, children, lazy = false }: {
-  on: boolean; lazy?: boolean; show: (edge: number, animated: boolean) => void; children: ReactNode;
+  on: boolean; lazy?: boolean; show?: (edge: number, animated: boolean) => void; children: ReactNode;
 }) {
   const [height, measure] = useState(0);
   const reduce = useReduceMotion();
@@ -24,7 +24,7 @@ export function Reveal({ on, show, children, lazy = false }: {
   if (lazy && !height && !on) return null;
   return (
     <Animated.View style={[{ overflow: 'hidden' }, reveal]} pointerEvents={on ? 'auto' : 'none'}
-      onLayout={(e) => {
+      onLayout={show && ((e) => {
         if (!on) {
           opening.current = true;
           return;
@@ -32,7 +32,7 @@ export function Reveal({ on, show, children, lazy = false }: {
         if (!opening.current || !height || e.nativeEvent.layout.height < height - 1) return;
         opening.current = false;
         if (typeof e.currentTarget !== 'number') e.currentTarget.measureInWindow((_, y, __, h) => show(y + h, !reduce));
-      }}
+      })}
       accessibilityElementsHidden={!on} importantForAccessibility={on ? 'auto' : 'no-hide-descendants'}>
       <View onLayout={(e) => measure(e.nativeEvent.layout.height)} style={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
         {children}

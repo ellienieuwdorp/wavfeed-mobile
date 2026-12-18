@@ -1,66 +1,25 @@
 /** A first sign-in edits a private draft. Settings applies each change to the signed-in Fan immediately (ADR-0031). */
-import { applicationId } from 'expo-application';
-import { openSettings } from 'expo-linking';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, ScrollView, type ScrollViewInstance, useWindowDimensions, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, ScrollView, type ScrollViewInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { NativeSwitch } from '@/components/NativeSwitch';
 import { Type } from '@/components/Type';
 import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
 import { useNow } from '@/lib/useNow';
 import { Header, useChoices } from '@/notifications/ui/Flow';
 import { ScheduleError, selected, type Preferences } from '@/notifications/types';
-import { Controls } from '@/notifications/ui/Controls';
+import { backgroundDetail } from '@/notifications/ui/choices';
+import { notificationSettings } from '@/notifications/ui/systemSettings';
+import { Controls, Master } from '@/notifications/ui/Controls';
 import { words } from '@/notifications/ui/copy';
 import { useKeepUp } from '@/state/KeepUpProvider';
-import { onboardingSpace } from '@/theme/textSize';
-import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
+import { useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const feed = () => router.dismissTo('/');
-
-async function notificationSettings() {
-  // UIApplication.openNotificationSettingsURLString on iOS 15.4 and later.
-  if (ios) {
-    await Linking.openURL('app-settings:notifications').catch(() => openSettings());
-    return;
-  }
-  if (Platform.OS === 'android' && Number(Platform.Version) >= 26 && applicationId) {
-    await Linking.sendIntent('android.settings.APP_NOTIFICATION_SETTINGS', [
-      { key: 'android.provider.extra.APP_PACKAGE', value: applicationId },
-    ]).catch(() => openSettings());
-    return;
-  }
-  await openSettings();
-}
-
-function Master({ on, toggle, detail, busy }: {
-  on: boolean; toggle: (next: boolean) => void; detail?: string; busy: boolean;
-}) {
-  const { c } = useTokens();
-  return (
-    <Pressable onPress={() => toggle(!on)} disabled={busy}
-      accessibilityRole="switch" accessibilityState={{ checked: on, disabled: busy }}
-      accessibilityLabel={words.enable} accessibilityHint={detail} android_ripple={ripple(c.track)}
-      style={({ pressed }) => ({
-        flexDirection: 'row', alignItems: 'center', gap: 12, marginHorizontal: 16, paddingHorizontal: 16,
-        minHeight: ios ? 62 : 64, paddingVertical: ios ? 12 : 8, backgroundColor: c.surface,
-        borderRadius: ios ? 22 : 18, overflow: 'hidden', opacity: pressedOpacity(pressed),
-      })}>
-      <View style={{ flex: 1, gap: 4 }}>
-        <Type style={{ fontSize: 17, fontWeight: '600', color: c.ink }}>{words.enable}</Type>
-        {detail ? <Type style={{ fontSize: 15, lineHeight: 20, color: c.sub }}>{detail}</Type> : null}
-      </View>
-      <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <NativeSwitch label={words.enable} value={on} onChange={toggle} />
-      </View>
-    </Pressable>
-  );
-}
 
 export default function Notifications() {
   const { c, dark } = useTokens();
@@ -74,28 +33,38 @@ export default function Notifications() {
       if (by > 0) scroll.current?.scrollTo({ y: offset.current + by, animated });
     });
   };
-  const background = useKeepUp().on;
-  const { setup, draft, setDraft, optIn, enabled, p, loaded, permission, update, request } = useChoices();
-  const { height, width, fontScale } = useWindowDimensions();
-  // On narrow phones the topic descriptions wrap beside the switches.
-  const wrapAllowance = Math.min(60, Math.max(0, 410 - width) * 3);
-  const space = setup ? onboardingSpace(height - insets.top - insets.bottom - wrapAllowance, fontScale) : 0;
-  const spacing = 14 + space * 1.5;
+  const background = useKeepUp();
+  const { setup, draft, setDraft, optIn, intent, enabled, p, loaded, permission, update, request } = useChoices();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
   const saved = setup && failure === 'delayed';
-  const blocked = permission === 'denied';
+  const blocked = permission === 'denied' || permission === 'channel';
   const unavailable = loaded && permission === 'unavailable';
-  const toggle = async (on: boolean) => {
-    if (busy || saved || !loaded || unavailable) return;
+  // The setup switch requests opt-in. The separate recovery link only opens Settings.
+  const resumeSetup = useRef(false);
+  useEffect(() => {
+    if (setup && resumeSetup.current && permission === 'granted') {
+      resumeSetup.current = false;
+      optIn(true);
+    }
+  }, [setup, permission, optIn]);
+  const recover = (resume = false) => {
+    resumeSetup.current = resume;
+    void notificationSettings(permission === 'channel').catch((error: unknown) => {
+      resumeSetup.current = false;
+      fail(error);
+    });
+  };
+  const toggle = async (on: boolean, retryOnly = false) => {
+    if (busy || saved || !loaded || (on && unavailable)) return;
+    if (on && blocked) return recover(setup);
     setBusy(true);
     setFailure(null);
     try {
-      optIn(on);
-      if (on && blocked) await notificationSettings();
-      else if (on && permission !== 'granted') await request();
-      if (!setup) await update({ paused: !on });
+      if (on && permission !== 'granted' && !await request()) return;
+      if (setup) optIn(on);
+      else if (on !== intent && !retryOnly) await update({ paused: !on });
     } catch (error) {
       fail(error);
     } finally {
@@ -127,7 +96,9 @@ export default function Notifications() {
   };
   const bottom = insets.bottom + (setup ? 20 : 28);
   const recovery = ios && parseInt(String(Platform.Version), 10) >= 18 ? words.allowIos : words.allow;
-  const detail = unavailable ? words.unavailable : blocked ? recovery : !setup && !background && selected(p) ? words.background : undefined;
+  const retry = permission === 'retryable' || (intent && permission === 'undetermined');
+  const detail = unavailable ? words.unavailable : permission === 'channel' ? words.channel : blocked ? recovery :
+    retry ? words.retry : enabled ? backgroundDetail(p, background) : undefined;
   const bg = dark ? c.bg : c.raised;
   return (
     <View style={{ flex: 1, backgroundColor: bg, paddingTop: insets.top }}>
@@ -138,16 +109,17 @@ export default function Notifications() {
           <ScrollView ref={scroll} style={{ flex: 1 }} onScroll={(e) => { offset.current = e.nativeEvent.contentOffset.y; }}
             scrollEventThrottle={16} contentContainerStyle={{ width: '100%', maxWidth: setup ? 520 : 560, alignSelf: 'center', paddingBottom: setup ? 16 : bottom }}>
             {setup ? (
-              <View style={{ paddingHorizontal: 24, paddingTop: spacing, paddingBottom: spacing }}>
+              <View style={{ paddingHorizontal: 24, paddingTop: 20, paddingBottom: 22 }}>
                 <WelcomeHeading title={words.title} sub={words.intro} />
               </View>
             ) : null}
-            <View style={{ marginTop: setup ? 0 : 12, marginBottom: setup ? spacing / 2 : 12 }}>
-              <Master on={enabled} toggle={(on) => void toggle(on)} busy={busy || saved || !loaded || unavailable} detail={detail} />
+            <View style={{ marginTop: setup ? 0 : 12 }}>
+              <Master on={intent} toggle={(on) => void toggle(on)} busy={busy || saved || !loaded || (unavailable && !intent)}
+                detail={detail} recover={blocked ? () => recover() : undefined} retry={retry ? () => void toggle(true, p.paused) : undefined} />
             </View>
             <View pointerEvents={!enabled || busy || saved ? 'none' : 'auto'} accessibilityElementsHidden={!enabled || saved}
               importantForAccessibility={!enabled || saved ? 'no-hide-descendants' : 'auto'} style={{ opacity: enabled && !saved ? 1 : 0.78 }}>
-              <Controls space={space} show={show} p={p} now={now} change={change} choosePages={() => router.push(setup ? '/notifications/pages?setup=1' : '/notifications/pages')} />
+              <Controls show={show} p={p} now={now} change={change} choosePages={() => router.push(setup ? '/notifications/pages?setup=1' : '/notifications/pages')} />
             </View>
             {!setup && failure ? <Type accessibilityRole="alert" style={{ color: c.danger, paddingHorizontal: 24, paddingTop: 12 }}>{words[failure]}</Type> : null}
           </ScrollView>

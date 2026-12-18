@@ -9,18 +9,18 @@ import { signInCheck } from '../bandcamp/signInCheck';
 import { copy } from '../copy';
 import { standingOf } from '../state/standing';
 
-type Props = { text?: string; onPress?: () => void; onClick?: () => void; onDismissRequest?: () => void; onChange?: (on: boolean) => void; children?: unknown };
+type Props = { label?: string; onRequestClose?: () => void; sub?: string; onPress?: () => void; onClick?: () => void; onDismissRequest?: () => void; onChange?: (on: boolean) => void; children?: unknown };
 type Element = { type: unknown; props: Props };
 
 function load(file: string, stubs: Record<string, unknown>) {
-  const exports = {} as { KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
+  const exports = {} as { wakesAllowed: () => Promise<boolean>; KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
   compile(new URL(file, import.meta.url)).runInNewContext({ exports, require: (name: string) => stubs[name] ?? {} });
   return exports;
 }
 
 /** An undefined initial preference starts at onboarding. A saved preference opens Settings. */
 async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, native: object | null = null) {
-  const seen = { on, settingsOpened: 0, path: '/connect', usage: false, fan: true };
+  const seen = { on, allowed: true, settingsOpened: 0, path: '/connect', usage: false, fan: true };
   const states: unknown[] = [];
   let hook = 0;
   const useState = (first: unknown) => {
@@ -32,7 +32,8 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
   const stubs: Record<string, unknown> = {
     react: { useEffect: () => {}, useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
     'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { Platform: { OS }, AppState: { addEventListener: () => ({}) } },
+    './WideButton': { WideButton: 'button' },
+    'react-native': { Modal: 'Modal', Platform: { OS }, AppState: { addEventListener: () => ({}) } },
     '@expo/ui/jetpack-compose': { Host: 'Host', AlertDialog: { Title: 'Title', Text: 'Body', ConfirmButton: 'Confirm', DismissButton: 'Dismiss' }, Text: 'Text', TextButton: 'TextButton' },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
     expo: { requireOptionalNativeModule: () => native },
@@ -42,10 +43,13 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
     '@/state/appState': { useAppState: () => ({ gather: { identity: seen.fan ? { fanId: 12 } : null, initialWalkDone: false, pausedReason: null } }) },
     '@/state/standing': { standingOf },
     '@/tally/Sharing': { useSharing: () => ({}) }, '@/tally/tally': { usageAskDue: () => (seen.usage = true) },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: seen.on, on: seen.on, setOn: (next: boolean) => (seen.on = next) }) },
+    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: seen.on, on: seen.on, allowed: seen.allowed, setOn: (next: boolean) => (seen.on = next) }) },
     './SettingsList': { SwitchCell: 'SwitchCell', Cell: 'Cell', GroupFoot: 'GroupFoot' },
   };
-  stubs['@/state/wakes'] = OS === 'ios' ? load('../state/wakes.ios.ts', stubs) : { wakesAllowed: async () => true };
+  if (OS === 'ios') {
+    const wakes = load('../state/wakes.ios.ts', stubs);
+    seen.allowed = await wakes.wakesAllowed();
+  }
   stubs['./ConfirmDialog'] = load('./ConfirmDialog.tsx', stubs);
   stubs['./KeepUpAsk'] = load('./KeepUpAsk.tsx', stubs);
   const render = on === undefined ? load('./FirstRunAsk.tsx', stubs).FirstRunAsk : load('./KeepUpSwitch.tsx', stubs).KeepUpSwitch;
@@ -61,9 +65,12 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
     return walk(render());
   };
   const cell = (type: string) => drawn().find((element) => element.type === type)?.props;
-  const press = (label: string) => drawn().find(({ type, props }) => type === 'TextButton' && (props.children as Element).props.children === label)?.props.onClick?.();
-  const back = () => drawn().find(({ props }) => props.onDismissRequest)?.props.onDismissRequest?.();
-  return { seen, cell, press, back, asking: () => drawn().some(({ type }) => type === 'TextButton') };
+  const press = (label: string) => {
+    if (on === undefined) return drawn().find(({ type, props }) => type === 'button' && props.label === label)?.props.onPress?.();
+    return drawn().find(({ type, props }) => type === 'TextButton' && (props.children as Element).props.children === label)?.props.onClick?.();
+  };
+  const back = () => on === undefined ? cell('Modal')?.onRequestClose?.() : drawn().find(({ props }) => props.onDismissRequest)?.props.onDismissRequest?.();
+  return { seen, cell, press, back, asking: () => !!cell(on === undefined ? 'Modal' : 'TextButton') };
 }
 
 test('Android offers background updates after sign-in, before history finishes or usage sharing can open', async () => {
@@ -115,7 +122,7 @@ for (const [when, on, opened] of [['on', true, 1], ['off', false, 0]] as const) 
     const { seen, cell } = await phone('ios', on, { isAllowed: async () => false });
     cell('Cell')?.onPress?.();
     assert.equal(seen.settingsOpened, opened);
-    assert.equal(cell('GroupFoot')?.text, opened ? copy.settings.refreshOff : copy.settings.keepUpFoot);
+    assert.equal(cell('SwitchCell')?.sub, opened ? copy.settings.refreshOff : copy.settings.keepUpFoot);
     cell('SwitchCell')?.onChange?.(!on);
     assert.equal(seen.on, !on);
   });

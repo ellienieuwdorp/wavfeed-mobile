@@ -35,12 +35,12 @@ export function useChoices() {
   if (!flow) throw new Error('Missing notification flow');
   const { draft, setDraft, preferences, optedIn, loaded, permission } = flow;
   const p = setup ? draft : preferences;
-  const active = setup ? optedIn : !p.paused && (optedIn || selected(p) || p.paused === false);
-  const enabled = loaded && permission === 'granted' && active;
+  const intent = setup ? optedIn : p.paused === false || selected(p);
+  const enabled = loaded && permission === 'granted' && intent;
   const setPage = setup ? async (id: string, mode: PageMode) => {
     setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
   } : flow.setPage;
-  return { ...flow, setup, enabled, p, setPage };
+  return { ...flow, setup, intent, enabled, p, setPage };
 }
 
 export function Header({ back }: { back?: () => void }) {
