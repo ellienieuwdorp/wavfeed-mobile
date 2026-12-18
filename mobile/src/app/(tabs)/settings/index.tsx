@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, PixelRatio, Platform, Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
@@ -17,8 +17,7 @@ import { Glyph } from '@/components/Glyph';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { Cell, Group, GroupFoot, GroupHead, SettingsRow, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton } from '@/components/SettingsList';
-import { SIGNAL_ROOM } from '@/components/waveform';
+import { Cell, Group, GroupFoot, GroupHead, SettingsLeading, SettingsRow, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
 import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
@@ -35,47 +34,25 @@ import { readOverview } from '@/store/queries';
 import { connectHref } from '@/tally/actions';
 import { feedbackFacts } from '@/tally/appFacts';
 import { useSharing } from '@/tally/Sharing';
-import { scaledSize } from '@/theme/textSize';
 import { setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
 
-function Dot({ colour }: { colour: string }) {
-  return <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: colour }} />;
-}
-
 type Status = { colour: string; title: string; sub?: string };
 
-/** The dot sits on the first status line, even when the name or the last update wraps. */
-function StatusLines({ colour, title, sub, heads }: Status & { heads: boolean }) {
+function Avatar({ url, initials, colour }: { url: string | null; initials: string; colour: string }) {
   const { c } = useTokens();
-  const { fontScale } = useWindowDimensions();
-  const face = heads ? (ios ? { fontSize: 17, lineHeight: 21 } : TILE_TITLE) : TILE_SUB;
+  const size = ios ? 28 : 32;
+  const face = { width: size, height: size, borderRadius: size / 2 };
   return (
-    <View style={{ flexDirection: 'row', gap: 8 }}>
-      <View style={{ height: scaledSize(face.lineHeight, fontScale, 'row'), justifyContent: 'center' }}>
-        <Dot colour={colour} />
-      </View>
-      <View style={{ flexShrink: 1, gap: 2 }}>
-        <Type style={{ ...face, color: heads ? c.ink : c.sub }}>{title}</Type>
-        {sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{raised(sub)}</Type> : null}
-      </View>
-    </View>
-  );
-}
-
-function Avatar({ url, initials }: { url: string | null; initials: string }) {
-  const { c } = useTokens();
-  const size = ios ? 40 : 48;
-  if (url !== null) {
-    // The stored address names Bandcamp's 50px size; the face asks for the one this screen draws (finding VIS-M3).
-    const sized = sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(size));
-    return <Image source={{ uri: sized }} style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.avatarBg }} />;
-  }
-  return (
-    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center' }}>
-      <Text allowFontScaling={false} style={{ fontSize: 13, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{initials}</Text>
+    <View style={{ ...face, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center' }}>
+      {url === null ? (
+        <Text allowFontScaling={false} style={{ fontSize: ios ? 11 : 12, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{initials}</Text>
+      ) : (
+        <Image source={{ uri: sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(size)) }} style={face} />
+      )}
+      <View style={{ position: 'absolute', right: -2, bottom: -2, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: c.surface, backgroundColor: colour }} />
     </View>
   );
 }
@@ -216,11 +193,15 @@ export default function Settings() {
   const fan = identity === null || status === 'demo' ? null : identity;
   const displayName = fan?.name || handle;
   const showName = fan !== null && (!connected || displayName !== handle);
-  const avatar = fan === null ? null : (
-    <Avatar
-      url={fan.avatarUrl}
-      initials={fanAvatarInitials({ name: fan.name, username: handle })}
-    />
+  const title = showName ? displayName : state.title;
+  const leading = (
+    <SettingsLeading>
+      {fan === null ? (
+        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: state.colour }} />
+      ) : (
+        <Avatar url={fan.avatarUrl} initials={fanAvatarInitials({ name: fan.name, username: handle })} colour={state.colour} />
+      )}
+    </SettingsLeading>
   );
   const open = (url: string) => void openURL(url).catch(() => undefined);
   const canShare = usage.canSend && usage.loaded;
@@ -237,21 +218,20 @@ export default function Settings() {
       {fan !== null && !connected && displayName !== handle ? (
         <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type>
       ) : null}
-      <StatusLines {...state} heads={!showName} />
+      {showName ? <Type style={{ ...TILE_SUB, color: c.sub }}>{state.title}</Type> : null}
+      {state.sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{raised(state.sub)}</Type> : null}
     </>
   );
   const account = (
-    <Group marginTop={12 - SIGNAL_ROOM}>
+    <Group>
       {ios ? (
-        <Cell leading={avatar} strong title={showName ? displayName : undefined} sub={details} />
+        <Cell leading={leading} strong={showName} title={title} sub={details} />
       ) : (
         <Tile>
           <View accessible style={TILE_ROW}>
-            {avatar}
+            {leading}
             <View style={{ flex: 1, gap: 2 }}>
-              {showName ? (
-                <Type style={{ ...TILE_TITLE, fontWeight: '500', color: c.ink }}>{displayName}</Type>
-              ) : null}
+              <Type style={{ ...TILE_TITLE, fontWeight: showName ? '500' : '400', color: c.ink }}>{title}</Type>
               {details}
             </View>
           </View>

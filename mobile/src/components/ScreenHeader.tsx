@@ -25,6 +25,7 @@ export function ScreenHeader({ children, settings = false, filteredBy = null, cl
         )}
       </AppBarTitle>
       <AppBarIntro>
+        {settings ? <View style={{ height: 12 }} /> : null}
         <UpdateBanner hideable={!settings} />
         {children}
       </AppBarIntro>
