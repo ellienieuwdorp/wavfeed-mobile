@@ -4,6 +4,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import type { ReleaseKey } from '@/domain/endpoints';
 import { aheadFrom } from '@/domain/upcoming';
 import { DAY_MS, HOUR_MS } from '@/lib/time';
+import { permission } from '@/notifications/native';
 import { readPreferences } from '@/notifications/preferences';
 import { intentOf } from '@/wishlist/membership';
 import { eligibleAlbum, watching } from '@/wishlist/reminders';
@@ -35,7 +36,7 @@ export async function readReminderChecks(db: SQLiteDatabase, now: number, only?:
   if (prefs.paused) return [];
   const pages = Object.keys(prefs.pages);
   const albums = prefs.wishlist === 'always' || (prefs.wishlist === 'ask' && Object.values(prefs.watches).some(Boolean));
-  if (!albums && !pages.length) return [];
+  if ((!albums && !pages.length) || await permission() !== 'granted') return [];
   const rows = await db.getAllAsync<Candidate>(
     `with targets as (
        select item_type, item_id, 0 as subscribed from wishlist_items where ? and item_type = 'a'

@@ -1,7 +1,7 @@
 /** Only a native build owns a notification queue. Expo Go shares its host's permissions and queue (ADR-0031). */
 import { Platform } from 'react-native';
 
-import type { Notice } from './types';
+import type { Notice, Permission } from './types';
 
 function load(): typeof import('./local') | null {
   if (Platform.OS !== 'ios' && Platform.OS !== 'android') return null;
@@ -21,7 +21,7 @@ export function installHandler(): void {
   local?.suppressForeground();
 }
 
-export async function permission(ask = false): Promise<'granted' | 'denied' | 'undetermined' | 'unavailable'> {
+export async function permission(ask = false): Promise<Permission> {
   if (!local) return 'unavailable';
   try {
     return await local.authorization(ask);

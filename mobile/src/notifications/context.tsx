@@ -2,15 +2,15 @@
 import { createContext, useContext } from 'react';
 
 import type { ReminderAlbums } from '@/wishlist/reminders';
-import type { PageMode, Preferences } from './types';
+import type { PageMode, Permission, Preferences } from './types';
 
 export type NotificationState = Pick<ReminderAlbums, 'facts' | 'checkedAt'> & {
   preferences: Preferences;
   loaded: boolean;
-  permission: 'granted' | 'denied' | 'undetermined' | 'unavailable';
+  permission: Permission;
   update: (patch: Partial<Preferences>) => Promise<void>;
   setPage: (bandId: string, mode: PageMode) => Promise<void>;
-  request: () => Promise<void>;
+  request: () => Promise<boolean>;
   watch: (key: string, enabled: boolean) => Promise<void>;
 };
 
