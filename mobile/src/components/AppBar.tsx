@@ -1,6 +1,7 @@
 /** The expanded tab title and the compact bar that takes over on scroll. Both hold the same trailing status. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, Platform, useWindowDimensions, View } from 'react-native';
+import { useAnimatedProps, useDerivedValue, useSharedValue, type DerivedValue, type SharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { copy } from '@/copy';
@@ -9,7 +10,7 @@ import { largeTitleSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 import { PullSpace, PullSurface, Separator, usePullWave } from './PullWave';
-import { TUCK } from './sectionGeometry';
+import { indicatorInset, TUCK } from './sectionGeometry';
 import { Type } from './Type';
 import { SIGNAL_ROOM } from './waveform';
 
@@ -25,6 +26,7 @@ const titleRow = { flexDirection: 'row', alignItems: 'baseline', gap: 20 } as co
  * expanded words, which end at least 12 above the edge, and only then do its own come in, so none reads twice.
  */
 const SOONEST = 24;
+const INITIAL_EXTENSION = ios ? 24 : 0;
 const SURFACE = [-12, -6] as const;
 const WORDS = [-6, -2] as const;
 /** Out of reach of a touch and of TalkBack, until the surface shows. */
@@ -35,6 +37,8 @@ type Frame = {
   onScroll: ReturnType<typeof usePullWave>['onScroll'];
   bounces: boolean;
   extension: Animated.Value;
+  indicatorExtension: SharedValue<number>;
+  indicatorTop: DerivedValue<number>;
   intro: Animated.Value;
   tab: keyof typeof copy.views;
   status: (count: number | null) => ReactNode;
@@ -57,6 +61,9 @@ export function useAppBar(count: number | null = null) {
   const setCount = frame?.setCount;
   useEffect(() => setCount?.(count), [count, setCount]);
   const offset = frame?.scroll;
+  const indicatorTop = frame?.indicatorTop;
+  // UIKit adds the safe area and adjusts the bottom as the native tab bar minimises.
+  const indicator = useAnimatedProps(() => ({ scrollIndicatorInsets: { top: indicatorTop?.get() ?? 0 } }));
   const ref = useCallback(
     (list: List | null) => {
       if (list === null || offset === undefined) return undefined;
@@ -67,7 +74,10 @@ export function useAppBar(count: number | null = null) {
   );
   return {
     wrap: frame?.wrap ?? ((list: ReactElement) => list),
-    scroll: frame === null ? {} : { ref, onScroll: frame.onScroll, bounces: frame.bounces, scrollEventThrottle: 16, overScrollMode: 'never' as const },
+    scroll: frame === null ? {} : {
+      ref, onScroll: frame.onScroll, bounces: frame.bounces, scrollEventThrottle: 16, overScrollMode: 'never' as const,
+      animatedProps: ios ? indicator : undefined,
+    },
   };
 }
 
@@ -98,6 +108,7 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
         onLayout={({ nativeEvent: { layout } }) => {
           const extension = Math.max(0, layout.height - inset - BAR);
           frame.extension.setValue(extension);
+          if (ios) frame.indicatorExtension.set(extension);
           frame.whole.setValue(Math.max(extension, SOONEST) - (ios ? insets.top : 0));
         }}
         style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin ? [{ translateY: pin }] : undefined }}
@@ -177,11 +188,12 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
   const [count, setCount] = useState<number | null>(null);
   const [subtitle, setSubtitle] = useState<string | null>(null);
   const { top } = useSafeAreaInsets();
+  const { height } = useWindowDimensions();
   const [{ scroll, whole, extension, intro }] = useState(() => ({
     scroll: new Animated.Value(ios ? -top : 0, { useNativeDriver: true }),
     whole: new Animated.Value(SOONEST, { useNativeDriver: true }),
     intro: new Animated.Value(0),
-    extension: new Animated.Value(ios ? 24 : 0, { useNativeDriver: true }),
+    extension: new Animated.Value(INITIAL_EXTENSION, { useNativeDriver: true }),
   }));
   // The separator stays on one baseline. Content and sticky headings start below its lower peaks.
   const edge = useMemo(() => {
@@ -190,9 +202,15 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
     return positive(Animated.subtract(extension, positive(Animated.add(scroll, ios ? top : 0))));
   }, [extension, scroll, top]);
   const pull = usePullWave(refresh);
+  const { scrollY } = pull;
+  const indicatorExtension = useSharedValue(INITIAL_EXTENSION);
+  const indicatorTop = useDerivedValue(() => indicatorInset(TAB_COVER, indicatorExtension.get(), scrollY.get(), top));
   const frame = useMemo(
-    () => ({ wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, intro, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole }),
-    [pull.wrap, pull.onScroll, pull.bounces, extension, intro, tab, status, count, subtitle, scroll, whole],
+    () => ({
+      wrap: pull.wrap, onScroll: pull.onScroll, bounces: pull.bounces, extension, indicatorExtension, indicatorTop,
+      intro, tab, status, count, setCount, subtitle, setSubtitle, scroll, whole,
+    }),
+    [pull.wrap, pull.onScroll, pull.bounces, extension, indicatorExtension, indicatorTop, intro, tab, status, count, subtitle, scroll, whole],
   );
   return (
     <FrameContext value={frame}>
@@ -200,6 +218,8 @@ export function AppBarFrame({ refresh, tab, status, background, children }: { re
         <PullSurface pull={pull}>{children}</PullSurface>
         <CollapsedBar frame={frame} background={background} />
         <Animated.View pointerEvents="none" style={{ position: 'absolute', top: top + BAR, left: 0, right: 0, transform: [{ translateY: edge }] }}>
+          {/* Android has no indicator inset. Cover the native thumb inside the title gutter only. */}
+          {ios ? null : <View style={{ position: 'absolute', end: 0, bottom: 0, width: 8, height, backgroundColor: background }} />}
           <Separator pull={pull} />
         </Animated.View>
       </View>
