@@ -100,7 +100,7 @@ export function AppBarTitle({ subtitle, children }: { subtitle: string | null; c
           frame.extension.setValue(extension);
           frame.whole.setValue(Math.max(extension, SOONEST) - (ios ? insets.top : 0));
         }}
-        style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin && frame.tab !== 'settings' ? [{ translateY: pin }] : undefined }}
+        style={{ paddingTop: inset + TITLE_TOP, minHeight: inset + BAR, transform: pin ? [{ translateY: pin }] : undefined }}
       >
         <View style={{ ...titleRow, paddingHorizontal: type.gutter, paddingBottom: children ? 8 : 12 }}>
           <Type scale="head" accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.65}
