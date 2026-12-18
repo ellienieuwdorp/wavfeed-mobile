@@ -15,7 +15,7 @@ import { NotificationContext, type NotificationState } from './context';
 import { useNoticeDestination } from './destination';
 import { readFacts } from './facts';
 import { listen, permission } from './native';
-import { changes, readPreferences } from './preferences';
+import { activeFan, changes, selection } from './preferences';
 import { editChoices, reconcile, takeTap } from './runtime';
 import { NO_REMINDERS, pageChoices, type Preferences, type ReleaseFact } from './types';
 
@@ -51,10 +51,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
   const wantsFacts = snapshot.owner === owner && !snapshot.preferences.paused && snapshot.preferences.wishlist !== 'off';
   const [music, setMusic] = useState<ReminderAlbums>({ owner: null, facts: empty, checkedAt: 0 });
+  const latest = useRef(0);
   const read = useCallback(async () => {
     if (owner === null) return;
-    const [preferences, status] = await Promise.all([readPreferences(db), permission()]);
-    setSnapshot({ owner, preferences, permission: status, loaded: true });
+    const id = ++latest.current;
+    const [{ prefs }, status] = await Promise.all([selection(db, owner), permission()]);
+    if (id === latest.current) setSnapshot({ owner, preferences: prefs, permission: status, loaded: true });
+    return status;
   }, [db, owner]);
 
   useEffect(() => {
@@ -91,23 +94,25 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [db, owner, wantsFacts, settled]);
   useEffect(() => factsReader.current?.request(), [db, owner, wantsFacts, settled, version]);
 
-  const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = true) => {
+  const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = false) => {
     if (owner === null) return;
     await editChoices(db, owner, patch, ask);
-    await read();
+    if (await activeFan(db) === owner) await read();
   }, [db, owner, read]);
   const value = useMemo<NotificationState>(() => ({
     ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
     facts: owner === music.owner ? music.facts : empty,
     checkedAt: owner === music.owner ? music.checkedAt : 0,
-    update: (patch) => edit(() => patch, false),
+    update: (patch) => edit(() => patch),
     request: async () => {
-      if (owner === null) return;
+      if (owner === null || await activeFan(db) !== owner) return false;
       await permission(true);
-      await read();
+      if (await activeFan(db) !== owner) return false;
+      const status = await read();
       await reconcile(db);
+      return status === 'granted';
     },
-    setPage: (id, mode) => edit((p) => ({ pages: pageChoices(p, id, mode) }), mode !== 'off'),
+    setPage: (id, mode) => edit((p) => ({ pages: pageChoices(p, id, mode) })),
     watch: (key, enabled) => edit((p) =>
       p.paused || p.wishlist === 'off' ? {} : { watches: { ...p.watches, [key]: enabled } }, enabled),
   }), [snapshot, music, owner, edit, read, db]);

@@ -1,6 +1,9 @@
 /** On-device reminder settings, dated evidence and delivery intents (ADR-0031). Times are Unix milliseconds. */
 export class ScheduleError extends Error {}
 
+export const CHANNEL = 'reminders';
+export type Permission = 'granted' | 'denied' | 'undetermined' | 'unavailable' | 'retryable' | 'channel';
+
 export type PageMode = 'all' | 'full' | 'off';
 
 export type Preferences = {

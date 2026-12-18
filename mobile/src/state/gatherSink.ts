@@ -81,13 +81,15 @@ export function loadGatherState({ db, setGather }: SinkDeps): Promise<GatherStat
   });
 }
 
-export function patchGather({ db, setGather }: SinkDeps, patch: Partial<GatherState>): Promise<GatherState> {
+export function patchGather({ db, setGather }: SinkDeps, patch: Partial<GatherState>, source: 'app' | 'turn' = 'app'): Promise<GatherState> {
   return serial(async () => {
     if (patch.phase !== undefined) phases.set(db, patch.phase);
     const held = await readStoredGather(db);
     const next = { ...held, ...patch };
-    // A turn still running when Settings signed out hears Bandcamp say so; the Fan's own sign-out stands.
-    if (held.pausedReason === 'not_connected' && patch.pausedReason === 'logged_out') next.pausedReason = 'not_connected';
+    // A probe that started before sign-out can still report success. Only Connect can resume a held Fan.
+    if (held.pausedReason === 'not_connected' && (patch.pausedReason === 'logged_out' || (source === 'turn' && held.identity))) {
+      next.pausedReason = 'not_connected';
+    }
     await writeKv(db, GATHER_KEY, next);
     setGather(next);
     return next;
@@ -211,7 +213,7 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
         if (firstProbe || changed) invalidate();
         firstProbe = false;
       }
-      await patchGather(deps, patch);
+      await patchGather(deps, patch, 'turn');
       if (patch.collection) invalidate();
     },
     readBackoff: (family) => readBackoff(db, family),

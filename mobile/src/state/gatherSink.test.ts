@@ -18,9 +18,21 @@ import { countForProjection, insertRawDocument } from '../store/rawDocuments';
 import { errorReports } from '../tally/errors';
 import { turnSharingOn } from '../tally/outbox';
 import { projectionSkipped } from '../tally/tally';
-import { createGatherSink, GATHER_KEY, replayAtLaunch } from './gatherSink';
+import { createGatherSink, GATHER_KEY, patchGather, replayAtLaunch } from './gatherSink';
 
 const AT = Math.floor(Date.UTC(2026, 8, 29, 12, 0, 0) / 1000);
+
+test('a late successful refresh probe cannot undo a sign-out, but Connect can', async (t) => {
+  const deps = { db: await testDb(t), setGather: () => undefined, invalidate: () => undefined };
+  const sink = createGatherSink(deps);
+  const signedIn = { identity: { fanId: FAN_ID, username: 'fan' }, pausedReason: null };
+  await sink.patchGatherState(signedIn);
+  await patchGather(deps, { pausedReason: 'not_connected' });
+  await sink.patchGatherState(signedIn);
+  assert.equal((await sink.readGatherState()).pausedReason, 'not_connected');
+  await patchGather(deps, signedIn);
+  assert.equal((await sink.readGatherState()).pausedReason, null);
+});
 
 async function foldOnce(entries: readonly unknown[]): Promise<SkippedCounts[]> {
   const { db } = await openTestStore();

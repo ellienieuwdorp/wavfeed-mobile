@@ -3,11 +3,12 @@
  * After setup, the optional usage sheet (ADR-0021) waits for another visit.
  */
 import { router, usePathname } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { takeSetup } from '@/notifications/ui/firstRun';
+import { showFeedFor } from '@/notifications/ui/firstVisit';
 import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { standingOf } from '@/state/standing';
@@ -36,6 +37,7 @@ export function FirstRunAsk() {
   if (!ready || !askBackground) return null;
   return (
     <KeepUpAsk
+      onboarding
       onAnswer={(on) => {
         setAnswered(true);
         setOn(on);
@@ -50,7 +52,7 @@ function useRemainingAsks(ready: boolean, pathname: string) {
   const fanId = gather.identity?.fanId ?? null;
   const [checked, setChecked] = useState<number | null>(null);
   const [deferred, setDeferred] = useState(false);
-  const asked = useRef(false);
+  const [usageSeen, setUsageSeen] = useState(false);
   const due = ready && usageAskDue({ canSend, loaded, sharing, fanId, pathname });
   useEffect(() => {
     if (!ready || fanId === null || checked === fanId) return;
@@ -77,20 +79,25 @@ function useRemainingAsks(ready: boolean, pathname: string) {
     return () => change.remove();
   }, [ready, deferred]);
   useEffect(() => {
-    if (!due || deferred || checked !== fanId || asked.current) return;
+    if (!due || deferred || checked !== fanId || usageSeen) return;
     let active = true;
     const present = () => {
       if (active) router.push('/usage');
     };
     readKv<boolean>(db, USAGE_ASKED_KEY)
       .then((held) => {
-        if (!active || held !== null) return;
-        asked.current = true;
+        if (!active) return;
+        if (held !== null) return setUsageSeen(true);
         return writeKv(db, USAGE_ASKED_KEY, true).then(present);
       })
       .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [db, due, deferred, checked, fanId]);
+  }, [db, due, deferred, checked, fanId, usageSeen]);
+
+  const clear = ready && pathname === '/' && checked === fanId && (!canSend || (loaded && (!due || usageSeen)));
+  useEffect(() => {
+    if (clear && fanId !== null) return showFeedFor(fanId);
+  }, [clear, fanId]);
 }

@@ -18,6 +18,7 @@ import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import type { GatherReason } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
 import { reportCode } from '@/tally/errors';
+import { appearance } from '@/theme/tokens';
 import { loadMembership, retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState } from './gatherSink';
@@ -112,6 +113,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     let alive = true;
     void openSharedStore().then(
       async (store) => {
+        await appearance.restore(store);
         await replayOnce(store, (done, total) => alive && setReplaying({ done, total }));
         await loadGatherState({ db: store, setGather, invalidate: () => undefined }).catch(() => undefined);
         if (!alive) return;
@@ -182,7 +184,13 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     await retireWishlist(db);
     removed.add(db);
     setDb(null);
-    await removeSharedStore();
+    try {
+      await removeSharedStore();
+    } catch (error) {
+      // The account screen has unmounted and the old handle is closed. Offer a fresh open.
+      setFailed({ error });
+      throw error;
+    }
     setGather(EMPTY_GATHER_STATE);
     setStopped(false);
     setGeneration((g) => g + 1);

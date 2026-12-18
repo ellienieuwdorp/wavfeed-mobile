@@ -19,24 +19,26 @@ import { useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 
-function Step({ space, icon, title, detail }: { space: number; icon: GlyphName; title: string; detail: string }) {
+function Step({ icon, title, detail, last = false }: { icon: GlyphName; title: string; detail: string; last?: boolean }) {
   const { c } = useTokens();
-  const badge = 36 + space;
   return (
-    <View accessible style={{ flexDirection: 'row', gap: 10 + space / 3 }}>
-      <View aria-hidden style={{ width: badge, height: badge, borderRadius: badge / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tint }}>
-        <Glyph name={icon} size={20 + space / 3} weight="medium" colour={c.accentText} />
+    <View accessible style={{ flexDirection: 'row', gap: 14 }}>
+      <View aria-hidden style={{ alignItems: 'center' }}>
+        <View style={{ width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: c.tint }}>
+          <Glyph name={icon} size={18} weight="medium" colour={c.accentText} />
+        </View>
+        {!last ? <View style={{ flexGrow: 1, width: 2, borderRadius: 1, marginVertical: 6, backgroundColor: c.avatarBg }} /> : null}
       </View>
-      <View style={{ flex: 1, gap: 3 + space / 4 }}>
-        <Type scale="head" style={{ fontSize: (ios ? 17 : 16) + space / 12, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
-        <Type style={{ fontSize: 15 + space / 12, lineHeight: 21 + space / 6, color: c.sub }}>{detail}</Type>
+      <View style={{ flex: 1, gap: 3, paddingBottom: last ? 0 : 24 }}>
+        <Type scale="head" style={{ fontSize: ios ? 17 : 16, lineHeight: 22, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
+        <Type style={{ fontSize: 15, lineHeight: 21, color: c.sub }}>{detail}</Type>
       </View>
     </View>
   );
 }
 
 export default function Welcome() {
-  const { c } = useTokens();
+  const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
   const { height, fontScale } = useWindowDimensions();
   const space = onboardingSpace(height - insets.top - insets.bottom, fontScale);
@@ -65,15 +67,20 @@ export default function Welcome() {
   return (
     <ScrollView
       onLayout={welcomeLaidOut}
-      style={{ flex: 1, backgroundColor: c.bg }}
-      contentContainerStyle={{ flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: insets.top + 14 + space * 1.5, paddingBottom: insets.bottom + 12 + space * 2 / 3 }}
+      style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised }}
+      contentContainerStyle={{
+        flexGrow: 1, alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24,
+        paddingTop: insets.top + 14 + space / 2, paddingBottom: insets.bottom + 12 + space * 2 / 3,
+      }}
     >
       <WelcomeHeading title={w.title} sub={w.sub} onMarkDisplayed={welcomeMarkDisplayed} />
-      <View style={{ flexGrow: 1, justifyContent: 'space-evenly', paddingVertical: 24 + space, gap: 16 }}>
-        <Step space={space} icon="phone" title={w.account} detail={w.custody} />
-        <Step space={space} icon="mail" title={w.email} detail={w.confirm} />
-        <Step space={space} icon="history" title={w.history} detail={w.progress} />
+      <View style={{ flexGrow: 1, height: 28, maxHeight: 88 }} />
+      <View style={{ padding: 16, borderRadius: ios ? 22 : 18, backgroundColor: c.surface }}>
+        <Step icon="phone" title={w.account} detail={w.custody} />
+        <Step icon="mail" title={w.email} detail={w.confirm} />
+        <Step icon="history" title={w.history} detail={w.progress} last />
       </View>
+      <View style={{ flexGrow: 2, height: 32 }} />
       <View style={{ gap: 10 }}>
         <WideButton label={w.signIn} kind="filled" disabled={loading} onPress={() => router.push(connectHref('first_run'))} />
         <WideButton label={w.lookAround} kind="tonal" busy={loading} onPress={lookAround} />

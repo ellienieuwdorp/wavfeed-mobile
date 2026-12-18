@@ -28,6 +28,12 @@ export type GlyphName =
   | 'bell'
   | 'bellOn'
   | 'mail'
+  | 'person'
+  | 'signOut'
+  | 'trash'
+  | 'chart'
+  | 'shield'
+  | 'document'
   | 'history'
   | 'phone'
   | 'external'
@@ -55,6 +61,12 @@ const GLYPHS: Readonly<Record<GlyphName, { sf: SFSymbol; md: AndroidSymbol; ion:
   bell: { sf: 'bell', md: 'notifications', ion: 'notifications-outline' },
   bellOn: { sf: 'bell.fill', md: 'notifications_active', ion: 'notifications' },
   mail: { sf: 'envelope', md: 'mail', ion: 'mail-outline' },
+  person: { sf: 'person', md: 'person', ion: 'person-outline' },
+  signOut: { sf: 'rectangle.portrait.and.arrow.right', md: 'logout', ion: 'log-out-outline' },
+  trash: { sf: 'trash', md: 'delete', ion: 'trash-outline' },
+  chart: { sf: 'chart.bar', md: 'bar_chart', ion: 'bar-chart-outline' },
+  shield: { sf: 'shield', md: 'shield', ion: 'shield-outline' },
+  document: { sf: 'doc.text', md: 'description', ion: 'document-text-outline' },
   history: { sf: 'clock', md: 'schedule', ion: 'time-outline' },
   phone: { sf: 'iphone', md: 'smartphone', ion: 'phone-portrait-outline' },
   external: { sf: 'arrow.up.right', md: 'open_in_new', ion: 'open-outline' },

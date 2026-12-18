@@ -1,6 +1,6 @@
 /** Week headings stick beneath the compact tab title or the native bar of a pushed screen. The first band's
  * colour extends into a pushed glass bar as the two meet. A pushed list that opens on a band has the fill from the start. */
-import { createContext, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type Ref } from 'react';
+import { createContext, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode, type Ref } from 'react';
 import { Animated, Platform, View, type LayoutChangeEvent } from 'react-native';
 // @ts-expect-error: React Native ships ScrollView's own sticky header with no types at its path.
 import ScrollViewStickyHeader from 'react-native/Libraries/Components/ScrollView/ScrollViewStickyHeader';
@@ -13,15 +13,12 @@ import { sep } from '@/copy';
 import { setOnChange, sharedBy } from '@/lib/sharedValues';
 import { useTokens } from '@/theme/tokens';
 
+import { TAB_PAD, TUCK, WEEK_LINE as LINE } from './sectionGeometry';
 import { Type } from './Type';
 
 const ios = Platform.OS === 'ios';
 /** 1 + 10 + 14 + 10 + 1: the band is 36 high at the default text size, its rules included; larger text grows it. */
 const BAND_PAD = 10;
-const TAB_PAD = 8;
-const LINE = 14;
-/** A stuck band stops this far under the bar's edge, so its top rule sits under the filled bar and leaves no seam. */
-const TUCK = 1;
 /**
  * The glass bar's fill runs from clear to whole over this much scroll past the first band's stick point, the band's own height
  * at the default text size, so it is whole before any row clears the band into the bar. It follows the offset with no
@@ -164,21 +161,35 @@ const solidOn = sharedBy((shifted: Animated.AnimatedAddition, bands: Bands) => {
 function TabWeek({ ref, scrollAnimatedValue, onLayout, ...props }: StickyProps<Animated.AnimatedAddition>) {
   const sticky = useRef<StickyHandle>(null);
   const [edge] = useState(() => {
-    const next = new Animated.Value(props.nextHeaderLayoutY ?? NO_BAND);
+    let last = props.nextHeaderLayoutY;
+    const next = new Animated.Value(last ?? 0);
+    const present = new Animated.Value(last === undefined ? 0 : 1);
     const height = new Animated.Value(0);
     return {
       start: Animated.subtract(next, height),
-      move: setOnChange(next, props.nextHeaderLayoutY ?? NO_BAND),
+      present,
+      move(header: StickyHandle | null, y: number | undefined) {
+        if (last === y) return;
+        // ScrollViewStickyHeader uses zero for a missing collision point.
+        header?.setNextHeaderY(y ?? 0);
+        next.setValue(y ?? 0);
+        if (last === undefined || y === undefined) present.setValue(y === undefined ? 0 : 1);
+        last = y;
+      },
       measure: setOnChange(height, 0),
     };
   });
   useImperativeHandle(ref, () => ({
     setNextHeaderY(y) {
-      sticky.current?.setNextHeaderY(y);
-      edge.move(y);
+      edge.move(sticky.current, y);
     },
   }), [edge]);
-  const opacity = useMemo(() => Animated.subtract(scrollAnimatedValue, edge.start).interpolate({
+  // ScrollView sends layout changes through the ref, but a removed week sends
+  // no layout. Reconcile even when the previous render also lacked a cached y.
+  useLayoutEffect(() => {
+    edge.move(sticky.current, props.nextHeaderLayoutY);
+  });
+  const opacity = useMemo(() => Animated.multiply(edge.present, Animated.subtract(scrollAnimatedValue, edge.start)).interpolate({
     inputRange: [0, TAB_PAD], outputRange: [1, 0], extrapolate: 'clamp',
   }), [edge, scrollAnimatedValue]);
   const measure = (event: LayoutChangeEvent) => {

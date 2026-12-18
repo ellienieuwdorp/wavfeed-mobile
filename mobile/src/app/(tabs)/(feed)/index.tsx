@@ -8,12 +8,13 @@ import { useLayoutEffect } from 'react';
 import { ScrollView, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { CoverTile, ModuleHead, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
+import { CoverTile, OverlapPanel, QuoteLine, releaseKey } from '@/components/Curated';
 import { useAppBar } from '@/components/AppBar';
 import { CaptionLevel } from '@/components/CaptionLevel';
 import { Discovery } from '@/components/discovery/Discovery';
 import { EMPTY_PLACE } from '@/components/EmptyState';
 import { FirstLoadLanding } from '@/components/filter/FilterEase';
+import { ModuleSection } from '@/components/ModuleSection';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
@@ -54,14 +55,11 @@ export default function Feed() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ ...EMPTY_PLACE, paddingBottom: 32 + clearance }}
     >
-      <ScreenHeader />
-      <Invitation ready={loaded} />
+      <ScreenHeader><Invitation ready={loaded} /></ScreenHeader>
       {curated !== null && !empty ? (
-        <FirstLoadLanding view="feed" style={{ gap: 24, paddingTop: 8 }}>
+        <FirstLoadLanding view="feed">
           {curated.newFromPages.length > 0 ? (
-            <View>
-              {/* New releases with the people filter off, the Fan's tags and minimum kept. */}
-              <ModuleHead title={copy.feed.fromPages} more={() => openReleases('0')} />
+            <ModuleSection title={copy.feed.fromPages} more={() => openReleases('0')}>
               <CaptionLevel tiles={curated.newFromPages.map(releaseKey)}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingHorizontal: type.gutter }}>
                   {curated.newFromPages.map((item) => (
@@ -69,29 +67,25 @@ export default function Feed() {
                   ))}
                 </ScrollView>
               </CaptionLevel>
-            </View>
+            </ModuleSection>
           ) : null}
           {curated.boughtByFollowed.length > 0 ? (
-            <View>
-              {/* New releases with the people filter on at 1+, the Fan's tags kept. */}
-              <ModuleHead title={copy.feed.boughtByFollowed} more={() => openReleases('1')} />
+            <ModuleSection title={copy.feed.boughtByFollowed} more={() => openReleases('1')}>
               <View style={{ gap: 12, paddingHorizontal: type.gutter }}>
                 {curated.boughtByFollowed.map((item) => (
                   <OverlapPanel key={releaseKey(item)} item={item} since={curated.boughtSince} now={now} />
                 ))}
               </View>
-            </View>
+            </ModuleSection>
           ) : null}
           {curated.inTheirOwnWords.length > 0 ? (
-            <View>
-              <ModuleHead title={copy.feed.ownWords} />
-              {/* A quote's own 12pt padding sits in the head's 12pt margin, so the first art starts 12 under the head and its press area stays whole. */}
-              <View style={{ marginTop: -12 }}>
+            <ModuleSection title={copy.feed.ownWords}>
+              <View style={{ marginTop: -10 }}>
                 {curated.inTheirOwnWords.map((q) => (
                   <QuoteLine key={`${q.fan.fanId}:${q.item.itemType}:${q.item.itemId}`} quote={q} now={now} />
                 ))}
               </View>
-            </View>
+            </ModuleSection>
           ) : null}
         </FirstLoadLanding>
       ) : null}

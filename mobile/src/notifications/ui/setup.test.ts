@@ -6,7 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import { compile } from '../../../test/compile';
 import { testDb } from '../../../test/nodeDb';
-import { onboardingSpace } from '../../theme/textSize';
+import { backgroundDetail } from './choices';
 import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
 import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '../types';
@@ -15,13 +15,15 @@ import { offerSetup, takeSetup } from './firstRun';
 
 type Props = {
   onPress?: () => void; disabled?: boolean; children?: unknown; label?: string; kind?: string;
+  on?: boolean; detail?: string; href?: string; recover?: () => void; retry?: () => void; toggle?: (on: boolean) => void;
   choosePages?: () => void; value?: unknown;
   setPage?: (id: string, mode: string) => Promise<void>;
   change?: (patch: Partial<Preferences>) => void;
+  p?: Preferences; segments?: { key: string; label: string }[]; onChange?: (value: string | boolean) => void;
 };
 type Node = { type: string | ((props: Props) => Node | null); props: Props };
 
-function mount(file: string, stubs: Record<string, unknown>) {
+function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<ReturnType<typeof testDb>>) {
   const values: unknown[] = [];
   let i = 0;
   const useState = (first: unknown) => {
@@ -32,16 +34,20 @@ function mount(file: string, stubs: Record<string, unknown>) {
   const jsx = (type: unknown, props: Props) => ({ type, props });
   let context: unknown;
   const modules: Record<string, unknown> = {
-    react: { createContext: () => 'provider', useContext: () => context, useState, useRef: (current: unknown) => ({ current }), useEffect: (run: () => void) => run() },
+    react: { createContext: () => 'provider', useContext: () => context, useState, useRef: (current: unknown) => useState({ current })[0], useEffect: (run: () => void) => run() },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/state/standing': { standingOf },
-    '@/theme/textSize': { onboardingSpace },
+    '@/state/appState': { useAppState: () => ({ db, gather }) },
+    '@/notifications/ui/firstRun': { takeSetup },
+    '@/store/kv': kv,
+    '@/notifications/ui/choices': { backgroundDetail },
+    './copy': { words },
     '@/theme/tokens': { useTokens: () => ({ c: {} }), ripple: () => undefined },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0, top: 0 }) },
     ...stubs,
   };
   function load(path: string) {
-    const exports = {} as Record<string, () => Node>;
+    const exports = {} as Record<string, (props?: Props) => Node>;
     compile(new URL(path, import.meta.url)).runInNewContext({ exports, require: (id: string) => modules[id] ?? {} });
     return exports;
   }
@@ -49,7 +55,6 @@ function mount(file: string, stubs: Record<string, unknown>) {
     modules['../types'] = modules['@/notifications/types'];
     modules['../context'] = modules['@/notifications/context'];
     modules['./pageImages'] = modules['@/notifications/ui/pageImages'];
-    modules['./copy'] = { words };
     modules['@/notifications/ui/Flow'] = load('./Flow.tsx');
     const index = load('./../../app/notifications/index.tsx');
     const pages = load('./../../app/notifications/pages.tsx');
@@ -62,66 +67,132 @@ function mount(file: string, stubs: Record<string, unknown>) {
     if (typeof node.type === 'function') return walk(node.type(node.props));
     return [node, ...([node.props.children].flat() as Node[]).flatMap(walk)];
   };
-  return () => {
+  return (props?: Props) => {
     i = 0;
-    return walk((exports.default ?? exports.FirstRunAsk)?.() ?? null);
+    return walk((exports.default ?? exports.FirstRunAsk ?? exports.Controls)?.(props) ?? null);
   };
 }
 
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
+test('wishlist reminders start off, suggest all albums and remember an explicit choice', () => {
+  let p = NO_REMINDERS;
+  const render = mount('./Controls.tsx', {
+    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { hairlineWidth: 1 } },
+    '@/components/Segmented': { Segmented: 'modes' },
+  });
+  const controls = () => render({ p, change: (patch) => { p = { ...p, ...patch }; } });
+  const toggle = () => controls().find(({ props }) => props.label === words.wishlist)?.props;
+  const modes = () => controls().find(({ type }) => type === 'modes')?.props;
+  assert.equal(toggle()?.value, false);
+  toggle()?.onChange?.(true);
+  assert.deepEqual([p.wishlist, modes()?.value], ['always', 'always']);
+  assert.deepEqual(Array.from(modes()?.segments ?? [], (s) => [s.key, s.label]), [['always', words.always], ['ask', words.ask]]);
+  modes()?.onChange?.('ask');
+  toggle()?.onChange?.(false);
+  assert.equal(p.wishlist, 'off');
+  toggle()?.onChange?.(true);
+  assert.deepEqual([p.wishlist, modes()?.value], ['ask', 'ask']);
+});
+
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
-  for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'retry', 'pages']) {
+  for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'restore', 'retry', 'pages', 'dismiss', 'settings']) {
     let requests = 0;
-    let permission = 'undetermined';
+    const setup = action !== 'settings';
+    let permission = setup ? 'undetermined' : 'channel';
+    let preferences: Preferences = setup ? NO_REMINDERS : { ...NO_REMINDERS, wishlist: 'always' };
+    const settings: boolean[] = [];
     const saved: Preferences[] = [];
     const exits: string[] = [];
     const pushes: string[] = [];
     const render = mount('../../app/notifications/_layout.tsx', {
-      'react-native': { Platform: { OS: 'ios' }, Pressable: 'press', useWindowDimensions: () => ({ height: 800, width: 390, fontScale: 1 }) },
-      'expo-router': { usePathname: () => '/notifications', useLocalSearchParams: () => ({ setup: '1' }), router: { push: (path: string) => pushes.push(path), dismissTo: (path: string) => exits.push(path) } },
-      '@/state/appState': { useAppState: () => ({ gather }) },
-      '@/state/KeepUpProvider': { useKeepUp: () => ({ on: true }) },
+      'react-native': { Platform: { OS: 'ios' } },
+      'expo-router': { Redirect: 'redirect', usePathname: () => '/notifications', useLocalSearchParams: () => setup ? { setup: '1' } : {}, router: { push: (path: string) => pushes.push(path), dismissTo: (path: string) => exits.push(path) } },
+      '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: setup, on: setup, allowed: false }) },
       '@/lib/useNow': { useNow: () => new Date() },
       '@/components/WideButton': { WideButton: 'button' },
       '@/notifications/context': { useNotifications: () => ({
-        loaded: true, permission, preferences: NO_REMINDERS, request: async () => {
+        loaded: true, permission, preferences, request: async () => {
           requests++;
-          permission = action === 'denied' ? 'denied' : 'granted';
+          permission = action === 'denied' || action === 'restore' ? 'denied' : action === 'dismiss' && requests === 1 ? 'retryable' : 'granted';
+          return permission === 'granted';
         }, update: async (p: Preferences) => {
           saved.push(p);
+          preferences = { ...preferences, ...p };
           if (action === 'retry') throw new ScheduleError();
         },
       }) },
       '@/notifications/types': { NO_REMINDERS, selected, pageChoices, ScheduleError },
       '@/notifications/ui/copy': { words },
-      '@/notifications/ui/Controls': { Controls: 'controls' },
+      '@/notifications/ui/Controls': { Master: 'master', Controls: 'controls' },
+      '@/notifications/ui/systemSettings': { notificationSettings: async (channel: boolean) => settings.push(channel) },
       '@/notifications/ui/Pages': { Pages: 'pages' },
       '@/notifications/ui/pageImages': { usePageList: () => ({}) },
       'expo-status-bar': {},
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
+    const master = () => part('master');
+    const toggleMaster = async (on: boolean) => { master()?.toggle?.(on); await setImmediate(); };
+    if (!setup) {
+      assert.equal(master()?.on, true);
+      assert.equal(master()?.detail, words.channel);
+      await toggleMaster(false);
+      assert.equal(master()?.on, false);
+      master()?.recover?.();
+      permission = 'retryable';
+      master()?.retry?.();
+      await setImmediate();
+      assert.equal(master()?.on, false);
+      assert.deepEqual(settings, [true]);
+      assert.deepEqual(saved.map((p) => p.paused), [true]);
+      await toggleMaster(true);
+      assert.equal(master()?.detail, words.background);
+      assert.deepEqual(saved.map((p) => p.paused), [true, false]);
+      assert.equal(requests, 1);
+      continue;
+    }
     const buttons = () => render().filter((n) => n.type === 'button').map((n) => n.props.label);
     assert.deepEqual(buttons(), [words.continue]);
     part('controls')?.change?.({ frequency: 'daily' });
     assert.equal(requests, 0);
     if (action !== 'empty') {
-      part('press')?.onPress?.();
-      await setImmediate();
+      await toggleMaster(true);
       assert.equal(requests, 1);
       assert.deepEqual(buttons(), [words.continue]);
       if (action === 'pages') {
         part('controls')?.choosePages?.();
         assert.deepEqual(pushes, ['/notifications/pages?setup=1']);
         await part('pages')?.setPage?.('42', 'full');
+        permission = 'denied';
+        assert.equal(part('redirect')?.href, '/notifications?setup=1');
+        assert.equal(master()?.on, true);
+        master()?.recover?.();
+        assert.deepEqual(settings, [false]);
+        permission = 'granted';
+        assert.equal(master()?.detail, words.backgroundRestricted);
       } else {
+        if (action === 'restore' || action === 'denied') {
+          if (action === 'restore') master()?.toggle?.(true);
+          else master()?.recover?.();
+          assert.deepEqual(settings, [false]);
+          assert.equal(master()?.on, false);
+          permission = 'granted';
+          render();
+          assert.equal(master()?.on, action === 'restore');
+        }
+        if (action === 'dismiss') {
+          assert.equal(master()?.detail, words.retry);
+          assert.equal(master()?.recover, undefined);
+          master()?.retry?.();
+          await setImmediate();
+        }
         part('controls')?.change?.({ frequency: 'weekly', weekday: 2, minute: 480 });
         part('controls')?.change?.({ friday: true, fridayDay: 6, fridayMinute: 840 });
         if (action === 'clear') part('controls')?.change?.({ frequency: 'off', friday: false });
-        if (action === 'pause') part('press')?.onPress?.();
+        if (action === 'pause') master()?.toggle?.(false);
       }
     }
-    const confirm = ['confirm', 'retry', 'pages'].includes(action);
+    const confirm = ['confirm', 'restore', 'retry', 'pages', 'dismiss'].includes(action);
     assert.deepEqual(buttons(), [confirm ? words.confirm : words.continue]);
     assert.equal(saved.length, 0);
     part('button')?.onPress?.();
@@ -131,7 +202,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       assert.deepEqual(buttons(), [words.continue]);
       part('button')?.onPress?.();
     }
-    assert.equal(requests, action === 'empty' ? 0 : 1);
+    assert.equal(requests, action === 'empty' ? 0 : action === 'dismiss' ? 2 : 1);
     assert.deepEqual(exits, ['/']);
     assert.equal(saved.length, confirm ? 1 : 0);
     if (action === 'pages') {
@@ -145,6 +216,8 @@ test('only confirming a nonempty draft activates notifications and all exits rea
   }
 });
 
+async function settle(render: () => Node[]) { render(); await setImmediate(); }
+
 test('Usage waits through Connect, background consent, setup and permission until another visit', async (t) => {
   const db = await testDb(t);
   await offerSetup(db, 7);
@@ -155,35 +228,55 @@ test('Usage waits through Connect, background consent, setup and permission unti
   const render = mount('../../components/FirstRunAsk.tsx', {
     'react-native': { Platform: { OS: 'android' }, AppState: { addEventListener: (_: string, fn: typeof changed) => { changed = fn; } } },
     'expo-router': { usePathname: () => path, router: { push: (route: string) => routes.push(route) } },
-    '@/state/appState': { useAppState: () => ({ db, gather }) },
     '@/state/KeepUpProvider': { useKeepUp: () => ({ answer }) },
-    '@/store/kv': kv,
-    '@/tally/Sharing': { useSharing: () => ({}) },
+    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded: true }) },
     '@/tally/tally': { usageAskDue: () => true },
-    '@/notifications/ui/firstRun': { takeSetup },
     './KeepUpAsk': { KeepUpAsk: 'background' },
-  });
+  }, db);
   assert.equal(render().length, 0);
   path = '/';
   assert.equal(render()[0]?.type, 'background');
   await setImmediate();
   assert.deepEqual(routes, []);
   answer = false;
-  render();
-  await setImmediate();
+  await settle(render);
   path = '/notifications';
   render();
   changed('background');
   changed('active');
   path = '/';
-  render();
-  await setImmediate();
+  await settle(render);
   assert.deepEqual(routes, ['/notifications?setup=1']);
   changed('background');
   changed('active');
-  render();
-  await setImmediate();
+  await settle(render);
   assert.deepEqual(routes, ['/notifications?setup=1', '/usage']);
+});
+
+test('an upgrading Fan only sees the invitation on return from the Usage question', async (t) => {
+  const db = await testDb(t);
+  let path = '/';
+  let loaded = false;
+  const shown: number[] = [];
+  const render = mount('../../components/FirstRunAsk.tsx', {
+    'react-native': { Platform: { OS: 'ios' } },
+    'expo-router': { usePathname: () => path, router: { push: (route: string) => { path = route; } } },
+    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: true }) },
+    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded }) },
+    '@/tally/tally': { usageAskDue: () => loaded },
+    '@/notifications/ui/firstVisit': { showFeedFor: (fan: number) => shown.push(fan) },
+  }, db);
+  await settle(render);
+  render();
+  loaded = true;
+  await settle(render);
+  assert.equal(path, '/usage');
+  render();
+  assert.deepEqual(shown, []);
+  path = '/';
+  await settle(render);
+  render();
+  assert.deepEqual(shown, [7]);
 });
 
 test('the first screen reveals portraits together, with a deadline for missing responses', () => {

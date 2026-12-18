@@ -1,17 +1,19 @@
 /** The switch as the screens read it, asking for wakes or stopping them as what it says and who is signed in change. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { writeKv } from '@/store/kv';
 
 import { useAppState } from './appState';
 import { KEEP_UP_KEY, keepsUp, readKeepUp, wakesWanted } from './keepUp';
-import { startWakes, stopWakes } from './wakes';
+import { startWakes, stopWakes, wakesAllowed } from './wakes';
 
 export type KeepUp = {
   /** Null before an answer, undefined until the store has been read. */
   readonly answer: boolean | null | undefined;
   readonly on: boolean;
+  readonly allowed: boolean;
   readonly setOn: (on: boolean) => void;
 };
 
@@ -46,6 +48,21 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
   }, [db]);
 
   const on = answer !== undefined && keepsUp(answer);
+  const [allowed, setAllowed] = useState(true);
+  useEffect(() => {
+    let latest = 0;
+    const read = () => {
+      const current = ++latest;
+      void wakesAllowed().then((value) => {
+        if (current === latest) setAllowed(value);
+      }, () => undefined);
+    };
+    read();
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') read();
+    });
+    return () => { latest++; sub.remove(); };
+  }, []);
   const wanted = answer === undefined ? null : wakesWanted(answer, gather);
   useEffect(() => {
     if (wanted !== null && !SAMPLE_MODE) wakes(wanted);
@@ -58,7 +75,7 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
     },
     [db, answer],
   );
-  const value = useMemo(() => ({ answer, on, setOn }), [answer, on, setOn]);
+  const value = useMemo(() => ({ answer, on, allowed, setOn }), [answer, on, allowed, setOn]);
   return <KeepUpContext.Provider value={value}>{children}</KeepUpContext.Provider>;
 }
 

@@ -7,6 +7,7 @@
 import { Children, createContext, useContext, type ReactNode } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { Glyph, type GlyphName } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { INNER_RADIUS } from '@/components/Segmented';
 import { Type } from '@/components/Type';
@@ -41,17 +42,17 @@ export function GroupFoot({ text }: { text: string }) {
   return <Type style={{ ...FOOT_BOX, fontSize: FOOT_SIZE, lineHeight: FOOT_LINE, color: c.sub }}>{text}</Type>;
 }
 
-export function Group({ children, gapAbove = false }: { children: ReactNode; gapAbove?: boolean }) {
+export function Group({ children }: { children: ReactNode }) {
   const { c } = useTokens();
   // The group's own corners round the first and last tile, and flex leaves no gap for a child that renders nothing.
-  if (!ios) return <View style={{ marginHorizontal: MARGIN, marginTop: gapAbove ? 24 : 0, gap: 2, borderRadius: 20, overflow: 'hidden' }}>{children}</View>;
+  if (!ios) return <View style={{ marginHorizontal: MARGIN, gap: 2, borderRadius: 20, overflow: 'hidden' }}>{children}</View>;
   const all = Children.toArray(children);
   const rows = all.map((child, n) => (
     <LastInGroup key={n} value={n === all.length - 1}>
       {child}
     </LastInGroup>
   ));
-  return <View style={{ marginHorizontal: MARGIN, marginTop: gapAbove ? 32 : 0, backgroundColor: c.surface, borderRadius: GROUP_RADIUS, borderCurve: 'continuous', overflow: 'hidden' }}>{rows}</View>;
+  return <View style={{ marginHorizontal: MARGIN, backgroundColor: c.surface, borderRadius: GROUP_RADIUS, borderCurve: 'continuous', overflow: 'hidden' }}>{rows}</View>;
 }
 
 type Tone = 'ink' | 'accent' | 'danger';
@@ -63,14 +64,22 @@ function inkOf(c: Palette, tone: Tone): string {
 /** iOS's row. */
 export function Cell({
   title,
+  accessibilityLabel,
+  busy = false,
+  disabled = busy,
   sub,
   leading,
   trailing,
   tone = 'ink',
+  strong = false,
   ownsFocus = false,
   onPress,
 }: {
   title?: string;
+  accessibilityLabel?: string;
+  busy?: boolean;
+  disabled?: boolean;
+  strong?: boolean;
   sub?: ReactNode;
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -84,8 +93,10 @@ export function Cell({
   return (
     <Pressable
       onPress={onPress}
-      disabled={!onPress}
+      disabled={!onPress || disabled}
       accessible={ownsFocus ? false : undefined}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={onPress ? { busy, disabled } : undefined}
       accessibilityRole={onPress ? 'button' : undefined}
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingLeft: INSET, backgroundColor: pressed ? PRESS_FLASH : undefined })}
@@ -94,10 +105,10 @@ export function Cell({
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingRight: INSET }}>
         {!last ? <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} /> : null}
         <View style={{ flex: 1, gap: 2, paddingVertical: ROW_PAD }}>
-          {title ? <Type style={{ fontSize: TITLE, color: inkOf(c, tone) }}>{title}</Type> : null}
-          {sub}
+          {title ? <Type style={{ fontSize: TITLE, lineHeight: 22, fontWeight: strong ? '600' : '400', color: inkOf(c, tone) }}>{title}</Type> : null}
+          {typeof sub === 'string' ? <Type style={{ ...TILE_SUB, color: c.sub }}>{sub}</Type> : sub}
         </View>
-        {trailing}
+        {busy ? <ActivityIndicator size="small" /> : trailing}
       </View>
     </Pressable>
   );
@@ -112,12 +123,14 @@ export function Tile({ children }: { children: ReactNode }) {
 /** A tile's padding above and below its words. */
 export const TILE_PAD = 12;
 export const TILE_ROW = { flexDirection: 'row', alignItems: 'center', gap: 16, minHeight: 56, paddingHorizontal: INSET, paddingVertical: TILE_PAD } as const;
-export const TILE_TITLE = { fontSize: 16, lineHeight: 24 } as const;
+const TILE_TITLE = { fontSize: 16, lineHeight: 24 } as const;
 export const TILE_SUB = { fontSize: FOOT_SIZE, lineHeight: FOOT_LINE } as const;
 
 /** Android's pressable tile: `busy` holds a spinner in the trailing glyph's place, and `children` are press targets of their own under the row. */
 export function TileRow({
   title,
+  accessibilityLabel,
+  strong = false,
   sub,
   leading,
   trailing,
@@ -129,6 +142,8 @@ export function TileRow({
   children,
 }: {
   title: string;
+  accessibilityLabel?: string;
+  strong?: boolean;
   sub?: string;
   leading?: ReactNode;
   trailing?: ReactNode;
@@ -146,6 +161,7 @@ export function TileRow({
       <Pressable
         onPress={onPress}
         disabled={disabled}
+        accessibilityLabel={accessibilityLabel}
         accessibilityRole={checked === undefined ? 'button' : 'switch'}
         accessibilityState={checked === undefined ? { disabled, busy } : { checked }}
         android_ripple={{ color: c.track }}
@@ -154,7 +170,7 @@ export function TileRow({
       >
         {leading}
         <View style={{ flex: 1, gap: 2 }}>
-          <Type style={{ ...TILE_TITLE, color: inkOf(c, tone) }}>{title}</Type>
+          <Type style={{ ...TILE_TITLE, fontWeight: strong ? '500' : '400', color: inkOf(c, tone) }}>{title}</Type>
           {sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{sub}</Type> : null}
         </View>
         {busy ? <ActivityIndicator size={24} color={c.accent} /> : trailing}
@@ -164,11 +180,38 @@ export function TileRow({
   );
 }
 
-/** The group's switch row; `sub` and `children` are Android's, whose tile holds them (TileRow). */
-export function SwitchCell({ title, value, onChange, sub, children }: { title: string; value: boolean; onChange: (value: boolean) => void; sub?: string; children?: ReactNode }) {
+const ICON_SIZE = ios ? 22 : 24;
+
+export function SettingsLeading({ children }: { children: ReactNode }) {
+  return <View aria-hidden style={{ width: ICON_SIZE, alignItems: 'center' }}>{children}</View>;
+}
+
+export function SettingsIcon({ name, danger }: { name?: GlyphName; danger?: boolean }) {
+  const { c } = useTokens();
+  return (
+    <SettingsLeading>
+      {name ? <Glyph name={name} size={ICON_SIZE} colour={danger ? c.danger : c.sub} weight="regular" /> : null}
+    </SettingsLeading>
+  );
+}
+
+export function SettingsRow({ icon, title, sub, tone, trailing, busy, disabled, onPress }: {
+  icon?: GlyphName; title: string; sub?: string; tone?: Tone; trailing?: ReactNode; busy?: boolean; disabled?: boolean; onPress: () => void;
+}) {
+  const leading = <SettingsIcon name={icon} danger={tone === 'danger'} />;
+  const row = { leading, title, sub, tone };
+  if (!ios) return <TileRow {...row} trailing={trailing} busy={busy} disabled={disabled} onPress={onPress} />;
+  return <Cell {...row} trailing={trailing} busy={busy} disabled={disabled} onPress={onPress} />;
+}
+
+/** The native Toggle owns focus on iOS. Android makes the whole tile the switch. */
+export function SwitchCell({ icon, title, value, onChange, sub, children }: {
+  icon: GlyphName; title: string; value: boolean; onChange: (value: boolean) => void; sub?: string; children?: ReactNode;
+}) {
+  const leading = <SettingsIcon name={icon} />;
   const control = <NativeSwitch value={value} onChange={onChange} label={title} />;
-  if (ios) return <Cell title={title} trailing={control} ownsFocus />;
-  return <TileRow title={title} sub={sub} trailing={control} checked={value} onPress={() => onChange(!value)}>{children}</TileRow>;
+  if (ios) return <Cell leading={leading} title={title} sub={sub} trailing={control} ownsFocus />;
+  return <TileRow leading={leading} title={title} sub={sub} trailing={control} checked={value} onPress={() => onChange(!value)}>{children}</TileRow>;
 }
 
 /** Android's filled button across a tile, under its words. */
