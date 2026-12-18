@@ -186,7 +186,7 @@ export function SettingsLeading({ children }: { children: ReactNode }) {
   return <View aria-hidden style={{ width: ICON_SIZE, alignItems: 'center' }}>{children}</View>;
 }
 
-function SettingsIcon({ name, danger }: { name?: GlyphName; danger?: boolean }) {
+export function SettingsIcon({ name, danger }: { name?: GlyphName; danger?: boolean }) {
   const { c } = useTokens();
   return (
     <SettingsLeading>

@@ -5,7 +5,7 @@ import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { Glyph } from '@/components/Glyph';
 import { NativeSwitch } from '@/components/NativeSwitch';
 import { Segmented } from '@/components/Segmented';
-import { Group, GroupHead, Tile } from '@/components/SettingsList';
+import { Group, GroupHead, SettingsIcon, Tile } from '@/components/SettingsList';
 import { Type } from '@/components/Type';
 import { copy } from '@/copy';
 import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
@@ -33,9 +33,7 @@ export function Master({ on, toggle, busy, detail, recover, retry }: {
         accessibilityRole="switch" accessibilityState={{ checked: on, disabled: busy }}
         accessibilityLabel={words.enable} accessibilityHint={recover ? words.denied : undefined} android_ripple={ripple(c.track)}
         style={({ pressed }) => ({ ...row, minHeight: ios ? 62 : 64, paddingVertical: ios ? 12 : 8, opacity: pressedOpacity(pressed) })}>
-        <View aria-hidden style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: c.tint, alignItems: 'center', justifyContent: 'center' }}>
-          <Glyph name="bell" size={20} weight="medium" colour={c.accentText} />
-        </View>
+        <SettingsIcon name="bell" />
         <Type style={{ flex: 1, fontSize: 17, lineHeight: 22, fontWeight: '600', color: c.ink }}>{words.enable}</Type>
         <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
           <NativeSwitch label={words.enable} value={on} onChange={toggle} />
@@ -109,7 +107,7 @@ export function Controls({ p, change, now, show, choosePages }: {
   choosePages: () => void; show: Show; p: Preferences; change: (patch: Partial<Preferences>) => void; now: Date;
 }) {
   const { c } = useTokens();
-  const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('ask');
+  const [lastWishlist, setLastWishlist] = useState<'ask' | 'always'>('always');
   const [lastFrequency, setLastFrequency] = useState<'weekly' | 'daily'>('weekly');
   const wishlist = p.wishlist === 'off' ? lastWishlist : p.wishlist;
   const frequency = p.frequency === 'off' ? lastFrequency : p.frequency;
@@ -134,7 +132,7 @@ export function Controls({ p, change, now, show, choosePages }: {
           change({ wishlist: on ? wishlist : 'off' });
         }}>
           <Segmented compact value={wishlist} onChange={(value) => change({ wishlist: value })}
-            segments={[{ key: 'ask', label: words.ask }, { key: 'always', label: words.always }]} />
+            segments={[{ key: 'always', label: words.always }, { key: 'ask', label: words.ask }]} />
         </Topic>
         <Tile>
           <Pressable onPress={choosePages} accessibilityRole="button" accessibilityLabel={words.pages}

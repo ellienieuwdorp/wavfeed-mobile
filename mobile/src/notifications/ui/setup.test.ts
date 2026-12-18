@@ -19,10 +19,11 @@ type Props = {
   choosePages?: () => void; value?: unknown;
   setPage?: (id: string, mode: string) => Promise<void>;
   change?: (patch: Partial<Preferences>) => void;
+  p?: Preferences; segments?: { key: string; label: string }[]; onChange?: (value: string | boolean) => void;
 };
 type Node = { type: string | ((props: Props) => Node | null); props: Props };
 
-function mount(file: string, stubs: Record<string, unknown>) {
+function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<ReturnType<typeof testDb>>) {
   const values: unknown[] = [];
   let i = 0;
   const useState = (first: unknown) => {
@@ -36,13 +37,17 @@ function mount(file: string, stubs: Record<string, unknown>) {
     react: { createContext: () => 'provider', useContext: () => context, useState, useRef: (current: unknown) => useState({ current })[0], useEffect: (run: () => void) => run() },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     '@/state/standing': { standingOf },
+    '@/state/appState': { useAppState: () => ({ db, gather }) },
+    '@/notifications/ui/firstRun': { takeSetup },
+    '@/store/kv': kv,
     '@/notifications/ui/choices': { backgroundDetail },
+    './copy': { words },
     '@/theme/tokens': { useTokens: () => ({ c: {} }), ripple: () => undefined },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ bottom: 0, top: 0 }) },
     ...stubs,
   };
   function load(path: string) {
-    const exports = {} as Record<string, () => Node>;
+    const exports = {} as Record<string, (props?: Props) => Node>;
     compile(new URL(path, import.meta.url)).runInNewContext({ exports, require: (id: string) => modules[id] ?? {} });
     return exports;
   }
@@ -50,7 +55,6 @@ function mount(file: string, stubs: Record<string, unknown>) {
     modules['../types'] = modules['@/notifications/types'];
     modules['../context'] = modules['@/notifications/context'];
     modules['./pageImages'] = modules['@/notifications/ui/pageImages'];
-    modules['./copy'] = { words };
     modules['@/notifications/ui/Flow'] = load('./Flow.tsx');
     const index = load('./../../app/notifications/index.tsx');
     const pages = load('./../../app/notifications/pages.tsx');
@@ -63,13 +67,33 @@ function mount(file: string, stubs: Record<string, unknown>) {
     if (typeof node.type === 'function') return walk(node.type(node.props));
     return [node, ...([node.props.children].flat() as Node[]).flatMap(walk)];
   };
-  return () => {
+  return (props?: Props) => {
     i = 0;
-    return walk((exports.default ?? exports.FirstRunAsk)?.() ?? null);
+    return walk((exports.default ?? exports.FirstRunAsk ?? exports.Controls)?.(props) ?? null);
   };
 }
 
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
+
+test('wishlist reminders start off, suggest all albums and remember an explicit choice', () => {
+  let p = NO_REMINDERS;
+  const render = mount('./Controls.tsx', {
+    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { hairlineWidth: 1 } },
+    '@/components/Segmented': { Segmented: 'modes' },
+  });
+  const controls = () => render({ p, change: (patch) => { p = { ...p, ...patch }; } });
+  const toggle = () => controls().find(({ props }) => props.label === words.wishlist)?.props;
+  const modes = () => controls().find(({ type }) => type === 'modes')?.props;
+  assert.equal(toggle()?.value, false);
+  toggle()?.onChange?.(true);
+  assert.deepEqual([p.wishlist, modes()?.value], ['always', 'always']);
+  assert.deepEqual(Array.from(modes()?.segments ?? [], (s) => [s.key, s.label]), [['always', words.always], ['ask', words.ask]]);
+  modes()?.onChange?.('ask');
+  toggle()?.onChange?.(false);
+  assert.equal(p.wishlist, 'off');
+  toggle()?.onChange?.(true);
+  assert.deepEqual([p.wishlist, modes()?.value], ['ask', 'ask']);
+});
 
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
   for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'restore', 'retry', 'pages', 'dismiss', 'settings']) {
@@ -84,7 +108,6 @@ test('only confirming a nonempty draft activates notifications and all exits rea
     const render = mount('../../app/notifications/_layout.tsx', {
       'react-native': { Platform: { OS: 'ios' } },
       'expo-router': { Redirect: 'redirect', usePathname: () => '/notifications', useLocalSearchParams: () => setup ? { setup: '1' } : {}, router: { push: (path: string) => pushes.push(path), dismissTo: (path: string) => exits.push(path) } },
-      '@/state/appState': { useAppState: () => ({ gather }) },
       '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: setup, on: setup, allowed: false }) },
       '@/lib/useNow': { useNow: () => new Date() },
       '@/components/WideButton': { WideButton: 'button' },
@@ -109,11 +132,11 @@ test('only confirming a nonempty draft activates notifications and all exits rea
     });
     const part = (name: string) => render().find((node) => node.type === name)?.props;
     const master = () => part('master');
+    const toggleMaster = async (on: boolean) => { master()?.toggle?.(on); await setImmediate(); };
     if (!setup) {
       assert.equal(master()?.on, true);
       assert.equal(master()?.detail, words.channel);
-      master()?.toggle?.(false);
-      await setImmediate();
+      await toggleMaster(false);
       assert.equal(master()?.on, false);
       master()?.recover?.();
       permission = 'retryable';
@@ -122,8 +145,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       assert.equal(master()?.on, false);
       assert.deepEqual(settings, [true]);
       assert.deepEqual(saved.map((p) => p.paused), [true]);
-      master()?.toggle?.(true);
-      await setImmediate();
+      await toggleMaster(true);
       assert.equal(master()?.detail, words.background);
       assert.deepEqual(saved.map((p) => p.paused), [true, false]);
       assert.equal(requests, 1);
@@ -134,8 +156,7 @@ test('only confirming a nonempty draft activates notifications and all exits rea
     part('controls')?.change?.({ frequency: 'daily' });
     assert.equal(requests, 0);
     if (action !== 'empty') {
-      master()?.toggle?.(true);
-      await setImmediate();
+      await toggleMaster(true);
       assert.equal(requests, 1);
       assert.deepEqual(buttons(), [words.continue]);
       if (action === 'pages') {
@@ -195,6 +216,8 @@ test('only confirming a nonempty draft activates notifications and all exits rea
   }
 });
 
+async function settle(render: () => Node[]) { render(); await setImmediate(); }
+
 test('Usage waits through Connect, background consent, setup and permission until another visit', async (t) => {
   const db = await testDb(t);
   await offerSetup(db, 7);
@@ -205,34 +228,28 @@ test('Usage waits through Connect, background consent, setup and permission unti
   const render = mount('../../components/FirstRunAsk.tsx', {
     'react-native': { Platform: { OS: 'android' }, AppState: { addEventListener: (_: string, fn: typeof changed) => { changed = fn; } } },
     'expo-router': { usePathname: () => path, router: { push: (route: string) => routes.push(route) } },
-    '@/state/appState': { useAppState: () => ({ db, gather }) },
     '@/state/KeepUpProvider': { useKeepUp: () => ({ answer }) },
-    '@/store/kv': kv,
     '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded: true }) },
     '@/tally/tally': { usageAskDue: () => true },
-    '@/notifications/ui/firstRun': { takeSetup },
     './KeepUpAsk': { KeepUpAsk: 'background' },
-  });
+  }, db);
   assert.equal(render().length, 0);
   path = '/';
   assert.equal(render()[0]?.type, 'background');
   await setImmediate();
   assert.deepEqual(routes, []);
   answer = false;
-  render();
-  await setImmediate();
+  await settle(render);
   path = '/notifications';
   render();
   changed('background');
   changed('active');
   path = '/';
-  render();
-  await setImmediate();
+  await settle(render);
   assert.deepEqual(routes, ['/notifications?setup=1']);
   changed('background');
   changed('active');
-  render();
-  await setImmediate();
+  await settle(render);
   assert.deepEqual(routes, ['/notifications?setup=1', '/usage']);
 });
 
@@ -244,26 +261,20 @@ test('an upgrading Fan only sees the invitation on return from the Usage questio
   const render = mount('../../components/FirstRunAsk.tsx', {
     'react-native': { Platform: { OS: 'ios' } },
     'expo-router': { usePathname: () => path, router: { push: (route: string) => { path = route; } } },
-    '@/state/appState': { useAppState: () => ({ db, gather }) },
     '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: true }) },
-    '@/store/kv': kv,
     '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded }) },
     '@/tally/tally': { usageAskDue: () => loaded },
-    '@/notifications/ui/firstRun': { takeSetup },
     '@/notifications/ui/firstVisit': { showFeedFor: (fan: number) => shown.push(fan) },
-  });
-  render();
-  await setImmediate();
+  }, db);
+  await settle(render);
   render();
   loaded = true;
-  render();
-  await setImmediate();
+  await settle(render);
   assert.equal(path, '/usage');
   render();
   assert.deepEqual(shown, []);
   path = '/';
-  render();
-  await setImmediate();
+  await settle(render);
   render();
   assert.deepEqual(shown, [7]);
 });
