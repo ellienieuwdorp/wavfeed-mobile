@@ -461,8 +461,11 @@ export const copy = {
     close: 'Close',
   },
   settings: {
+    account: 'Bandcamp',
+    accountLabel: 'Bandcamp account',
     bandcampLabel: 'Bandcamp: ',
     signedInAs: (name: string) => `Signed in as ${name}`,
+    signedIn: 'Signed in',
     signedOut: 'Signed out on Bandcamp',
     lastUpdated: (at: number, now: Date) => `last updated ${agoPhrase(at, now)}`,
     notConnected: 'Not connected',
@@ -470,8 +473,16 @@ export const copy = {
     signIn: 'Sign in to Bandcamp',
     signOut: 'Sign out of Bandcamp',
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
-    /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
-    signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
+    signOutDetail: 'Choose whether to keep your history when you sign out. Updates stop until you sign in again.',
+    signOutTitle: 'Sign out of Bandcamp?',
+    signOutBody: `Keep your history on ${thisDevice} after you sign out? Your Bandcamp collection won’t change.`,
+    keepHistory: 'Keep history',
+    deleteHistory: 'Delete history',
+    actionFailed: {
+      signOut: `Couldn’t sign out, so your history is still on ${thisDevice}. Check your connection and try again.`,
+      both: 'You signed out, but wavfeed couldn’t delete your history. Tap Delete local history to try again.',
+      remove: 'Couldn’t delete your history. Tap Delete local history to try again.',
+    },
     updatesHead: 'Updates',
     notificationPreview: 'Preview only in Expo Go.',
     notificationBlocked: 'Blocked',
@@ -486,11 +497,11 @@ export const copy = {
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', system: 'System' },
     removeAll: 'Delete local history',
-    removeDetail: `Removes your feed from ${thisDevice} only.`,
+    removeDetail: `Clear your feed on ${thisDevice} and stay signed in to Bandcamp.`,
     removeAllTitle: 'Delete local history?',
-    /** The second sentence only while a Bandcamp sign-in is held: the Demo and a signed-out phone have none to keep. */
+    /** The Demo and a signed-out phone have no sign-in to keep. */
     removeAllBody: (signedIn: boolean) =>
-      `This deletes your feed and its history from ${thisDevice}.${signedIn ? ' Bandcamp is not touched, and you stay signed in.' : ''}`,
+      `This deletes your feed and its history from ${thisDevice}. Your Bandcamp collection won’t change${signedIn ? ', and you stay signed in' : ''}.`,
     removeAllConfirm: 'Delete',
     cancel: 'Cancel',
     usageHead: 'Usage',

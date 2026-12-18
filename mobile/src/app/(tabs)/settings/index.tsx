@@ -1,61 +1,29 @@
-/**
- * Settings shows the Fan and Bandcamp status together. Only a connected Fan can enable background updates or sign out.
- * Sharing stays available after sign-out in builds that can send. Removing the store also clears cached images.
- */
-import { Image } from 'expo-image';
+/** Settings groups the Bandcamp account, appearance, updates, sharing and app links (ADR-0029, ADR-0031). */
 import { openURL } from 'expo-linking';
-import { router, useFocusEffect, useIsFocused } from 'expo-router';
+import { useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Alert, PixelRatio, Platform, Text, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { SignOutWebView } from '@/bandcamp/SignInWebView';
+import { AccountSummary, useAccountProfile } from '@/components/AccountProfile';
 import { useAppBar } from '@/components/AppBar';
 import { CodeFoot } from '@/components/CodeFoot';
-import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Glyph } from '@/components/Glyph';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { Cell, Group, GroupFoot, GroupHead, SettingsLeading, SettingsRow, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton } from '@/components/SettingsList';
-import { Type } from '@/components/Type';
-import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
-import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
-import { useNow } from '@/lib/useNow';
-import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { reconcile } from '@/notifications/runtime';
+import { Group, GroupFoot, GroupHead, SettingsRow, SwitchCell, Tile, TILE_PAD } from '@/components/SettingsList';
+import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
 import { UpdatesGroup } from '@/notifications/ui/Entry';
 import { useAppState, useLiveQuery } from '@/state/appState';
-import { turnRunning } from '@/state/gather';
-import { patchGather, readStoredIdentity } from '@/state/gatherSink';
-import { standingOf } from '@/state/standing';
 import { countRawDocuments } from '@/store/rawDocuments';
 import { readOverview } from '@/store/queries';
-import { connectHref } from '@/tally/actions';
 import { feedbackFacts } from '@/tally/appFacts';
 import { useSharing } from '@/tally/Sharing';
 import { setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
-
-type Status = { colour: string; title: string; sub?: string };
-
-function Avatar({ url, initials, colour }: { url: string | null; initials: string; colour: string }) {
-  const { c } = useTokens();
-  const size = ios ? 28 : 32;
-  const face = { width: size, height: size, borderRadius: size / 2 };
-  return (
-    <View style={{ ...face, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center' }}>
-      {url === null ? (
-        <Text allowFontScaling={false} style={{ fontSize: ios ? 11 : 12, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>{initials}</Text>
-      ) : (
-        <Image source={{ uri: sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(size)) }} style={face} />
-      )}
-      <View style={{ position: 'absolute', right: -2, bottom: -2, width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: c.surface, backgroundColor: colour }} />
-    </View>
-  );
-}
 
 type Held = { documents: number; stories: number; releases: number; follows: number };
 
@@ -67,33 +35,26 @@ function heldLine(held: Held | null, lastError: string | null): string {
 
 export default function Settings() {
   const { c } = useTokens();
-  const app = useAppState();
+  const { gather } = useAppState();
+  const profile = useAccountProfile();
   const focused = useIsFocused();
   const facts = useLiveQuery<Held | null>(async (db) => {
     if (!__DEV__ || !focused) return null;
     const o = await readOverview(db);
     return { documents: await countRawDocuments(db), stories: o.storyCount, releases: o.releaseCount, follows: o.followCount };
   }, Number(focused));
-  const { gather } = app;
-  const now = useNow();
   const clearance = useDockClearance();
   const scheme = useAppearanceChoice();
-  const [signingOut, setSigningOut] = useState(false);
-  const identity = useLiveQuery(readStoredIdentity) ?? null;
-  const connect = () => router.push(connectHref('settings'));
   const usage = useSharing();
   // The code an off just dropped stays in the foot until Settings is left, so the tester can still ask for erasure; an
   // off that did not land says so there, with the switch still on (review SEC-2).
   const [droppedCode, setDroppedCode] = useState<string | null>(null);
   const [offFailed, setOffFailed] = useState(false);
-  // A sign-out that never reached Bandcamp says so in the custody foot until Settings is left (review REL-3).
-  const [signOutUnreachable, setSignOutUnreachable] = useState(false);
   useFocusEffect(
     useCallback(
       () => () => {
         setDroppedCode(null);
         setOffFailed(false);
-        setSignOutUnreachable(false);
       },
       [],
     ),
@@ -119,48 +80,7 @@ export default function Settings() {
   };
   const version = feedbackFacts(null);
 
-  const status = standingOf(identity, gather.pausedReason);
-  const connected = status === 'connected';
-  const handle = identity === null ? '' : identity.username || identity.name || String(identity.fanId);
-  // A logout Bandcamp never answered leaves the session in the jar, so the phone stays as it was (review REL-3).
-  const finishSignOut = async () => {
-    const result = await app.session.signOut();
-    usage.track({ name: 'signed_out', props: { result } });
-    if (result === 'ok') {
-      await patchGather(app, { pausedReason: 'not_connected' });
-      await reconcile(app.db);
-    }
-    setSignOutUnreachable(result === 'unreachable');
-    setSigningOut(false);
-  };
-
-  // The rig's sample Fan has no Bandcamp session to end, so its sign out skips the logout page (ADR-0001).
-  const signOut = () => (SAMPLE_MODE ? void finishSignOut() : setSigningOut(true));
-
-  // Pressable mid-gather too (finding FLOW-6). `store_removed` goes first, then the turn on the wire is waited out (up
-  // to its budget) and the store closed straight after it, so the chain's next store call fails and ends it (gather.ts
-  // `runner`) before another turn starts. That order means an app killed during the wait has counted a removal that did
-  // not happen. The row shows a spinner and takes no press while it runs. Bandcamp's art and Fan faces that expo-image
-  // keeps on disk go too, so nothing gathered outlives the press (finding PRIV-3, the privacy page).
-  const [removing, setRemoving] = useState(false);
   const appBar = useAppBar();
-  const remove = () => {
-    setRemoving(true);
-    void (async () => {
-      await usage.trackAndFlush({ name: 'store_removed', props: {} });
-      await turnRunning()?.catch(() => undefined);
-      await app.removeStore();
-      await Promise.all([Image.clearDiskCache(), Image.clearMemoryCache()]).catch(() => undefined);
-    })().finally(() => setRemoving(false));
-  };
-  const [confirming, setConfirming] = useState(false);
-  const removeBody = s.removeAllBody(connected);
-  const removeAll = () =>
-    Alert.alert(s.removeAllTitle, removeBody, [
-      { text: s.cancel, style: 'cancel' },
-      { text: s.removeAllConfirm, style: 'destructive', onPress: remove },
-    ]);
-
   const appearance = (
     <Segmented
       segments={[
@@ -173,36 +93,6 @@ export default function Settings() {
     />
   );
 
-  const lastUpdate = gather.lastSuccessAt === null ? undefined : s.lastUpdated(gather.lastSuccessAt, now);
-  let state: Status;
-  switch (status) {
-    case 'connected':
-      state = { colour: c.online, title: s.signedInAs(handle) };
-      break;
-    case 'signedOut':
-      state = { colour: c.wishlist, title: s.signedOut, sub: lastUpdate };
-      break;
-    case 'notConnected':
-      state = { colour: c.faint, title: s.notConnected, sub: lastUpdate ?? s.notGathering };
-      break;
-    case 'demo':
-      state = { colour: c.faint, title: copy.demo.status, sub: copy.demo.statusSub };
-      break;
-  }
-  const custody = status === 'demo' ? copy.demo.foot : signOutUnreachable ? s.signOutUnreachable : connected ? s.custody : '';
-  const fan = identity === null || status === 'demo' ? null : identity;
-  const displayName = fan?.name || handle;
-  const showName = fan !== null && (!connected || displayName !== handle);
-  const title = showName ? displayName : state.title;
-  const leading = (
-    <SettingsLeading>
-      {fan === null ? (
-        <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: state.colour }} />
-      ) : (
-        <Avatar url={fan.avatarUrl} initials={fanAvatarInitials({ name: fan.name, username: handle })} colour={state.colour} />
-      )}
-    </SettingsLeading>
-  );
   const open = (url: string) => void openURL(url).catch(() => undefined);
   const canShare = usage.canSend && usage.loaded;
   const versionFeet = (
@@ -213,44 +103,6 @@ export default function Settings() {
   );
   const external = <Glyph name="external" size={ios ? 13 : 20} colour={ios ? c.faint : c.sub} />;
 
-  const details = (
-    <>
-      {fan !== null && !connected && displayName !== handle ? (
-        <Type style={{ ...TILE_SUB, color: c.sub }}>{s.bandcampLabel + handle}</Type>
-      ) : null}
-      {showName ? <Type style={{ ...TILE_SUB, color: c.sub }}>{state.title}</Type> : null}
-      {state.sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{raised(state.sub)}</Type> : null}
-    </>
-  );
-  const account = (
-    <Group>
-      {ios ? (
-        <Cell leading={leading} strong={showName} title={title} sub={details} />
-      ) : (
-        <Tile>
-          <View accessible style={TILE_ROW}>
-            {leading}
-            <View style={{ flex: 1, gap: 2 }}>
-              <Type style={{ ...TILE_TITLE, fontWeight: showName ? '500' : '400', color: c.ink }}>{title}</Type>
-              {details}
-            </View>
-          </View>
-          {!connected ? <TileButton label={s.signIn} onPress={connect} /> : null}
-        </Tile>
-      )}
-      {connected ? (
-        <SettingsRow icon="signOut" title={s.signOut} disabled={signingOut} onPress={signOut} />
-      ) : ios ? <SettingsRow icon="person" title={s.signIn} tone="accent" onPress={connect} /> : null}
-      <SettingsRow
-        icon="trash"
-        title={s.removeAll}
-        sub={s.removeDetail}
-        tone="danger"
-        busy={removing}
-        onPress={ios ? removeAll : () => setConfirming(true)}
-      />
-    </Group>
-  );
   const usageGroup = canShare ? (
     <>
       <GroupHead label={s.usageHead} />
@@ -270,9 +122,7 @@ export default function Settings() {
       contentContainerStyle={{ paddingBottom: 40 + clearance }}
     >
       <ScreenHeader settings />
-      {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
-      {account}
-      <GroupFoot text={custody} />
+      <AccountSummary profile={profile} />
       <GroupHead label={s.appearanceHead} />
       <Group>
         {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
@@ -281,7 +131,7 @@ export default function Settings() {
           </Tile>
         )}
       </Group>
-      {connected ? <UpdatesGroup /> : null}
+      {profile.connected ? <UpdatesGroup /> : null}
       {usageGroup}
       <GroupHead label={s.aboutHead} />
       <Group>
@@ -290,19 +140,6 @@ export default function Settings() {
         <SettingsRow icon="document" title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
       </Group>
       {versionFeet}
-      {confirming ? (
-        <ConfirmDialog
-          title={s.removeAllTitle}
-          body={removeBody}
-          no={s.cancel}
-          yes={s.removeAllConfirm}
-          danger
-          onAnswer={(yes) => {
-            setConfirming(false);
-            if (yes) remove();
-          }}
-        />
-      ) : null}
     </Animated.ScrollView>
   );
 }

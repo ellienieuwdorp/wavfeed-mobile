@@ -49,7 +49,8 @@ test('every line under a Settings group or on the first screen is two sentences 
   const s = copy.settings;
   const lines = [
     s.custody, s.notGathering, s.removeAllBody(true), s.removeAllBody(false),
-    s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed, s.signOutUnreachable,
+    s.signOutDetail, s.signOutBody, s.removeDetail, ...Object.values(s.actionFailed),
+    s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed,
     s.keepUpFoot, s.refreshOff, copy.keepUpAsk.body,
     copy.demo.foot, copy.demo.statusSub,
     ...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm,
@@ -71,6 +72,7 @@ test('the first screen and Settings keep the facts that matter for trust, in the
   assert.match(s.removeAllBody(true), /feed and its history from this (iPhone|phone)/);
   assert.match(s.removeAllBody(true), /you stay signed in/);
   assert.doesNotMatch(s.removeAllBody(false), /stay signed in/);
+  for (const text of [s.signOutBody, s.removeAllBody(true), s.removeAllBody(false)]) assert.match(text, /Bandcamp collection won’t change/);
   assert.match(copy.welcome.title, /^Discover new music from pages you follow/);
   assert.match(copy.welcome.sub, /^Explore releases/);
   assert.doesNotMatch(Object.values(copy.welcome).join(' '), /labels you follow|mobile data/i);

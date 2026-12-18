@@ -182,7 +182,13 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
     await retireWishlist(db);
     removed.add(db);
     setDb(null);
-    await removeSharedStore();
+    try {
+      await removeSharedStore();
+    } catch (error) {
+      // The account screen has unmounted and the old handle is closed. Offer a fresh open.
+      setFailed({ error });
+      throw error;
+    }
     setGather(EMPTY_GATHER_STATE);
     setStopped(false);
     setGeneration((g) => g + 1);
