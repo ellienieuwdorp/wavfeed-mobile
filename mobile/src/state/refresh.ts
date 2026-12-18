@@ -18,7 +18,7 @@ export function useRefresh(tab: 'feed' | 'releases' | 'settings') {
   const recent = useRecentStage();
   const preview = useSampleRefresh();
   const busy = recent !== null || preview?.recent !== undefined;
-  const enabled = tab !== 'settings' && !busy && standingOf(gather.identity, gather.pausedReason) === 'connected';
+  const enabled = !busy && standingOf(gather.identity, gather.pausedReason) === 'connected';
   const onRefresh = () => {
     if (!enabled || checkingRecent() || sampleCheckingRecent()) return;
     turnedOnHaptic();
@@ -27,7 +27,7 @@ export function useRefresh(tab: 'feed' | 'releases' | 'settings') {
       return;
     }
     const pulledAt = Date.now();
-    track({ name: 'feed_refreshed', props: { from: tab, hit_ceiling: false } });
+    track({ name: 'feed_refreshed', props: { from: tab === 'settings' ? 'gather_now' : tab, hit_ceiling: false } });
     void runGather('refresh')
       .then(async () => {
         const state = await readStoredGather(db);
