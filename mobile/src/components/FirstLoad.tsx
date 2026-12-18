@@ -15,7 +15,7 @@ import { captionTitle, type TextScale } from '@/theme/textSize';
 import { rowText, useTokens } from '@/theme/tokens';
 
 import { awaitFirstLoad, type FirstLoadView } from './filter/FilterEase';
-import { CARD_ART, cardSurface, COVER, COVER_DATE, ModuleHead, SENTENCE } from './Curated';
+import { CARD_ART, cardSurface, COVER, COVER_DATE, SENTENCE } from './Curated';
 import { ART, MIN_HEIGHT, RELEASE_ROW } from './ReleaseRow';
 import { Type } from './Type';
 import { WeekHead } from './WeekHead';
@@ -68,9 +68,11 @@ function Line({ width, ...text }: TextProps & { width: DimensionValue; scale?: T
 function Head({ width }: { width: DimensionValue }) {
   const { type } = useTokens();
   return (
-    <Over width={width} left={type.gutter} below={12}>
-      <ModuleHead title={BLANK} />
-    </Over>
+    <View style={{ minHeight: Platform.OS === 'ios' ? 44 : 48, justifyContent: 'center', marginBottom: 2 }}>
+      <Over width={width} left={type.gutter}>
+        <Type scale="head" style={{ fontSize: type.moduleHead }}>{BLANK}</Type>
+      </Over>
+    </View>
   );
 }
 
@@ -114,7 +116,7 @@ function FeedShape() {
   const { width } = useWindowDimensions();
   const tiles = Math.ceil(width / COVER.size);
   return (
-    <View style={{ gap: 24, paddingTop: 4 }}>
+    <View style={{ gap: 14 }}>
       <View>
         <Head width="62%" />
         <View style={{ flexDirection: 'row', gap: 12, paddingHorizontal: type.gutter }}>

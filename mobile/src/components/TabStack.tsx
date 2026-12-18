@@ -6,14 +6,13 @@ import { useAnimatedHeaderHeight } from 'expo-router/native-stack';
 import { Animated, Platform, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppBarFrame, BAR } from '@/components/AppBar';
+import { AppBarFrame, TAB_COVER } from '@/components/AppBar';
 import { TabStatus } from '@/components/TabStatus';
 import { copy } from '@/copy';
 import { WithDock } from '@/components/player/Dock';
 import { useRefresh } from '@/state/refresh';
 import { scaledSize } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
-import { SIGNAL_ROOM } from './waveform';
 
 const ios = Platform.OS === 'ios';
 /** Whether the iOS 26 glass bar is up, transparent over the list, which WeekHead's useWeekBands fills. */
@@ -33,7 +32,7 @@ function fixedCover(height: number): Animated.Value {
 export function useBarCover(pushed: boolean): Animated.AnimatedInterpolation<number> | Animated.Value {
   const header = useAnimatedHeaderHeight();
   const { top } = useSafeAreaInsets();
-  return pushed ? (glassBar ? header : fixedCover(0)) : fixedCover(top + BAR + SIGNAL_ROOM);
+  return pushed ? (glassBar ? header : fixedCover(0)) : fixedCover(top + TAB_COVER);
 }
 
 /** A screen the tab's view pushes, under a plain native header on both platforms. */

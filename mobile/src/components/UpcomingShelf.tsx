@@ -20,7 +20,7 @@ import { useMembership } from '@/wishlist/state';
 import { AvatarStack } from './AvatarStack';
 import { CaptionLevel, useLevelCaption } from './CaptionLevel';
 import { FilterEaseCardCell } from './filter/FilterEase';
-import { ModuleHead } from './Curated';
+import { ModuleSection } from './ModuleSection';
 import { PlayArt } from './PlayArt';
 import { creditOf, type RowRelease } from './playable';
 import { ROW_LIST } from './ReleaseRow';
@@ -36,8 +36,6 @@ const ios = Platform.OS === 'ios';
  */
 const CARD = 136;
 const GAP = 12;
-/** Under the captions, so the first week's band starts about 24 below them, as far as the shelf sits below the header line. */
-const UNDER_SHELF = 20;
 /** A card's faces: two at most, then "+N", beside the day on the art's top edge. */
 const CARD_FACES = 2;
 
@@ -114,8 +112,7 @@ export const UpcomingShelf = memo(function UpcomingShelf({ cards }: { cards: rea
   // The tab's own stack: the app's router would push a second set of tabs over an open Filters sheet.
   const navigation = useNavigation<{ navigate: (screen: 'upcoming') => void }>();
   return (
-    <View style={{ paddingTop: ios ? 0 : 8, paddingBottom: UNDER_SHELF }}>
-      <ModuleHead title={copy.upcoming.title} more={() => navigation.navigate('upcoming')} />
+    <ModuleSection title={copy.upcoming.title} more={() => navigation.navigate('upcoming')}>
       <CaptionLevel tiles={list.data}>
         <FlatList
           horizontal
@@ -128,6 +125,6 @@ export const UpcomingShelf = memo(function UpcomingShelf({ cards }: { cards: rea
           contentContainerStyle={{ paddingHorizontal: type.gutter }}
         />
       </CaptionLevel>
-    </View>
+    </ModuleSection>
   );
 });

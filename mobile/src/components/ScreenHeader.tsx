@@ -1,17 +1,18 @@
 /** Only an active filter takes a row below the title. */
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 
 import { useTokens } from '@/theme/tokens';
 
-import { AppBarTitle } from './AppBar';
+import { AppBarIntro, AppBarTitle } from './AppBar';
 import { FilterEaseLine } from './filter/FilterEase';
 import { FilteredBy } from './filter/FilteredBy';
 import { Type } from './Type';
 import { UpdateBanner } from './UpdateBanner';
 
-type Props = { settings?: boolean; filteredBy?: string | null; clear?: () => void; explanation?: string | null };
+type Props = { children?: ReactNode; settings?: boolean; filteredBy?: string | null; clear?: () => void; explanation?: string | null };
 
-export function ScreenHeader({ settings = false, filteredBy = null, clear, explanation }: Props) {
+export function ScreenHeader({ children, settings = false, filteredBy = null, clear, explanation }: Props) {
   const { type, c } = useTokens();
   return (
     <>
@@ -23,7 +24,10 @@ export function ScreenHeader({ settings = false, filteredBy = null, clear, expla
           </View>
         )}
       </AppBarTitle>
-      <UpdateBanner hideable={!settings} />
+      <AppBarIntro>
+        <UpdateBanner hideable={!settings} />
+        {children}
+      </AppBarIntro>
     </>
   );
 }
