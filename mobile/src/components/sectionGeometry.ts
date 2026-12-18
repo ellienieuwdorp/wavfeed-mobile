@@ -19,3 +19,35 @@ export function sectionGeometry(height: number, heading: number, target: number,
   const travel = Math.max(0, height - (heading - lift));
   return { lift, travel };
 }
+
+type TitleLayout = {
+  start: number;
+  run: number;
+  top: number;
+  height: number;
+  baseline: number;
+  center: number;
+  ratio: number;
+  slot: number;
+  width: number;
+  reduce: boolean;
+};
+
+// Fit the full-size glyphs to the space left by the status. Scale around their
+// baseline and translate the whole row so the status stays aligned at its own size.
+export function titleGeometry({ start, run, top, height, baseline, center, ratio, slot, width, reduce }: TitleLayout) {
+  const expanded = slot && width ? Math.min(1, slot / width) : 1;
+  const pinned = Math.min(expanded, ratio);
+  const offset = baseline - height / 2;
+  const rest = (expanded - 1) * offset;
+  const docked = center - top - height / 2 + (pinned - 1) * offset;
+  // With Reduce Motion, switch sizes as the bottom padding scrolls away.
+  const pivot = start + run / 3;
+  const inputRange = reduce ? [start, pivot, pivot, start + run] : [start, start + run];
+  const between = (from: number, to: number) => ({
+    inputRange,
+    outputRange: reduce ? [from, from, to, to] : [from, to],
+    extrapolate: 'clamp' as const,
+  });
+  return { scale: between(expanded, pinned), shift: between(rest, docked) };
+}
