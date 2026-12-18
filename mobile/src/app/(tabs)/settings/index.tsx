@@ -12,15 +12,16 @@ import { Glyph } from '@/components/Glyph';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { Group, GroupFoot, GroupHead, SettingsRow, SwitchCell, Tile, TILE_PAD } from '@/components/SettingsList';
+import { Group, GroupFoot, GroupHead, SettingsRow, SwitchCell, TILE_PAD } from '@/components/SettingsList';
 import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, TERMS_URL } from '@/copy';
 import { UpdatesGroup } from '@/notifications/ui/Entry';
+import { Reveal } from '@/notifications/ui/Reveal';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { countRawDocuments } from '@/store/rawDocuments';
 import { readOverview } from '@/store/queries';
 import { feedbackFacts } from '@/tally/appFacts';
 import { useSharing } from '@/tally/Sharing';
-import { setAppearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
+import { appearance, useAppearanceChoice, useTokens } from '@/theme/tokens';
 
 const ios = Platform.OS === 'ios';
 const s = copy.settings;
@@ -31,6 +32,34 @@ type Held = { documents: number; stories: number; releases: number; follows: num
 function heldLine(held: Held | null, lastError: string | null): string {
   if (!__DEV__ || held === null) return '';
   return copy.dev.held(held, lastError);
+}
+
+function AppearanceControl() {
+  const { db } = useAppState();
+  const { dark } = useTokens();
+  const follow = useAppearanceChoice() === 'system';
+  const picker = (
+    <Reveal on={!follow}>
+      <View style={{ paddingHorizontal: 16, paddingTop: ios ? 6 : 0, paddingBottom: ios ? 10 : TILE_PAD }}>
+        <Segmented
+          segments={[
+            { key: 'light', label: s.appearance.light },
+            { key: 'dark', label: s.appearance.dark },
+          ]}
+          value={dark ? 'dark' : 'light'}
+          onChange={(next) => void appearance.setAppearance(db, next)}
+        />
+      </View>
+    </Reveal>
+  );
+  return (
+    <>
+      <SwitchCell icon="phone" title={s.appearance.follow} value={follow} onChange={(on) => void appearance.followSystem(db, on)}>
+        {ios ? null : picker}
+      </SwitchCell>
+      {ios ? picker : null}
+    </>
+  );
 }
 
 export default function Settings() {
@@ -44,7 +73,6 @@ export default function Settings() {
     return { documents: await countRawDocuments(db), stories: o.storyCount, releases: o.releaseCount, follows: o.followCount };
   }, Number(focused));
   const clearance = useDockClearance();
-  const scheme = useAppearanceChoice();
   const usage = useSharing();
   // The code an off just dropped stays in the foot until Settings is left, so the tester can still ask for erasure; an
   // off that did not land says so there, with the switch still on (review SEC-2).
@@ -81,17 +109,6 @@ export default function Settings() {
   const version = feedbackFacts(null);
 
   const appBar = useAppBar();
-  const appearance = (
-    <Segmented
-      segments={[
-        { key: 'light', label: s.appearance.light },
-        { key: 'dark', label: s.appearance.dark },
-        { key: 'system', label: s.appearance.system },
-      ]}
-      value={scheme}
-      onChange={setAppearance}
-    />
-  );
 
   const open = (url: string) => void openURL(url).catch(() => undefined);
   const canShare = usage.canSend && usage.loaded;
@@ -125,11 +142,7 @@ export default function Settings() {
       <AccountSummary profile={profile} />
       <GroupHead label={s.appearanceHead} />
       <Group>
-        {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
-          <Tile>
-            <View style={{ padding: TILE_PAD }}>{appearance}</View>
-          </Tile>
-        )}
+        <AppearanceControl />
       </Group>
       {profile.connected ? <UpdatesGroup /> : null}
       {usageGroup}

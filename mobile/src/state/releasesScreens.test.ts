@@ -116,6 +116,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const state = load('./appState.tsx', {
     react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useIsFocused: () => focused },
     '@/components/Failed': {}, '@/components/Replaying': {}, '@/lib/historyIdle': historyIdle,
+    '@/theme/tokens': { appearance: { restore: async () => undefined } },
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
     '@/tally/errors': { reportCode: () => assert.fail('query failed') },
     '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './historyReads': historyReads, './land': land,
