@@ -8,11 +8,24 @@ import { test } from 'node:test';
 import { compile } from '../../test/compile';
 import * as shared from '@/lib/sharedValues';
 import * as geometry from './sectionGeometry';
+import { SIGNAL_ROOM } from './waveform';
 
 type Node = { __getValue: () => number };
 const { Animated } = createRequire(import.meta.url)('react-native-web') as {
   Animated: { Value: new (initial: number) => Node & { setValue: (n: number) => void } };
 };
+
+test('the iOS indicator follows the waveform through a pull, a filtered title and collapse', () => {
+  const cover = 44 + SIGNAL_ROOM;
+  for (const safe of [0, 59]) {
+    const inset = (offset: number, height = 66) => geometry.indicatorInset(cover, height - 44, offset, safe);
+    assert.equal(inset(-safe - 50), 66 + SIGNAL_ROOM);
+    assert.equal(inset(-safe + 12), 54 + SIGNAL_ROOM);
+    assert.equal(inset(-safe + 30, 138), 108 + SIGNAL_ROOM);
+    assert.equal(inset(-safe + 30), cover);
+    assert.equal(inset(2000), cover);
+  }
+});
 
 function week() {
   let i = 0;

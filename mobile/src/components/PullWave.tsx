@@ -51,6 +51,7 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
     onRefresh();
   };
   const drag = useSharedValue(0);
+  const scrollY = useSharedValue(-top);
   const atTop = useSharedValue(true);
   const finger = useSharedValue(0);
   const armed = useSharedValue(0);
@@ -113,6 +114,7 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
         atTop.set(y <= 0);
         return;
       }
+      scrollY.set(y);
       const distance = Math.max(0, -y - top);
       if (held.get() && active) track(distance);
     },
@@ -149,7 +151,7 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
       });
   // On iOS the native gesture must attach directly to the scroll view to keep tracking a sideways drag.
   const wrap = (list: ReactElement) => ios ? <GestureDetector gesture={pan}>{list}</GestureDetector> : list;
-  return { wrap, onScroll, pan, bounces: enabled || returning, drag, armed, finger, handoff, reduce };
+  return { wrap, onScroll, pan, bounces: enabled || returning, scrollY, drag, armed, finger, handoff, reduce };
 }
 
 type Pull = ReturnType<typeof usePullWave>;
