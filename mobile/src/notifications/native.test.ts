@@ -1,9 +1,15 @@
 /// <reference types="node" />
 /** Exercise the installed SDK's trigger, permission and response conversion with stand-ins for the native bridges. */
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { beforeEach, test } from 'node:test';
+import { testDb } from '../../test/nodeDb';
+import { EMPTY_GATHER_STATE } from '../fetcher/sink';
+import { GATHER_KEY, readKv, writeKv } from '../store/kv';
+import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
+import { selection } from './preferences';
 import type { Notice } from './types';
 
 const notice: Notice = {
@@ -16,6 +22,7 @@ const response = (id: string, actionIdentifier = 'expo.modules.notifications.act
 });
 const events = new Map<string, (event: unknown) => Promise<void>>();
 const calls: unknown[] = [];
+const queued = new Set<string>();
 const platform = { OS: 'android', Version: 35, select: (choices: Record<string, unknown>) => choices[platform.OS] };
 let channel: { importance: number } | null;
 let permission: { status: string; canAskAgain?: boolean; ios?: { status: number } };
@@ -36,11 +43,12 @@ const bridge = {
   scheduleNotificationAsync(id: string, content: { attachments?: unknown }, trigger: unknown) {
     calls.push([id, content, trigger]);
     if (rejectImage && content.attachments) throw new Error('Rejected attachment');
+    queued.add(id);
     return id;
   },
-  getAllScheduledNotificationsAsync: () => [request('future')],
-  cancelScheduledNotificationAsync: (id: string) => calls.push(['cancel', id]),
-  cancelAllScheduledNotificationsAsync: () => calls.push('cancel all'),
+  getAllScheduledNotificationsAsync: () => [...queued].map(request),
+  cancelScheduledNotificationAsync: (id: string) => { calls.push(['cancel', id]); queued.delete(id); },
+  cancelAllScheduledNotificationsAsync: () => { calls.push('cancel all'); queued.clear(); },
   getPresentedNotificationsAsync: () => [response('delivered').notification, response('expo-notifications://foreign_notifications?id=4').notification],
   dismissNotificationAsync: (id: string) => calls.push(['dismiss', id]),
   addListener(event: string, callback: (event: unknown) => Promise<void>) {
@@ -83,6 +91,7 @@ registerHooks({
     return next(name, context);
   },
 });
+modules.set('expo-crypto', { randomUUID });
 modules.set('expo', await import('expo'));
 modules.set('./local', await import('./local'));
 const unavailable: typeof import('./native') = await import(new URL('./native.ts?go', import.meta.url).href);
@@ -91,14 +100,17 @@ installed = false;
 const missing: typeof import('./native') = await import(new URL('./native.ts?missing', import.meta.url).href);
 installed = true;
 const native = await import('./native');
+const { editChoices, reconcile } = await import('./runtime');
 
 beforeEach(() => {
   platform.OS = 'android';
+  platform.Version = 35;
   permission = { status: 'granted' };
   channel = null;
   cached = last = null;
   rejectImage = false;
   calls.length = 0;
+  queued.clear();
 });
 
 test('Expo Go never touches the host queue or claims a reminder was scheduled', async () => {
@@ -122,9 +134,63 @@ test('Android creates a private channel only on opt-in, before the prompt, and r
   assert.equal(await native.permission(true), 'granted');
   assert.deepEqual(calls, [['reminders', { name: 'Reminders', importance: 5, lockscreenVisibility: 2, showBadge: false }], {}]);
   channel = { importance: 2 };
-  assert.equal(await native.permission(true), 'denied');
+  assert.equal(await native.permission(true), 'channel');
+  permission = { status: 'denied', canAskAgain: false };
+  assert.equal(await native.permission(), 'denied');
   await assert.rejects(native.schedule('x', notice));
   assert.equal(calls.length, 2);
+});
+
+test('only Android 13 and later offer an explicit retry after a dismissal or retryable denial', async () => {
+  channel = { importance: 5 };
+  permission = { status: 'denied', canAskAgain: true };
+  for (const status of ['denied', 'undetermined']) {
+    permission.status = status;
+    assert.equal(await native.permission(), 'retryable');
+  }
+  permission = { status: 'denied', canAskAgain: false };
+  assert.equal(await native.permission(), 'denied');
+  platform.Version = 32;
+  permission.canAskAgain = true;
+  assert.equal(await native.permission(), 'denied');
+  permission.status = 'granted';
+  assert.equal(await native.permission(true), 'granted');
+  assert.deepEqual(calls, []);
+});
+
+test('a muted channel clears delivery, keeps subscriptions and restores only future reminders', async (t) => {
+  const db = await testDb(t);
+  const fan = { ...EMPTY_GATHER_STATE, initialWalkDone: true, identity: { fanId: 7, username: null } };
+  await writeKv(db, GATHER_KEY, fan);
+  await writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION);
+  channel = { importance: 5 };
+  await editChoices(db, 7, () => ({ frequency: 'weekly', wishlist: 'always' }), false);
+  const saved = await selection(db, 7);
+  assert.ok(saved.baseline);
+  const queue = () => readKv<{ entries: { notice: Notice }[] }>(db, 'reminderQueue');
+  assert.equal((await queue())?.entries.length, 2);
+  assert.equal((await native.pending()).length, 2);
+  channel.importance = 2;
+  await reconcile(db);
+  assert.ok(calls.includes('cancel all'));
+  assert.equal(await queue(), null);
+  assert.deepEqual(await native.pending(), []);
+  assert.equal((await selection(db, 7)).baseline, undefined);
+  const release = new Date().toISOString();
+  await db.runAsync(`insert into releases(item_type,item_id,band_id,title,url,first_seen_at,last_seen_at,observed_preorder,released_at)
+    values ('a',1,2,'Shore','','','',0,?)`, [release]);
+  await db.execAsync("insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,'')");
+  channel.importance = 5;
+  await reconcile(db);
+  const restored = await selection(db, 7);
+  assert.deepEqual(restored.prefs, saved.prefs);
+  assert.ok(restored.baseline && restored.baseline >= Date.parse(release));
+  assert.deepEqual((await queue())?.entries.map((e) => e.notice.target.kind), ['releases', 'releases']);
+  assert.equal((await native.pending()).length, 2);
+  await editChoices(db, 7, () => ({ paused: true }), false);
+  await reconcile(db);
+  assert.deepEqual(await native.pending(), []);
+  assert.equal((await selection(db, 7)).prefs.wishlist, 'always');
 });
 
 test('only opaque identifiers and displayed copy reach Android, with the same channel now and later', async () => {
@@ -195,6 +261,7 @@ test('consumes cold and warm taps once and suppresses foreground presentation', 
 });
 
 test('cleanup handles pending, delivered and response state and preserves the player', async () => {
+  queued.add('future');
   assert.deepEqual(await native.pending(), ['future']);
   await native.cancel('x');
   last = response('cold');

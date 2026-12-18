@@ -1,22 +1,34 @@
 /// <reference types="node" />
 /** First batches and targeted album checks share a normal gather, from Raw Documents through the store (ADR-0031). */
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { beforeEach, test } from 'node:test';
 
 import {
   BAND_ID, bandDetailsPayload, discographyItem, feedPayload, PREORDER_ITEM_ID as album,
   PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload,
 } from '../../test/fixtures';
-import { at, FAN, followBands, ok, resetRig, rig, session, turn } from '../../test/gatherRig';
 import type { BandcampDocument } from '../bandcamp/wire';
 import { DAY_MS, HOUR_MS } from '../lib/time';
 import { readFacts } from '../notifications/facts';
 import { changed, save, selection } from '../notifications/preferences';
 import { rebuild } from '../store/projection';
-import { readReminderChecks } from '../store/wishlistChecks';
 import { eligibleAlbum } from '../wishlist/reminders';
 
+const os = { permission: 'granted' };
+Object.assign(globalThis, { __reminders: os });
+registerHooks({
+  resolve(name, context, next) {
+    if (name === '@/notifications/native') return { shortCircuit: true,
+      url: 'data:text/javascript,export const permission = async () => globalThis.__reminders.permission' };
+    return next(name, context);
+  },
+});
+const { at, FAN, followBands, ok, resetRig, rig, session, turn } = await import('../../test/gatherRig');
+const { readReminderChecks } = await import('../store/wishlistChecks');
+
 beforeEach(resetRig);
+beforeEach(() => { os.permission = 'granted'; });
 const day = Date.UTC(2026, 9, 13);
 const key = `a:${album}`;
 
@@ -127,6 +139,27 @@ test('check on the prior day and again on release day, back off, stop on explici
   assert.ok((await readFacts(rig.db, rig.clock))[0]?.releasedAt);
   await rebuild(rig.db);
   assert.equal(await gather(day + 8 * DAY_MS), 3);
+});
+
+test('a blocked phone still polls Feed and drops queued reminder checks until permission returns', async () => {
+  await hold([album, 7, 8]);
+  await choose('always');
+  os.permission = 'denied';
+  await turn();
+  assert.ok(rig.asked.includes('feed'));
+  assert.deepEqual(rig.releasePages, []);
+  os.permission = 'granted';
+  rig.releasePage = () => {
+    os.permission = 'channel';
+    return ok({ kind: 'gone', status: 404 });
+  };
+  await turn();
+  assert.deepEqual(rig.releasePages, [7]);
+  await turn();
+  assert.deepEqual(rig.releasePages, [7]);
+  os.permission = 'granted';
+  await turn();
+  assert.deepEqual(rig.releasePages, [7, 8]);
 });
 
 test('a later date moves both checks, and an early release found in the meantime cancels them', async () => {

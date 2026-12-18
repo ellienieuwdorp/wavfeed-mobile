@@ -83,14 +83,18 @@ async function sync(db: SQLiteDatabase, signal?: AbortSignal) {
     if (held) await clearQueue(db);
     return;
   }
+  const granted = await os.permission() === 'granted';
   const state = await readKv<GatherState>(db, GATHER_KEY);
-  if (!state || await rebuildDue(db)) return;
-  if (await os.permission() !== 'granted') {
-    if (held) await clearQueue(db);
+  if (state?.identity?.fanId !== owner) return reset(db);
+  if (!granted) {
     if (current.baseline !== undefined) {
       delete current.baseline;
       await save(db, current);
     }
+    if (held) await clearQueue(db);
+  }
+  if (await rebuildDue(db)) return;
+  if (!granted) {
     await prune(db, current, state);
     return;
   }
@@ -120,8 +124,7 @@ export function editChoices(
     if (SAMPLE_MODE || await activeFan(db) !== owner) return;
     const current = await selection(db, owner);
     const next = changed(current, patch(current.prefs), Date.now());
-    const state = await readKv<GatherState>(db, GATHER_KEY);
-    if (state?.initialWalkDone) next.baseline ??= Date.now();
+    if (await activeFan(db) !== owner) return;
     await save(db, next);
     if (ask && selected(next.prefs) && await os.permission() === 'undetermined') await os.permission(true);
     try {

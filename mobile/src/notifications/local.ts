@@ -20,9 +20,7 @@ import { setNotificationChannelAsync } from 'expo-notifications/build/setNotific
 import { Platform } from 'react-native';
 
 import { releaseArtUrl, sizedImageUrl } from '@/lib/format';
-import type { Notice } from './types';
-
-const CHANNEL = 'reminders';
+import { CHANNEL, type Notice, type Permission } from './types';
 
 export function suppressForeground(): void {
   setNotificationHandler({
@@ -32,7 +30,7 @@ export function suppressForeground(): void {
   });
 }
 
-export async function authorization(ask: boolean) {
+export async function authorization(ask: boolean): Promise<Permission> {
   const channels = Platform.OS === 'android' && Number(Platform.Version) >= 26;
   let channel = channels ? await getNotificationChannelAsync(CHANNEL) : null;
   if (channels && !channel && ask) {
@@ -44,13 +42,17 @@ export async function authorization(ask: boolean) {
     });
     if (!channel) return 'unavailable';
   }
-  if (channel?.importance === AndroidImportance.NONE) return 'denied';
-  const result = ask
+  const muted = channel?.importance === AndroidImportance.NONE;
+  const runtimePrompt = Platform.OS === 'android' && Number(Platform.Version) >= 33;
+  const result = ask && !muted && (runtimePrompt || Platform.OS === 'ios')
     ? await requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: false }, android: {} })
     : await getPermissionsAsync();
   if (result.ios?.status === IosAuthorizationStatus.PROVISIONAL || result.ios?.status === IosAuthorizationStatus.EPHEMERAL) return 'granted';
+  if (result.status === 'denied' && (!runtimePrompt || !result.canAskAgain || result.granted)) return 'denied';
+  if (muted) return 'channel';
   // Android 13 can report "denied" before the first prompt because notifications are initially off.
-  if (channels && !channel && (result.status === 'granted' || result.canAskAgain)) return 'undetermined';
+  if (channels && !channel && (result.status === 'granted' || (runtimePrompt && result.canAskAgain))) return 'undetermined';
+  if (runtimePrompt && result.status !== 'granted' && result.canAskAgain) return 'retryable';
   return result.status;
 }
 
