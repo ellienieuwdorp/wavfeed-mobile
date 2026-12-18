@@ -495,7 +495,7 @@ export const copy = {
     refreshOff: 'Background App Refresh is off. If its switch for wavfeed is greyed out, check the one under General, and Low Power Mode.',
     openSettings: 'Open the Settings app',
     appearanceHead: 'Appearance',
-    appearance: { light: 'Light', dark: 'Dark', system: 'System' },
+    appearance: { light: 'Light', dark: 'Dark', follow: 'Follow system theme' },
     removeAll: 'Delete local history',
     removeDetail: `Clear your feed on ${thisDevice} and stay signed in to Bandcamp.`,
     removeAllTitle: 'Delete local history?',

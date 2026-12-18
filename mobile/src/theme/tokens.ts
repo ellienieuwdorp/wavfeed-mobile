@@ -7,8 +7,7 @@
 import { useSyncExternalStore } from 'react';
 import { Appearance, Platform, PlatformColor, type ColorValue, type TextStyle } from 'react-native';
 
-import { listeners } from '@/lib/listeners';
-
+import { appearancePreference } from './appearance';
 import { dark, light, type Palette } from './palette';
 
 export { dark, light, type Palette };
@@ -103,43 +102,23 @@ export const SHEET_TOP = 24;
 
 export type Tokens = { dark: boolean; c: Palette; type: typeof type };
 
-export type AppearanceChoice = 'light' | 'dark' | 'system';
-
-let choice: AppearanceChoice = 'system';
-const { subscribe: subscribeChoice, notify: notifyChoice } = listeners();
+export const appearance = appearancePreference(Appearance);
 
 function subscribeScheme(listener: () => void): () => void {
   const system = Appearance.addChangeListener(listener);
-  const unsubscribe = subscribeChoice(listener);
+  const unsubscribe = appearance.subscribe(listener);
   return () => {
     system.remove();
     unsubscribe();
   };
 }
 
-function readDark(): boolean {
-  return (choice === 'system' ? Appearance.getColorScheme() : choice) === 'dark';
-}
-
-/**
- * Settings > Appearance, for the session. React Native's `Appearance.setColorScheme` sets the window's override at once
- * but tells JS only when the native change event comes back, so a light or dark pick is published here first and every
- * `useTokens` re-renders in one commit. "System" waits for that event, since the window's override hides the system's
- * own scheme until it is lifted.
- */
-export function setAppearance(next: AppearanceChoice): void {
-  if (next === choice) return;
-  choice = next;
-  Appearance.setColorScheme(next === 'system' ? 'unspecified' : next);
-  notifyChoice();
-}
-
-export function useAppearanceChoice(): AppearanceChoice {
-  return useSyncExternalStore(subscribeChoice, () => choice);
+export function useAppearanceChoice() {
+  return useSyncExternalStore(appearance.subscribe, appearance.readChoice);
 }
 
 export function useTokens(): Tokens {
-  const isDark = useSyncExternalStore(subscribeScheme, readDark);
+  const isDark = useSyncExternalStore(subscribeScheme, appearance.readDark);
   return { dark: isDark, c: isDark ? dark : light, type };
 }
 
