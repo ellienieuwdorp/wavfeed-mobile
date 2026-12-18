@@ -179,6 +179,22 @@ test('a caught-up chain whose feed stays unreachable ends after its retries, tho
   assert.equal(turns, 1 + FAILED_RETRIES);
 });
 
+test('deleting during a pull drains the write and stops the next page and any queued refresh', async () => {
+  const { removeAfterGather } = await import('./gather');
+  let pages = 0;
+  let removal: Promise<void> | undefined;
+  feedPage = (olderThan) => {
+    pages++;
+    removal ??= removeAfterGather(db, async () => { events.push('removed'); });
+    return servedPage(olderThan);
+  };
+  await gather('refresh');
+  await removal;
+  await gather('refresh');
+  assert.equal(pages, 1);
+  assert.equal(events.at(-1), 'removed');
+});
+
 test('a sign-out from Settings mid-chain ends the chain before the next probe answers for it', async () => {
   feedPage = async (olderThan) => {
     if (turns === 2 && identity.kind === 'ok') {

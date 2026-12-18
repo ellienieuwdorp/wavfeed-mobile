@@ -31,7 +31,8 @@ import type { RunnerDeps } from './mountedScreens';
 export const BUDGET_MS: Readonly<Record<GatherReason, number>> = { open: 60_000, timer: 60_000, refresh: 120_000, background: 20_000 };
 
 let running: Promise<TurnSummary> | null = null;
-let chain: { readonly reason: GatherReason; readonly ended: Promise<void>; closing: boolean } | null = null;
+const removing = new WeakSet<RunnerDeps['db']>();
+let chain: { readonly stop: AbortController; readonly reason: GatherReason; readonly ended: Promise<void>; closing: boolean } | null = null;
 let recent: { stage: 'feed' | 'dates'; done: Promise<void>; finish: () => void } | null = null;
 
 const changes = listeners();
@@ -87,6 +88,7 @@ export const FAILED_RETRIES = 2;
 export const RETRY_AFTER_MS = 10_000;
 
 export async function runner(reason: GatherReason, app: RunnerDeps, signal?: AbortSignal): Promise<void> {
+  if (removing.has(app.db)) return;
   // A pull can interrupt foreground work at a saved boundary. A background wake owns its bounded turn.
   if (chain !== null) {
     if (reason === 'background') return;
@@ -94,14 +96,15 @@ export async function runner(reason: GatherReason, app: RunnerDeps, signal?: Abo
     if (reason === 'refresh' && joined.reason !== 'background' && !joined.closing) return requestRecent();
     const waitForEnd = joined.reason === 'background' || joined.closing;
     await (waitForEnd ? joined.ended : running?.catch(() => undefined));
+    if (joined.stop.signal.aborted) return;
     app.invalidate();
     // Once the owner has finished, recheck what it left due.
     if (!waitForEnd) return;
     if (reason === 'refresh' || (await readDue(app.db, Date.now())) !== 'no') await runner(reason, app);
     return;
   }
-  // A store closed under the chain (Remove all) ends it here, as a store error ends a turn inside `runGatherTurn`.
-  const ended = runChain(reason, app, signal)
+  const stop = new AbortController();
+  const ended = runChain(reason, app, signal ?? stop.signal)
     .catch((error: unknown) => {
       console.warn('gather chain stopped on the store:', error instanceof Error ? error.message : String(error));
     })
@@ -110,7 +113,7 @@ export async function runner(reason: GatherReason, app: RunnerDeps, signal?: Abo
       finishRecent();
     });
   progress = { revision: 0, withHistory: false, batch: null };
-  chain = { reason, ended, closing: false };
+  chain = { reason, ended, closing: false, stop };
   changes.notify();
   await ended;
 }
@@ -136,7 +139,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
   const sweepBackoff = await sink.readBackoff('band_details');
   const end = await runTurns(reason, app, sink, signal);
   if (chain) chain.closing = true;
-  if (end === null) return;
+  if (end === null || removing.has(app.db)) return;
   // One `gather_finished` per chain, after `sync_run_finished` when this chain ended the first walk.
   const endedAt = Date.now();
   const after = await sink.readGatherState();
@@ -200,6 +203,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
   const ran = (cut = false): ChainEnd | null =>
     last === null ? null : { last, turns, retries: retriesUsed, cut, stalled: stalled >= STALL_TURNS };
   for (let turn = 0; ; turn += 1) {
+    if (removing.has(app.db)) return ran(true);
     // iOS freezes JS in the background and a background gather is one turn, so a chain
     // ends when the app leaves the foreground and the schedule's 'open' wake resumes it. A sign-out from
     // Settings mid-chain ends it too, before the next probe can turn it into Bandcamp's.
@@ -225,6 +229,7 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
       running = null;
     });
     const summary: TurnSummary = await running;
+    if (removing.has(app.db)) return ran(true);
     last = summary;
     turns += 1;
     if (__DEV__) devLog('gather turn:', summary.reason, summary.outcome, 'status', summary.status, 'walk pending', summary.walkPending);
@@ -262,7 +267,17 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     if (summary.outcome === 'failed' && summary.status === null && summary.walkPending && retries < FAILED_RETRIES) {
       retries += 1;
       retriesUsed += 1;
-      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
+      await new Promise<void>((resolve) => {
+        const abort = chain?.stop.signal;
+        if (abort?.aborted) return resolve();
+        const resumeRetry = () => {
+          clearTimeout(timer);
+          abort?.removeEventListener('abort', resumeRetry);
+          resolve();
+        };
+        const timer = setTimeout(resumeRetry, RETRY_AFTER_MS);
+        abort?.addEventListener('abort', resumeRetry);
+      });
       continue;
     }
     if (summary.outcome !== 'out_of_budget' || !summary.walkPending) return ran();
@@ -311,9 +326,19 @@ export async function readDue(db: AppState['db'], now: number, wake: 'foreground
   return (await catalogCoverage(db)).remaining > 0 ? 'due' : 'no';
 }
 
-/** The turn on the wire, if any, for a press that must wait for it (removing the store). */
-export function turnRunning(): Promise<TurnSummary> | null {
-  return running;
+/* Stop an active pull before deleting its store. Wait for writes and the chain's cleanup,
+ * and prevent a pending timer or a joined pull from starting another turn on that handle. */
+export async function removeAfterGather(db: RunnerDeps['db'], remove: () => Promise<void>): Promise<void> {
+  removing.add(db);
+  try {
+    const held = chain;
+    held?.stop.abort();
+    await held?.ended;
+    await remove();
+  } catch (error) {
+    removing.delete(db);
+    throw error;
+  }
 }
 
 /** Mounted once under the app state; renders nothing. */

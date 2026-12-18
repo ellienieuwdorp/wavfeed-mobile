@@ -58,7 +58,8 @@ describe('screenFor', () => {
     assert.equal(screenFor('/notifications?setup=1'), 'settings');
     assert.ok(!paths.includes('/page'));
     assert.equal(screenFor('/notifications/pages'), 'settings');
-    const shared = new Set(['/usage', '/welcome', '/filters', '/notifications', '/notifications/pages']);
+    assert.equal(screenFor('/settings/account'), 'settings');
+    const shared = new Set(['/settings/account', '/usage', '/welcome', '/filters', '/notifications', '/notifications/pages']);
     const screens = paths.filter((p) => !shared.has(p)).map(screenFor);
     assert.ok(!screens.includes('other'), `unmapped: ${paths.filter((p) => screenFor(p) === 'other').join(', ')}`);
     assert.equal(new Set(screens).size, screens.length);
@@ -77,6 +78,7 @@ describe('screenFor', () => {
       ['./(tabs)/releases/upcoming.tsx', 'releases_upcoming'],
       ['./(tabs)/releases/index.tsx', 'releases'],
       ['./(tabs)/settings/index.tsx', 'settings'],
+      ['./(tabs)/settings/account.tsx', 'settings'],
       ['./player.tsx', 'player'],
       ['./(tabs)/_layout.ios.tsx', 'other'],
     ] as const;
