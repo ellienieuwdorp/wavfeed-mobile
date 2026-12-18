@@ -12,8 +12,9 @@ import { useTokens } from '@/theme/tokens';
 export default function PageChoices() {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
-  const { enabled, list, p, setPage } = useChoices();
-  if (!enabled) return <Redirect href="/notifications" />;
+  const { setup, enabled, loaded, list, p, setPage } = useChoices();
+  if (!loaded) return null;
+  if (!enabled) return <Redirect href={setup ? '/notifications?setup=1' : '/notifications'} />;
   return (
     <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: insets.top }}>
       <Header back={closeSheet} />

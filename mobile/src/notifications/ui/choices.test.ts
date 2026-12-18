@@ -14,7 +14,7 @@ import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../sto
 import { insertRawDocument } from '../../store/rawDocuments';
 import { save, selection } from '../preferences';
 import { selected, NO_REMINDERS as off } from '../types';
-import { summary } from './choices';
+import { backgroundDetail, summary } from './choices';
 import { clock, words } from './copy';
 import { fridayChoices, roundupTimes } from '../calendar';
 import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
@@ -124,6 +124,12 @@ test('even a single Page is an opt-in, a cancelled watch is not, and permission 
   assert.equal(summary(pages, 'granted'), words.on);
   assert.equal(summary(pages, 'denied'), words.denied);
   assert.equal(summary(pages, 'unavailable'), words.unavailable);
+  assert.equal(summary(pages, 'channel'), words.channelOff);
+  assert.equal(summary(pages, 'retryable'), words.pending);
+  const background = { answer: true, on: true, allowed: true };
+  assert.equal(backgroundDetail(pages, background), undefined);
+  assert.equal(backgroundDetail({ ...off, friday: true, frequency: 'daily' }, { ...background, on: false }), undefined);
+  assert.equal(backgroundDetail({ ...pages, paused: true }, { ...background, allowed: false }), undefined);
   assert.equal(clock(5, 'en-US', true), '00:05');
   assert.match(clock(1085, 'en-GB', false), /6:05\s*pm/i);
   assert.match(clock(1085, 'en-US'), /6:05\s*PM/);

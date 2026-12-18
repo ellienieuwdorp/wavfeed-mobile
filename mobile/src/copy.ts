@@ -462,7 +462,6 @@ export const copy = {
   },
   settings: {
     bandcampLabel: 'Bandcamp: ',
-    bandcampHead: 'Bandcamp',
     signedInAs: (name: string) => `Signed in as ${name}`,
     signedOut: 'Signed out on Bandcamp',
     lastUpdated: (at: number, now: Date) => `last updated ${agoPhrase(at, now)}`,
@@ -473,6 +472,12 @@ export const copy = {
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     /** In place of the custody foot after a sign-out Bandcamp never answered (review REL-3); proposed, DESIGN-UI section 8. */
     signOutUnreachable: `Bandcamp could not be reached, so your sign-in is still on ${thisDevice}. Try again when you are online.`,
+    updatesHead: 'Updates',
+    notificationPreview: 'Preview only in Expo Go.',
+    notificationBlocked: 'Blocked',
+    notificationSettings: 'Open notification settings',
+    notificationPages: (count: number) => count === 1 ? '1 page' : `${count} pages`,
+    notificationTopics: joinMiddot,
     keepUp: 'Background updates',
     keepUpFoot: 'Check for new releases even when wavfeed is closed.',
     /** iOS greys out wavfeed's own switch while the phone's is off or Low Power Mode is on. */
@@ -481,6 +486,7 @@ export const copy = {
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', system: 'System' },
     removeAll: 'Delete local history',
+    removeDetail: `Removes your feed from ${thisDevice} only.`,
     removeAllTitle: 'Delete local history?',
     /** The second sentence only while a Bandcamp sign-in is held: the Demo and a signed-out phone have none to keep. */
     removeAllBody: (signedIn: boolean) =>
@@ -511,6 +517,14 @@ export const copy = {
   /** Android's ask, once by itself and again when the switch is turned on (Play's disclosure for data fetched in the background). */
   keepUpAsk: {
     title: 'Turn on background updates?',
+    intro: 'Even when the app is closed, wavfeed can check Bandcamp for new releases.',
+    reads: 'What wavfeed reads',
+    feed: 'Your Bandcamp feed',
+    wishlist: 'Your wishlist',
+    pages: 'Pages you follow',
+    privacy: 'This data stays on your phone.',
+    reminders: 'If you skip this, scheduled reminders can still arrive. wavfeed will only check for new music while it’s open.',
+    later: 'You can change this in Settings.',
     body: 'Even when the app is closed, wavfeed can check your Bandcamp feed, wishlist and the pages you follow for new releases. This data stays on your phone.',
     yes: 'Turn on',
     no: 'Not now',

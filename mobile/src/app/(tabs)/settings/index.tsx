@@ -6,7 +6,7 @@ import { Image } from 'expo-image';
 import { openURL } from 'expo-linking';
 import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
+import { Alert, PixelRatio, Platform, Text, useWindowDimensions, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { SignOutWebView } from '@/bandcamp/SignInWebView';
@@ -14,18 +14,18 @@ import { useAppBar } from '@/components/AppBar';
 import { CodeFoot } from '@/components/CodeFoot';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Glyph } from '@/components/Glyph';
-import { KeepUpSwitch } from '@/components/KeepUpSwitch';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { Segmented } from '@/components/Segmented';
-import { Cell, Group, GroupFoot, GroupHead, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton, TileRow } from '@/components/SettingsList';
+import { Cell, Group, GroupFoot, GroupHead, SettingsRow, SwitchCell, Tile, TILE_PAD, TILE_ROW, TILE_SUB, TILE_TITLE, TileButton } from '@/components/SettingsList';
+import { SIGNAL_ROOM } from '@/components/waveform';
 import { Type } from '@/components/Type';
 import { copy, FEEDBACK_ADDRESS, PRIVACY_URL, raised, TERMS_URL } from '@/copy';
 import { fanAvatarInitials, sizedImageUrl } from '@/lib/format';
 import { useNow } from '@/lib/useNow';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { reconcile } from '@/notifications/runtime';
-import { NotificationEntry } from '@/notifications/ui/Entry';
+import { UpdatesGroup } from '@/notifications/ui/Entry';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { turnRunning } from '@/state/gather';
 import { patchGather, readStoredIdentity } from '@/state/gatherSink';
@@ -67,7 +67,7 @@ function StatusLines({ colour, title, sub, heads }: Status & { heads: boolean })
 
 function Avatar({ url, initials }: { url: string | null; initials: string }) {
   const { c } = useTokens();
-  const size = ios ? 36 : 48;
+  const size = ios ? 40 : 48;
   if (url !== null) {
     // The stored address names Bandcamp's 50px size; the face asks for the one this screen draws (finding VIS-M3).
     const sized = sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(size));
@@ -241,9 +241,9 @@ export default function Settings() {
     </>
   );
   const account = (
-    <Group>
+    <Group marginTop={12 - SIGNAL_ROOM}>
       {ios ? (
-        <Cell leading={avatar} title={showName ? displayName : undefined} sub={details} />
+        <Cell leading={avatar} strong title={showName ? displayName : undefined} sub={details} />
       ) : (
         <Tile>
           <View accessible style={TILE_ROW}>
@@ -258,16 +258,24 @@ export default function Settings() {
           {!connected ? <TileButton label={s.signIn} onPress={connect} /> : null}
         </Tile>
       )}
-      {ios && !connected ? <Cell title={s.signIn} tone="accent" onPress={connect} /> : null}
-      {!ios && connected ? <KeepUpSwitch /> : null}
-      {!ios && connected ? <NotificationEntry /> : null}
+      {connected ? (
+        <SettingsRow icon="signOut" title={s.signOut} disabled={signingOut} onPress={signOut} />
+      ) : ios ? <SettingsRow icon="person" title={s.signIn} tone="accent" onPress={connect} /> : null}
+      <SettingsRow
+        icon="trash"
+        title={s.removeAll}
+        sub={s.removeDetail}
+        tone="danger"
+        busy={removing}
+        onPress={ios ? removeAll : () => setConfirming(true)}
+      />
     </Group>
   );
   const usageGroup = canShare ? (
     <>
       <GroupHead label={s.usageHead} />
       <Group>
-        <SwitchCell title={s.share} sub={justOff ? undefined : usageText} value={sharingOn} onChange={setSharing}>
+        <SwitchCell icon="chart" title={s.share} sub={ios || justOff ? undefined : usageText} value={sharingOn} onChange={setSharing}>
           {codeFoot}
         </SwitchCell>
       </Group>
@@ -275,40 +283,33 @@ export default function Settings() {
       {ios ? codeFoot : null}
     </>
   ) : null;
-  const iosActions = (
-    <>
+  return appBar.wrap(
+    <Animated.ScrollView
+      {...appBar.scroll}
+      contentInsetAdjustmentBehavior="automatic"
+      contentContainerStyle={{ paddingBottom: 40 + clearance }}
+    >
+      <ScreenHeader settings />
+      {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
+      {account}
+      <GroupFoot text={custody} />
+      <GroupHead label={s.appearanceHead} />
       <Group>
-        <Cell title={s.feedback} tone="accent" onPress={sendFeedback} />
-        <Cell title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
-        <Cell title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
+        {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
+          <Tile>
+            <View style={{ padding: TILE_PAD }}>{appearance}</View>
+          </Tile>
+        )}
+      </Group>
+      {connected ? <UpdatesGroup /> : null}
+      {usageGroup}
+      <GroupHead label={s.aboutHead} />
+      <Group>
+        <SettingsRow icon="mail" title={s.feedback} trailing={ios ? undefined : external} onPress={sendFeedback} />
+        <SettingsRow icon="shield" title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
+        <SettingsRow icon="document" title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
       </Group>
       {versionFeet}
-
-      <Group gapAbove>
-        {connected ? <Cell title={s.signOut} tone="accent" onPress={signingOut ? undefined : signOut} /> : null}
-        <Cell
-          title={s.removeAll}
-          tone="danger"
-          trailing={removing ? <ActivityIndicator size="small" /> : undefined}
-          onPress={removing ? undefined : removeAll}
-        />
-      </Group>
-    </>
-  );
-
-  const androidActions = (
-    <>
-      <Group>
-        <TileRow title={s.feedback} trailing={external} onPress={sendFeedback} />
-        <TileRow title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
-        <TileRow title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
-      </Group>
-      {versionFeet}
-
-      <Group gapAbove>
-        {connected ? <TileRow title={s.signOut} disabled={signingOut} onPress={signOut} /> : null}
-        <TileRow title={s.removeAll} tone="danger" busy={removing} onPress={() => setConfirming(true)} />
-      </Group>
       {confirming ? (
         <ConfirmDialog
           title={s.removeAllTitle}
@@ -322,33 +323,6 @@ export default function Settings() {
           }}
         />
       ) : null}
-    </>
-  );
-
-  return appBar.wrap(
-    <Animated.ScrollView
-      {...appBar.scroll}
-      contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ paddingBottom: 40 + clearance }}
-    >
-      <ScreenHeader settings />
-      {signingOut ? <SignOutWebView onDone={() => void finishSignOut()} /> : null}
-      <GroupHead label={s.bandcampHead} />
-      {account}
-      <GroupFoot text={custody} />
-      {ios && connected ? <KeepUpSwitch /> : null}
-      {ios && connected ? <Group gapAbove><NotificationEntry /></Group> : null}
-      <GroupHead label={s.appearanceHead} />
-      <Group>
-        {ios ? <View style={{ paddingHorizontal: 16, paddingVertical: 10 }}>{appearance}</View> : (
-          <Tile>
-            <View style={{ padding: TILE_PAD }}>{appearance}</View>
-          </Tile>
-        )}
-      </Group>
-      {usageGroup}
-      <GroupHead label={s.aboutHead} />
-      {ios ? iosActions : androidActions}
     </Animated.ScrollView>
   );
 }

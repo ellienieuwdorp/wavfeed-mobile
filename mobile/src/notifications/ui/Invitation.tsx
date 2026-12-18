@@ -12,6 +12,7 @@ import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 import { useNotifications } from '../context';
 import { words } from './copy';
 import { finishInvitation, needsInvitation } from './firstRun';
+import { useVisibleFan } from './firstVisit';
 
 export function Invitation({ ready }: { ready: boolean }) {
   const { c, type } = useTokens();
@@ -28,7 +29,7 @@ export function Invitation({ ready }: { ready: boolean }) {
     }).catch(() => undefined);
     return () => { active = false; setInvited(null); };
   }, [db, owner, focused]);
-  const visible = ready && focused && loaded && permission !== 'unavailable' && invited === owner;
+  const visible = useVisibleFan() === owner && ready && focused && loaded && permission !== 'unavailable' && invited === owner;
   useEffect(() => {
     if (visible && owner) void finishInvitation(db, owner).catch(() => undefined);
   }, [visible, db, owner]);
