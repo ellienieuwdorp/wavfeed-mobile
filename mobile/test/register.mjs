@@ -14,32 +14,25 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
-const NATIVE_STORE = `data:text/javascript,${encodeURIComponent(
-  "export function openDatabaseAsync(name) { if (globalThis.__openDatabaseAsync) return globalThis.__openDatabaseAsync(name); throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }",
-)}`;
-const NATIVE_PLATFORM = `data:text/javascript,${encodeURIComponent(
-  'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {};',
-)}`;
-// Match the async native API without a thread-pool race against the player rig’s event-loop turn.
-const NATIVE_CRYPTO = `data:text/javascript,${encodeURIComponent(
-  `import { hash } from 'node:crypto';
+const NATIVE = new Map([
+  ['expo-sqlite', "export function openDatabaseAsync(name) { if (globalThis.__openDatabaseAsync) return globalThis.__openDatabaseAsync(name); throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }"],
+  ['react-native', 'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {};'],
+  // Match the async native API without a thread-pool race against the player rig’s event-loop turn.
+  ['expo-crypto', `import { hash } from 'node:crypto';
    export const CryptoDigestAlgorithm = { SHA256: 'SHA-256' };
    export async function digestStringAsync(algorithm, text) {
      return hash(algorithm, text, 'hex');
-   }`,
-)}`;
-const NATIVE_KEEP_AWAKE = `data:text/javascript,${encodeURIComponent(
-  'export const activateKeepAwakeAsync = async () => {}; export const deactivateKeepAwake = async () => {};',
-)}`;
+   }`],
+  ['expo-keep-awake', 'export const activateKeepAwakeAsync = async () => {}; export const deactivateKeepAwake = async () => {};'],
+  // expo-router reads its own options here, and app.json sets none.
+  ['expo-constants', 'export default { expoConfig: null };'],
+]);
 
 globalThis.__DEV__ = false;
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === 'expo-crypto') return { url: NATIVE_CRYPTO, shortCircuit: true };
-    if (specifier === 'expo-sqlite') return { url: NATIVE_STORE, shortCircuit: true };
-    if (specifier === 'react-native') return { url: NATIVE_PLATFORM, shortCircuit: true };
-    if (specifier === 'expo-keep-awake') return { url: NATIVE_KEEP_AWAKE, shortCircuit: true };
+    if (NATIVE.has(specifier)) return { url: `native:${specifier}`, shortCircuit: true };
     let base = null;
     if (specifier.startsWith('@/')) base = resolve(SRC, specifier.slice(2));
     else if (/^\.\.?\//.test(specifier) && context.parentURL?.startsWith('file:')) {
@@ -51,5 +44,10 @@ registerHooks({
       }
     }
     return next(specifier, context);
+  },
+  // Served here for `import` and `require` alike: `require` would look for a `data:` module on disk.
+  load(url, context, next) {
+    const source = url.startsWith('native:') ? NATIVE.get(url.slice('native:'.length)) : undefined;
+    return source === undefined ? next(url, context) : { format: 'module', source, shortCircuit: true };
   },
 });

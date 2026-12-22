@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import { DEMO_FAN_ID } from '@/demo/fan';
 import type { GatherState } from '@/fetcher/sink';
 import * as standing from './standing';
@@ -29,8 +29,7 @@ for (const sample of [false, true]) {
       './gatherSink': { readStoredGather: async () => ({ unreachedAt: null }) },
       './standing': standing,
     };
-    const exports = {} as typeof import('./refresh');
-    compile(new URL('./refresh.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
+    const exports = load<typeof import('./refresh')>(new URL('./refresh.ts', import.meta.url), (name) => imports[name]);
     const refresh = exports.useRefresh;
     const pull = (tab: Parameters<typeof refresh>[0], enabled: boolean) => {
       const action = refresh(tab);

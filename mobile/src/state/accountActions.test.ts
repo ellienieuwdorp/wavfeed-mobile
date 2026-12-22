@@ -4,19 +4,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
-import { compile } from '../../test/compile';
+import { hooks, load } from '../../test/compile';
 import * as standing from './standing';
 
 function account(outcome: 'ok' | 'unreachable' | 'disk') {
   const calls: string[] = [];
   const turn = Promise.withResolvers<void>();
-  const slots: unknown[] = [];
-  let slot = 0;
-  const useState = (initial: unknown) => {
-    const i = slot++;
-    if (!(i in slots)) slots[i] = initial;
-    return [slots[i], (next: unknown) => { slots[i] = next; }];
-  };
+  const { useState, useRef, restart } = hooks();
   const record = (event: { name: string }) => calls.push(event.name);
   const app = {
     gather: { identity: { fanId: 2 }, pausedReason: null },
@@ -24,7 +18,7 @@ function account(outcome: 'ok' | 'unreachable' | 'disk') {
     removeStore: async () => { calls.push('remove'); if (outcome === 'disk') throw new Error('disk'); },
   };
   const modules: Record<string, unknown> = {
-    react: { useState, useRef: (current: boolean) => useState({ current })[0] },
+    react: { useState, useRef },
     'react/jsx-runtime': { jsx: (_: unknown, props: unknown) => ({ props }) },
     'expo-image': { Image: { clearDiskCache: () => calls.push('disk'), clearMemoryCache: () => calls.push('memory') } },
     '@/bandcamp/SignInWebView': {}, '@/dev/sampleMode': { SAMPLE_MODE: false },
@@ -34,9 +28,8 @@ function account(outcome: 'ok' | 'unreachable' | 'disk') {
     './gather': { removeAfterGather: (_: unknown, remove: () => Promise<void>) => turn.promise.then(remove) },
     './gatherSink': { patchGather: (_: unknown, patch: { pausedReason: string }) => calls.push(patch.pausedReason) },
   };
-  const api = {} as typeof import('./accountActions');
-  compile(new URL('./accountActions.tsx', import.meta.url)).runInNewContext({ exports: api, require: (id: string) => modules[id] });
-  return { calls, turn, render: () => { slot = 0; return api.useAccountActions(); } };
+  const api = load<typeof import('./accountActions')>(new URL('./accountActions.tsx', import.meta.url), (id) => modules[id]);
+  return { calls, turn, render: () => { restart(); return api.useAccountActions(); } };
 }
 
 for (const action of ['signOut', 'remove', 'both'] as const) {

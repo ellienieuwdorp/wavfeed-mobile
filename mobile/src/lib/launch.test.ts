@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import * as listeners from './listeners';
 
 function coldStart() {
@@ -13,8 +13,7 @@ function coldStart() {
     'expo-splash-screen': { hide: () => undefined },
     './listeners': listeners,
   };
-  const exports = {} as typeof import('./launch');
-  compile(new URL('./launch.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
+  const exports = load<typeof import('./launch')>(new URL('./launch.ts', import.meta.url), (name) => imports[name]);
   return exports;
 }
 
