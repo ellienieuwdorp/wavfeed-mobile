@@ -39,7 +39,7 @@ function Column({ label, low, high, value, format, choose }: {
           <Pressable key={n} accessibilityRole="radio" accessibilityState={{ checked: n === value }}
             accessibilityLabel={`${label} ${format(n)}`} onPress={() => choose(n)} android_ripple={ripple(c.track)}
             style={{ height: 48, justifyContent: 'center', alignItems: 'center', borderRadius: 20, backgroundColor: value === n ? c.tint : undefined }}>
-            <Type scale="head" style={{ fontSize: 20, fontWeight: value === n ? '600' : '400', color: value === n ? c.accentText : c.ink }}>{format(n)}</Type>
+            <Type scale="head" style={{ fontSize: 20, fontWeight: value === n ? '600' : '400', color: value === n ? c.tintText : c.ink }}>{format(n)}</Type>
           </Pressable>
         ))}
       </ScrollView>
@@ -116,7 +116,7 @@ export function Friday({ p, now, change }: { p: Preferences; now: Date; change: 
         onPress={() => setOpen(true)} hitSlop={{ top: 6, bottom: 6 }} android_ripple={ripple(c.track)}
         style={({ pressed }) => ({ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14, overflow: 'hidden',
           backgroundColor: ios ? c.track : c.tint, opacity: pressedOpacity(pressed) })}>
-        <Type style={{ fontWeight: '500', color: ios ? c.ink : c.accentText, fontSize: 16 }}>{weekday(at.getDay(), 'short')} {time}</Type>
+        <Type style={{ fontWeight: '500', color: ios ? c.ink : c.tintText, fontSize: 16 }}>{weekday(at.getDay(), 'short')} {time}</Type>
       </Pressable>
       {open && p.friday ? <FridayTime key={event.day} ranges={ranges} at={at} close={() => setOpen(false)}
         save={(fridayDay, fridayMinute) => { setOpen(false); change({ fridayDay, fridayMinute }); }} /> : null}

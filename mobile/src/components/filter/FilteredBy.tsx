@@ -16,7 +16,7 @@ import { FILTERS_ROUTE } from './FilterButton';
 const ios = Platform.OS === 'ios';
 
 export function FilteredBy({ text, clear }: { text: string; clear?: () => void }) {
-  const { c, dark } = useTokens();
+  const { c } = useTokens();
   return (
     <Pressable
       onPress={clear ?? (() => router.navigate(FILTERS_ROUTE))}
@@ -40,7 +40,7 @@ export function FilteredBy({ text, clear }: { text: string; clear?: () => void }
       })}
     >
       <Glyph name="filter" size={16} colour={c.accentText} />
-      <Type numberOfLines={clear ? undefined : 1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 18, fontWeight: '500', color: clear && dark ? c.ink : c.accentText }}>
+      <Type numberOfLines={clear ? undefined : 1} style={{ flexShrink: 1, fontSize: 14, lineHeight: 18, fontWeight: '500', color: c.tintText }}>
         {text}
       </Type>
       <Glyph name={clear ? 'close' : 'expand'} size={14} colour={c.accentText} />
