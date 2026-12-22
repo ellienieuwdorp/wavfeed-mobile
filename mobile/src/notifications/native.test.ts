@@ -12,7 +12,7 @@ import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { GATHER_KEY, readKv, writeKv } from '../store/kv';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
 import type { AppState } from '../state/appState';
-import { selection, SETTINGS } from './preferences';
+import { selection, serial, SETTINGS } from './preferences';
 import { ScheduleError, type Notice, type Preferences } from './types';
 
 const notice: Notice = {
@@ -234,7 +234,10 @@ test('a signed-out answer suspends delivery and the same Fan resumes after the c
     queued.add(id);
     await gather({ pausedReason: 'logged_out' });
   });
-  await editChoices(db, 7, () => ({ minute: 615 }), false);
+  assert.equal(await editChoices(db, 7, () => ({ minute: 615 }), false), true);
+  await gather();
+  void serial(() => gather({ pausedReason: 'logged_out' }));
+  assert.equal(await editChoices(db, 7, () => ({ minute: 30 }), false), false, 'the session expired while the edit was queued');
   await suspended({ ...saved.prefs, minute: 615, since: (await selection(db, 7)).prefs.since });
   await gather({ pausedReason: 'not_connected' });
   await reconcile(db);

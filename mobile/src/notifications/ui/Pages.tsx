@@ -20,7 +20,7 @@ import { SCALE_CAP } from '@/theme/textSize';
 import { useTokens } from '@/theme/tokens';
 
 import type { NotificationState } from '../context';
-import type { PageMode } from '../types';
+import { ScheduleError, type PageMode } from '../types';
 import { Reveal } from './Reveal';
 import { Options, Row } from './Rows';
 import { words } from './copy';
@@ -114,7 +114,7 @@ export function Pages({ list, top: bar, bottom, reach, pages, setPage }: {
   };
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ id: string; text: string } | null>(null);
   const [initial] = useState(pages);
   const [order, setOrder] = useState<Map<string, number>>();
   // Allow the first results to improve until interaction. Append later arrivals below the rows in use.
@@ -125,8 +125,13 @@ export function Pages({ list, top: bar, bottom, reach, pages, setPage }: {
   const matches = rows ? selectedFirst(rows.filter(({ name, url }) => `${name} ${url ?? ''}`.toLocaleLowerCase().includes(term)), initial, order) : [];
   const { ready, finish } = useFirstPortraits(matches, count);
   const change = (id: string, mode: PageMode) => {
-    setFailed(null);
-    void setPage(id, mode).then(() => setOpen((current) => current === id ? null : current), () => setFailed(id));
+    const close = () => setOpen((current) => current === id ? null : current);
+    setFailure(null);
+    void setPage(id, mode).then(close, (error: unknown) => {
+      const saved = error instanceof ScheduleError;
+      if (saved) close();
+      setFailure({ id, text: saved ? words.delayed : words.failed });
+    });
   };
   return (
     <Animated.View style={[{ flex: 1 }, clearance]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
@@ -159,12 +164,12 @@ export function Pages({ list, top: bar, bottom, reach, pages, setPage }: {
             const below = index === matches.length - 1 ? 6 : 30;
             return (
               <Group>
-                <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}
+                <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} expanded={open === id} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}
                   trailing={<Mark open={open === id} selected={value !== 'off'} />} />
                 <Reveal on={open === id} show={(edge, animated) => show(edge + below, animated)} lazy>
                   <Options title={name} items={modes} value={value} choose={(mode) => change(id, mode)} />
                 </Reveal>
-                {failed === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{words.failed}</Type> : null}
+                {failure?.id === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{failure.text}</Type> : null}
               </Group>
             );
           }}

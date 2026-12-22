@@ -218,14 +218,15 @@ export function reconcile(db: SQLiteDatabase, signal?: AbortSignal) {
   return serial(() => sync(db, signal)).catch(() => undefined);
 }
 
+/** Resolves true once the choices are saved, or false if the Fan is no longer signed in when the edit's turn comes. */
 export function editChoices(
   db: SQLiteDatabase, owner: number, patch: (p: Preferences) => Partial<Preferences>, ask: boolean,
 ) {
   return serial(async () => {
-    if (SAMPLE_MODE || await activeFan(db) !== owner) return;
+    if (SAMPLE_MODE || await activeFan(db) !== owner) return false;
     const current = await selection(db, owner);
     const next = changed(current, patch(current.prefs), Date.now());
-    if (await activeFan(db) !== owner) return;
+    if (await activeFan(db) !== owner) return false;
     await save(db, next);
     if (ask && selected(next.prefs) && await os.permission() === 'undetermined') await os.permission(true);
     try {
@@ -234,5 +235,6 @@ export function editChoices(
       // The preferences are committed. A later reconciliation can retry the native queue.
       throw new ScheduleError('Could not reconcile saved reminders', { cause });
     }
+    return true;
   });
 }

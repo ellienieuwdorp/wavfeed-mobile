@@ -52,13 +52,20 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   const [snapshot, setSnapshot] = useState({ ...initial, owner: null as number | null });
   const wantsFacts = snapshot.owner === owner && !snapshot.preferences.paused && snapshot.preferences.wishlist !== 'off';
   const [music, setMusic] = useState<ReminderAlbums>({ owner: null, facts: empty, checkedAt: 0 });
+  const [failed, setFailed] = useState(false);
   const latest = useRef(0);
-  const read = useCallback(async () => {
+  // A retry shares the refresh it repeats, so whichever of them lands first counts and a slow read is not discarded.
+  const read = useCallback(async (retry = false) => {
     if (owner === null) return;
-    const id = ++latest.current;
-    const [{ prefs }, status] = await Promise.all([selection(db, owner), permission()]);
+    const id = retry ? latest.current : ++latest.current;
+    const [{ prefs }, status] = await Promise.all([selection(db, owner), permission()]).catch((error: unknown) => {
+      if (id === latest.current) setFailed(true);
+      throw error;
+    });
+    if (id !== latest.current) return status;
+    setFailed(false);
     // A failed check says nothing new, so keep the last answer for this Fan.
-    if (id === latest.current) setSnapshot((old) => ({ owner, preferences: prefs, loaded: true,
+    setSnapshot((old) => ({ owner, preferences: prefs, loaded: true,
       permission: status === 'unknown' && old.loaded && old.owner === owner ? old.permission : status }));
     return status;
   }, [db, owner]);
@@ -71,11 +78,13 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     return () => { unsubscribe(); sub.remove(); };
   }, [read, day, offset]);
 
+  // A first read that fails, or never ends, is tried again too: until one lands every choice is held shut.
+  const answered = snapshot.owner === owner && snapshot.permission !== 'unknown' && !failed;
   useEffect(() => {
-    if (snapshot.permission !== 'unknown') return;
-    const timer = setTimeout(() => { void read().catch(() => undefined); }, RECHECK_MS);
-    return () => clearTimeout(timer);
-  }, [snapshot, read]);
+    if (owner === null || answered) return;
+    const timer = setInterval(() => { void read(true).catch(() => undefined); }, RECHECK_MS);
+    return () => clearInterval(timer);
+  }, [read, owner, answered]);
 
   useEffect(() => {
     if (!settled) return;
@@ -103,10 +112,10 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
   }, [db, owner, wantsFacts, settled]);
   useEffect(() => factsReader.current?.request(), [db, owner, wantsFacts, settled, version]);
 
+  // Rejects unless the choices were saved, so no screen takes a cancelled edit for a saved one.
   const edit = useCallback(async (patch: (p: Preferences) => Partial<Preferences>, ask = false) => {
-    if (owner === null) return;
-    await editChoices(db, owner, patch, ask);
-    if (await activeFan(db) === owner) await read();
+    if (owner === null || !await editChoices(db, owner, patch, ask)) throw new Error('The choices were not saved');
+    await activeFan(db).then((fan) => fan === owner ? read() : undefined).catch(() => undefined);
   }, [db, owner, read]);
   const value = useMemo<NotificationState>(() => ({
     ...(owner === null ? { ...initial, loaded: true } : snapshot.owner === owner ? snapshot : initial),
