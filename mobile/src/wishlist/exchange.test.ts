@@ -28,12 +28,6 @@ function outcome(ok: boolean): WishlistWriteOutcome {
     : { ok: false, failure: 'bandcamp_rejected', detail: 'Bandcamp refused the wishlist write', reason: null, wire: WIRE, documents: [DOCUMENT] };
 }
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((answer) => { resolve = answer; });
-  return { promise, resolve };
-}
-
 async function fixture(t: TestContext) {
   const db = await testDb(t);
   await writeKv(db, IDENTITY_KEY, { fanId: 23, username: 'fan', name: null, avatarUrl: null });
@@ -94,8 +88,8 @@ test('a heart removed while a gather reads the wishlist stays removed', async (t
 for (const ok of [true, false]) {
   test(`an old ${ok ? 'confirmed' : 'refused'} write does not persist after retirement and same-database reuse`, async (t) => {
     const { db, app, counts } = await fixture(t);
-    const entered = deferred<void>();
-    const answer = deferred<WishlistWriteOutcome>();
+    const entered = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<WishlistWriteOutcome>();
     app.session.collectItem = () => { entered.resolve(); return answer.promise; };
     const sent = exchange(app, TARGET, 'add', wishlistLifetime(db));
     await entered.promise;
@@ -111,8 +105,8 @@ for (const ok of [true, false]) {
 
 test('retirement during a Page lookup stops before the account write', async (t) => {
   const { db, app, counts } = await fixture(t);
-  const entered = deferred<void>();
-  const answer = deferred<Awaited<ReturnType<typeof app.session.fetchReleasePage>>>();
+  const entered = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Awaited<ReturnType<typeof app.session.fetchReleasePage>>>();
   let writes = 0;
   app.session.fetchReleasePage = () => { entered.resolve(); return answer.promise; };
   app.session.collectItem = async () => { writes += 1; return outcome(true); };
@@ -132,8 +126,8 @@ for (const stage of ['raw', 'membership'] as const) {
   test(`retirement drains an admitted ${stage} write before the same database is emptied`, async (t) => {
     const { db, app: initial, counts } = await fixture(t);
     let app = initial;
-    const entered = deferred<void>();
-    const release = deferred<void>();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     if (stage === 'raw') {
       const persist = app.putRaw;
       app = {

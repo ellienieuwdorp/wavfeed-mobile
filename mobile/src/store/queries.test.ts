@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import type { SQLiteDatabase } from 'expo-sqlite';
 
 import {
   BAND_ID,
@@ -286,28 +287,28 @@ test('selected Releases retain older buyers and reviews beyond 50,000 newer Stor
   });
 });
 
+/** The follow list, then a followed Page's catalog holding `items`. */
+async function holdCatalog(db: SQLiteDatabase, items: ReturnType<typeof discographyItem>[]): Promise<void> {
+  await insertRawDocument(db, { endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt: '2026-09-20T00:00:00.000Z' });
+  await insertRawDocument(db, { endpoint: 'band_details', payload: bandDetailsPayload({ items }), fetchedAt: '2026-09-20T01:00:00.000Z' });
+}
+
 test('released weeks keep the whole catalog while Upcoming retains its nearest 500', async (t) => {
   const db = await testDb(t);
   const now = new Date('2026-10-12T23:59:59.999Z');
   const item = (id: number, date: string, type = 'album') => discographyItem({
     item_id: id, item_type: type, title: `Release ${id}`, release_date: date,
   });
-  await insertRawDocument(db, {
-    endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt: '2026-09-20T00:00:00.000Z',
-  });
-  await insertRawDocument(db, {
-    endpoint: 'band_details', fetchedAt: '2026-09-20T01:00:00.000Z',
-    payload: bandDetailsPayload({ items: [
-      ...Array.from({ length: 501 }, (_, i) => item(10000 + i, '11 Oct 2026 00:00:00 GMT')),
-      // Reverse admission order, an album and a standalone Track sharing an id, and tied cutoff dates.
-      item(40000, '30 Oct 2026 00:00:00 GMT'),
-      item(30000, '14 Oct 2026 00:00:00 GMT', 'track'),
-      item(30002, '14 Oct 2026 00:00:00 GMT'),
-      item(30001, '14 Oct 2026 00:00:00 GMT'),
-      item(20000, '13 Oct 2026 00:00:00 GMT', 'track'),
-      ...Array.from({ length: 497 }, (_, i) => item(20496 - i, '13 Oct 2026 00:00:00 GMT')),
-    ] }),
-  });
+  await holdCatalog(db, [
+    ...Array.from({ length: 501 }, (_, i) => item(10000 + i, '11 Oct 2026 00:00:00 GMT')),
+    // Reverse admission order, an album and a standalone Track sharing an id, and tied cutoff dates.
+    item(40000, '30 Oct 2026 00:00:00 GMT'),
+    item(30000, '14 Oct 2026 00:00:00 GMT', 'track'),
+    item(30002, '14 Oct 2026 00:00:00 GMT'),
+    item(30001, '14 Oct 2026 00:00:00 GMT'),
+    item(20000, '13 Oct 2026 00:00:00 GMT', 'track'),
+    ...Array.from({ length: 497 }, (_, i) => item(20496 - i, '13 Oct 2026 00:00:00 GMT')),
+  ]);
   await fold(db);
   const justOut = Array.from({ length: 501 }, (_, i) => ['a', 10000 + i]);
   const future = [
@@ -325,18 +326,12 @@ test('an Upcoming Release a followed Fan bought stays on the shelf past 500 near
   const db = await testDb(t);
   const now = new Date('2026-10-12T23:59:59.999Z');
   const item = (id: number, date: string) => discographyItem({ item_id: id, item_type: 'album', title: `Release ${id}`, release_date: date });
-  await insertRawDocument(db, {
-    endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt: '2026-09-20T00:00:00.000Z',
-  });
-  await insertRawDocument(db, {
-    endpoint: 'band_details', fetchedAt: '2026-09-20T01:00:00.000Z',
-    payload: bandDetailsPayload({ items: [
-      ...Array.from({ length: 500 }, (_, i) => item(20000 + i, '13 Oct 2026 00:00:00 GMT')),
-      item(50000, '30 Nov 2026 00:00:00 GMT'),
-      item(50001, '30 Nov 2026 00:00:00 GMT'),
-      item(50002, '30 Nov 2026 00:00:00 GMT'),
-    ] }),
-  });
+  await holdCatalog(db, [
+    ...Array.from({ length: 500 }, (_, i) => item(20000 + i, '13 Oct 2026 00:00:00 GMT')),
+    item(50000, '30 Nov 2026 00:00:00 GMT'),
+    item(50001, '30 Nov 2026 00:00:00 GMT'),
+    item(50002, '30 Nov 2026 00:00:00 GMT'),
+  ]);
   // 50000 bought whole, 50001 through one of its Tracks; 50002 nobody bought.
   await insertRawDocument(db, {
     endpoint: 'fan_dash_feed_updates', fetchedAt: '2026-10-01T00:00:00.000Z',
@@ -358,18 +353,12 @@ test('both Upcoming query halves preserve the GMT window, prior holding and foll
   const item = (id: number, date: string | null, type = 'album', band = BAND_ID) => discographyItem({
     item_id: id, item_type: type, band_id: band, title: `Release ${id}`, release_date: date,
   });
-  await insertRawDocument(db, {
-    endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt: '2026-09-20T00:00:00.000Z',
-  });
-  await insertRawDocument(db, {
-    endpoint: 'band_details', fetchedAt: '2026-09-20T01:00:00.000Z',
-    payload: bandDetailsPayload({ items: [
-      item(1, '28 Sep 2026 00:00:00 GMT'), item(2, '12 Oct 2026 00:00:00 GMT'),
-      item(3, '13 Oct 2026 00:00:00 GMT'), item(4, '01 Nov 2026 00:00:00 GMT'),
-      item(5, '27 Sep 2026 00:00:00 GMT'), item(6, null),
-      item(11, '13 Oct 2026 00:00:00 GMT', 'track'),
-    ] }),
-  });
+  await holdCatalog(db, [
+    item(1, '28 Sep 2026 00:00:00 GMT'), item(2, '12 Oct 2026 00:00:00 GMT'),
+    item(3, '13 Oct 2026 00:00:00 GMT'), item(4, '01 Nov 2026 00:00:00 GMT'),
+    item(5, '27 Sep 2026 00:00:00 GMT'), item(6, null),
+    item(11, '13 Oct 2026 00:00:00 GMT', 'track'),
+  ]);
   await insertRawDocument(db, {
     endpoint: 'band_details', fetchedAt: '2026-09-20T01:00:00.000Z',
     payload: bandDetailsPayload({ bandId: 2, items: [
