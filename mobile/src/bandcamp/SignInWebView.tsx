@@ -72,26 +72,42 @@ export function SignInWebView({ onMaybeSignedIn, onLeave, onStart, onLoaded, onE
   );
 }
 
+/** A logout page that never settles is given up, since the Account page holds navigation until it does. */
+const LOGOUT_PAGE_MS = 30_000;
+
 type SignOutProps = {
-  readonly onDone: () => void;
+  /** Called once. False when the page failed or never settled, which on iOS can leave the WebView's own jar signed in. */
+  readonly onDone: (loaded: boolean) => void;
 };
 
-/** Loads the logout URL once, unseen; on `onDone` the caller runs `BandcampSession.signOut()` and probes. */
+/**
+ * Loads the logout URL once, unseen. A loaded page is no proof the session ended: `BandcampSession.signOut()` asks.
+ * Android sends a load event ahead of a network error, which that same question covers, since the jar is shared.
+ */
 export function SignOutWebView({ onDone }: SignOutProps) {
   const done = useRef(false);
-  const finish = (): void => {
+  const finish = (loaded: boolean): void => {
     if (done.current) return;
     done.current = true;
-    onDone();
+    onDone(loaded);
   };
+  const latest = useRef(finish);
+  useEffect(() => {
+    latest.current = finish;
+  });
+  useEffect(() => {
+    const timer = setTimeout(() => latest.current(false), LOGOUT_PAGE_MS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <View style={styles.hidden} pointerEvents="none">
       <WebView
         source={{ uri: BANDCAMP_LOGOUT_URL }}
         sharedCookiesEnabled
         thirdPartyCookiesEnabled
-        onLoadEnd={finish}
-        onError={finish}
+        onLoad={() => finish(true)}
+        onHttpError={() => finish(false)}
+        onError={() => finish(false)}
       />
     </View>
   );
