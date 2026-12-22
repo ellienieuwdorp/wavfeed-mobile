@@ -16,6 +16,7 @@ import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
 import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '../types';
 import { words } from './copy';
+import { copy } from '../../copy';
 import { wishlistCopy } from '../../wishlist/copy';
 import * as actions from '../../tally/actions';
 import { finishSetup, setupFan } from './firstRun';
@@ -81,6 +82,7 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
   };
 }
 
+const { keepUpAsk } = copy;
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
 test('release alerts count selected pages without a visible explanation', () => {
@@ -145,7 +147,7 @@ type Host = {
   permission: string; preferences: Preferences; pausedReason?: string; loaded?: boolean;
   request?: () => Promise<boolean>; update?: (p: Preferences) => Promise<void>;
   /** Set while first-run setup is pending: Android's background answer. */
-  setup?: { OS: string; answer: boolean | null }; back?: () => boolean;
+  setup?: { OS: string; answer: boolean | null | undefined }; covered?: boolean; back?: () => boolean;
 };
 
 /** The app opened at `link` with `pushed` over it: the real layout, routes and screens, `host` as phone and store. */
@@ -155,11 +157,13 @@ function notifications(host: Host, link: string, ...pushed: string[]) {
   if (host.setup) nav.holdFan(true);
   const standalone = !nav.stack().includes('/settings');
   const render = mount(`../../app/${standalone ? 'notifications' : '(tabs)/settings'}/_layout.tsx`, {
-    '@/copy': { copy: { settings: {} } },
+    '@/copy': { copy: { settings: {}, keepUpAsk } },
+    '@/components/KeepUpAsk': new URL('../../components/KeepUpAsk.tsx', import.meta.url), './WideButton': { WideButton: 'answer' },
+    '@/lib/launch': { useLaunchSettled: () => !host.covered },
     'react-native': { Platform: { OS: host.setup?.OS ?? 'ios' }, BackHandler: { addEventListener: (_: string, back: () => boolean) => { host.back = back; } } },
     '@/notifications/ui/firstRun': { finishSetup: async () => { host.setup = undefined; nav.holdFan(); } },
     '@/state/appState': { useAppState: () => ({ settingUp: !!host.setup, gather: { ...gather, pausedReason: host.pausedReason ?? null } }) },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: host.setup ? host.setup.answer : false, on: standalone, allowed: false }) },
+    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: host.setup ? host.setup.answer : false, on: standalone, allowed: false, setOn: (answer: boolean) => { if (host.setup) host.setup.answer = answer; } }) },
     '@/lib/useNow': { useNow: () => new Date() },
     '@/components/WideButton': { WideButton: 'button' },
     '@/notifications/context': { useNotifications: () => ({ loaded: true, setPage: async () => undefined, ...host }) },
@@ -261,7 +265,7 @@ test('the tab bar holds still under New releases and Pages, also while the playe
 test('setup waits for the background answer on Android, holds off links and goes when the session does', () => {
   const host: Host = { permission: 'granted', preferences: NO_REMINDERS, setup: { OS: 'android', answer: null } };
   const { render, part, stack, nav } = notifications(host, '/releases');
-  assert.deepEqual([part('button'), part('master'), host.back?.(), stack()], [undefined, undefined, true, ['/notifications']]);
+  assert.deepEqual([part('button'), part('master'), stack()], [undefined, undefined, ['/notifications']]);
   host.setup = { OS: 'android', answer: false };
   assert.ok(part('button'));
   nav.router.navigate('/settings');
@@ -270,6 +274,31 @@ test('setup waits for the background answer on Android, holds off links and goes
   nav.holdFan();
   render();
   assert.deepEqual(stack(), ['/']);
+});
+
+test('setup asks the background question in its own screen, once uncovered, and the first answer stands', () => {
+  for (const choice of [keepUpAsk.yes, keepUpAsk.no, 'back']) {
+    const setup: NonNullable<Host['setup']> = { OS: 'android', answer: undefined };
+    const host: Host = { permission: 'granted', preferences: NO_REMINDERS, setup, covered: true };
+    const { render, part, stack } = notifications(host, '/');
+    const answers = () => render().filter(({ type }) => type === 'answer').map(({ props }) => props);
+    // Back answers nothing while the question is still to be read or under the launch cover.
+    for (const change of [{}, { covered: false }, { covered: true }] as const) {
+      Object.assign(host, change);
+      if (host.covered && 'covered' in change) setup.answer = null;
+      assert.deepEqual([answers().length, host.back?.(), !!setup.answer, stack()], [0, true, false, ['/notifications']]);
+    }
+    host.covered = false;
+    const shown = answers();
+    assert.deepEqual(shown.map(({ label }) => label), [keepUpAsk.yes, keepUpAsk.no]);
+    assert.equal(part('master'), undefined);
+    const back = host.back;
+    if (choice !== 'back') shown.find(({ label }) => label === choice)?.onPress?.();
+    assert.equal(back?.(), true);
+    assert.equal(setup.answer, choice === keepUpAsk.yes);
+    assert.ok(answers().length === 0 && part('master'));
+    assert.deepEqual(stack(), ['/notifications']);
+  }
 });
 
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
@@ -383,7 +412,7 @@ test('Usage waits through Connect, background consent, setup and permission unti
   const { render, settle, revisit } = await questions(t, at);
   assert.equal(render().length, 0);
   at.path = '/notifications';
-  assert.equal(render()[0]?.type, 'background');
+  assert.equal(render().length, 0);
   at.answer = false;
   assert.equal(render().length, 0);
   revisit();

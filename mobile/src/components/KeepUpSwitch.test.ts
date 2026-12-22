@@ -23,6 +23,7 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
     react: { useEffect: () => {}, useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     './WideButton': { WideButton: 'button' },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({}) },
     'react-native': { Modal: 'Modal', Platform: { OS }, AppState: { addEventListener: () => ({}) } },
     '@expo/ui/jetpack-compose': { Host: 'Host', AlertDialog: { Title: 'Title', Text: 'Body', ConfirmButton: 'Confirm', DismissButton: 'Dismiss' }, Text: 'Text', TextButton: 'TextButton' },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },

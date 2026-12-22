@@ -1,7 +1,7 @@
 /**
- * Android's background updates question (ADR-0029) comes over first-run setup, before its notification choices
- * (ADR-0031), or over the first tab on an install that has never answered. The optional usage sheet (ADR-0021) waits
- * for another visit after setup.
+ * Android's background updates question (ADR-0029) comes over the first tab on an install past setup that has never
+ * answered; first-run setup asks it as its own first step (ADR-0031). The optional usage sheet (ADR-0021) waits for
+ * another visit after setup.
  */
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -26,11 +26,10 @@ export function FirstRunAsk() {
   const { answer, setOn } = useKeepUp();
   const pathname = usePathname();
 
-  const here = settingUp ? pathname === '/notifications' : TABS.has(pathname);
-  const ready = here && standingOf(gather.identity, gather.pausedReason) === 'connected';
+  const ready = !settingUp && TABS.has(pathname) && standingOf(gather.identity, gather.pausedReason) === 'connected';
   const needsAnswer = Platform.OS === 'android' && !SAMPLE_MODE && answer == null;
 
-  useUsageAsk(ready && !settingUp && !needsAnswer, pathname);
+  useUsageAsk(ready && !needsAnswer, pathname);
   if (!ready || !needsAnswer || answer === undefined) return null;
   return <KeepUpAsk onboarding onAnswer={setOn} />;
 }
