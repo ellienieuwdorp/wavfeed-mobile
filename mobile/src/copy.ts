@@ -488,6 +488,7 @@ export const copy = {
     signOutBody: 'Signing out clears your notification choices, and deleting history also removes your settings. Your Bandcamp collection won’t change.',
     keepHistory: 'Sign out and keep history',
     deleteHistory: 'Sign out and delete history',
+    /** Proposed copy (review REL-3, DESIGN-UI section 8). */
     actionFailed: {
       signOut: 'Couldn’t confirm you signed out of Bandcamp. Check your connection and try again.',
       signOutBoth: 'Couldn’t confirm you signed out of Bandcamp, so nothing was deleted. Check your connection and try again.',
@@ -641,8 +642,8 @@ export const copy = {
   },
   /**
    * What shows in place of what failed: a tab's screen that could not draw, the whole app when
-   * the root could not, and the store that would not open, which sends nothing by itself. Its body and
-   * the start-over lines are proposed copy (review REL-4, DESIGN-UI section 8).
+   * the root could not, and the store that would not open, which sends nothing by itself. Its title,
+   * body and start-over lines are proposed copy (review REL-4, DESIGN-UI section 8).
    */
   failed: {
     screenTitle: 'This screen did not load',
