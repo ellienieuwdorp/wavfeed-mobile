@@ -20,7 +20,7 @@ const { useBlockedReplacements } = require('expo-router/build/layouts/blockedRou
 type Drawn = { type: unknown; props: { children?: Drawn | Drawn[]; name: string; guard?: boolean; redirectTo?: string } };
 
 /** Every element the root layout draws on a phone with a Fan or none. */
-function layout(hasFan: boolean) {
+function layout(hasFan: boolean, settingUp = false) {
   const stubs: Record<string, unknown> = {
     'react/jsx-runtime': require('react/jsx-runtime'),
     react: { useEffect: () => undefined, useRef: () => ({}) },
@@ -31,7 +31,7 @@ function layout(hasFan: boolean) {
     '@/copy': { copy: { connect: {} } },
     '@/notifications/native': { installHandler: () => undefined },
     '@/dev/rig': { sampleRig: null },
-    '@/state/appState': { useAppState: () => ({ gather: { identity: hasFan ? {} : null } }) },
+    '@/state/appState': { useAppState: () => ({ settingUp, gather: { identity: hasFan ? {} : null } }) },
     '@/tally/errors': { installErrorCapture: () => undefined },
     '@/tally/Sharing': { useSharing: () => ({ sharing: null }) },
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
@@ -40,8 +40,8 @@ function layout(hasFan: boolean) {
 }
 
 /** What the router shows for `route` on a phone with a Fan or none: a redirect's link, a blocked route's stand-in, or 'stays'. */
-function redirect(route: string, hasFan: boolean): string {
-  const failing = layout(hasFan).filter(({ type, props }) => type === 'protected' && props.guard === false);
+function redirect(route: string, hasFan: boolean, settingUp = false): string {
+  const failing = layout(hasFan, settingUp).filter(({ type, props }) => type === 'protected' && props.guard === false);
   const guardedRedirects = new Map(failing.flatMap((group) => drawn(group).filter(({ type }) => type === 'screen').map(({ props }) => [props.name, group.props.redirectTo])));
   const Probe = () => {
     const blocked = useBlockedReplacements(root.contextKey);
@@ -61,6 +61,11 @@ test('with no Fan a launch lands on the first screen, not on Connect', () => {
 test('with a Fan a launch stays on the tabs, and the first screen gives way to them', () => {
   assert.equal(redirect('(tabs)', true), 'stays');
   assert.equal(redirect('welcome', true), '(tabs)');
+});
+
+test('a pending setup shuts the tabs and every sheet but Connect, on a launch too', () => {
+  for (const route of ['welcome', '(tabs)', 'player', 'bought-by', 'filters', 'usage']) assert.equal(redirect(route, true, true), 'notifications', route);
+  for (const route of ['notifications', 'connect']) assert.equal(redirect(route, true, true), 'stays', route);
 });
 
 test('the only first-run questions mount through the launch cover', () => {

@@ -71,7 +71,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const screen = useCallback(() => here.current, []);
   const app = useAppState();
   const { transport, clock } = useTransport({ ...app, track, screen });
-  const ready = useResume(transport, clock, app.db, app.gather.identity?.fanId ?? null);
+  const ready = useResume(transport, clock, app.db, app.gather.identity?.fanId ?? null, app.settingUp);
   const { play, toggle, next, previous, seek, playAt, isPlaying } = transport;
   const actions = useMemo<PlayerActions>(
     () => ({ play, toggle, next, previous, seek, playAt, isPlaying }),

@@ -1,7 +1,7 @@
 /// <reference types="node" />
 /** Drive the actual setup route and first-run hooks with native controls stood in (ADR-0031). */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { drawn, hooks, load as run } from '../../../test/compile';
@@ -10,13 +10,15 @@ import { navigation } from '../../../test/router';
 import { backgroundDetail } from './choices';
 import { signInCheck } from '../../bandcamp/signInCheck';
 import * as gatherSink from '../../state/gatherSink';
+import { DEMO_FAN_ID } from '../../demo/fan';
 import { saveSignIn } from '../../state/signIn';
 import { standingOf } from '../../state/standing';
 import * as kv from '../../store/kv';
 import { ScheduleError, pageChoices, selected, NO_REMINDERS, type Preferences } from '../types';
 import { words } from './copy';
+import { wishlistCopy } from '../../wishlist/copy';
 import * as actions from '../../tally/actions';
-import { offerSetup, takeSetup } from './firstRun';
+import { finishSetup, setupFan } from './firstRun';
 
 type Props = {
   onPress?: () => void; disabled?: boolean; children?: unknown; label?: string; kind?: string;
@@ -24,6 +26,7 @@ type Props = {
   choosePages?: () => void; value?: unknown; change?: (patch: Partial<Preferences>) => void;
   minimizeBehavior?: string; screenListeners?: (at: { route: { name: string } }) => { focus: () => void };
   setPage?: (id: string, mode: string) => Promise<void>; onMaybeSignedIn?: () => void;
+  accessibilityState?: { expanded?: boolean; checked?: boolean }; accessibilityActions?: { name: string }[]; onAccessibilityAction?: () => void;
   p?: Preferences; segments?: { key: string; label: string }[]; onChange?: (value: string | boolean) => void;
 };
 type Node = { type: string | ((props: Props) => Node | null); props: Props };
@@ -33,12 +36,12 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
   const jsx = (type: unknown, props: Props) => ({ type, props });
   let context: unknown;
   const modules: Record<string, unknown> = {
-    react: { createContext: () => 'provider', useContext: () => context, useState, useRef, useEffect: (run: () => void) => run(), useCallback: (run: unknown) => run },
+    react: { createContext: () => 'provider', useContext: () => context, useState, useRef, useEffect: (run: () => void) => run(), useCallback: (run: unknown) => run,
+      useSyncExternalStore: (_: unknown, get: () => unknown) => get(), Children: { toArray: (all: unknown) => [all].flat() } },
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { Platform: { OS: 'ios' }, StyleSheet: { hairlineWidth: 1 } },
     '@/state/standing': { standingOf },
     '@/state/appState': { useAppState: () => ({ db, gather }) },
-    '@/notifications/ui/firstRun': { takeSetup },
     '@/store/kv': kv,
     '@/notifications/ui/choices': { backgroundDetail },
     '@/notifications/ui/copy': { words },
@@ -46,7 +49,8 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
     'react-native-safe-area-context': { useSafeAreaFrame: () => ({ height: 0 }), useSafeAreaInsets: () => ({ bottom: 0, top: 0 }) },
     ...stubs,
   };
-  const find = (id: string) => modules[id] ?? modules[id.replace(/^\.\.?\//, (up) => up === './' ? '@/notifications/ui/' : '@/notifications/')];
+  const held = (id: string) => modules[id] ?? modules[id.replace(/^\.\.?\//, (up) => up === './' ? '@/notifications/ui/' : '@/notifications/')];
+  const find = (id: string) => { const at = held(id); return at instanceof URL ? run(at, find) : at; };
   const load = (path: string) => run<Record<string, (props?: Props) => Node | null>>(new URL(path, import.meta.url), find, { setTimeout: () => undefined });
   if (nav) {
     let here: ReturnType<typeof nav.screens>[number] | undefined;
@@ -71,7 +75,7 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
   const exports = load(file);
   return (props?: Props) => {
     restart();
-    return drawn((exports.default ?? exports.FirstRunAsk ?? exports.Controls)?.(props) ?? null, ({ type, props: { value } }) => {
+    return drawn((exports.default ?? exports.FirstRunAsk ?? exports.Pages ?? exports.WishlistReminder ?? exports.Controls)?.(props) ?? null, ({ type, props: { value } }) => {
       if (type === 'provider') context = value;
     });
   };
@@ -87,6 +91,36 @@ test('release alerts count selected pages without a visible explanation', () => 
     const labels = render({ p }).map(({ props }) => props.children);
     assert.ok(labels.includes('Release alerts') && labels.includes(count));
     assert.ok(!labels.includes(words.pageHelp));
+  }
+});
+
+test('Pages and the album bell tell a saved choice from a failed one, and a Page row says whether it is open', async () => {
+  const FlatList = ({ data, renderItem }: { data: object[]; renderItem: (at: object) => Node }) => ({ type: 'list', props: { children: data.map((item) => renderItem({ item })) } });
+  for (const [OS, error, text] of [['ios', new ScheduleError(), words.delayed], ['android', new Error(), words.failed]] as const) {
+    const said: string[] = [];
+    const refuse = () => Promise.reject(error);
+    const native = { Platform: { OS }, StyleSheet: {}, Pressable: 'press', Alert: { alert: (line: string) => said.push(line) } };
+    const page = mount('./Pages.tsx', {
+      'react-native': native, 'react-native-keyboard-controller': { useKeyboardHandler: () => undefined }, '@/notifications/types': { ScheduleError },
+      'react-native-reanimated': { FlatList, useSharedValue: () => undefined, useAnimatedStyle: () => undefined, useAnimatedScrollHandler: () => undefined },
+      '@/fetcher/sink': { complete: () => true }, '@/state/gather': { useSyncRunning: () => false }, '@/theme/textSize': { SCALE_CAP: {} }, '@/lib/format': { fanInitials: () => 'H' },
+      './followed': { pageDetail: () => undefined, selectedFirst: (rows: unknown) => rows }, './pageImages': { useFirstPortraits: () => ({ ready: true }), portrait: () => null },
+      './Rows': new URL('./Rows.tsx', import.meta.url), '@/components/SettingsList': new URL('../../components/SettingsList.tsx', import.meta.url),
+    });
+    const draw = () => page({ list: { rows: [{ id: '9', name: 'Haze' }] }, pages: {}, setPage: refuse } as Props).map(({ props }) => props);
+    const row = () => draw().find(({ accessibilityState }) => accessibilityState?.expanded !== undefined);
+    assert.deepEqual([row()?.accessibilityState?.expanded, row()?.accessibilityActions?.[0]?.name], [false, OS === 'ios' ? undefined : 'expand']);
+    (OS === 'ios' ? row()?.onPress : row()?.onAccessibilityAction)?.();
+    assert.equal(row()?.accessibilityState?.expanded, true);
+    draw().find(({ accessibilityState }) => accessibilityState?.checked === false)?.onPress?.();
+    mount('../../wishlist/Reminder.tsx', {
+      'react-native': native, '@/notifications/types': { ScheduleError }, './copy': { wishlistCopy }, './reminders': { eligibleAlbum: () => true, watching: () => false },
+      '@/notifications/context': { useNotifications: () => ({ facts: new Map([['a:1', {}]]), preferences: { watches: {} }, watch: refuse }) },
+      './membership': { keyOf: () => 'a:1', membershipOf: () => 'on', intentOf: () => null, wishlistLifetime: () => ({ active: () => true }) },
+      '@/state/appState': { useRowState: () => ({ standing: 'connected' }) }, '@/player/transport': { storeItemType: () => 'a' },
+    })({ release: {} } as Props)[0]?.props.onPress?.();
+    await setImmediate();
+    assert.deepEqual([said, draw().some(({ children }) => children === text), row()?.accessibilityState?.expanded], [[text], true, text === words.failed]);
   }
 });
 
@@ -108,19 +142,24 @@ test('wishlist reminders start off, suggest all albums and remember an explicit 
 });
 
 type Host = {
-  permission: string; preferences: Preferences; pausedReason?: string;
+  permission: string; preferences: Preferences; pausedReason?: string; loaded?: boolean;
   request?: () => Promise<boolean>; update?: (p: Preferences) => Promise<void>;
+  /** Set while first-run setup is pending: Android's background answer. */
+  setup?: { OS: string; answer: boolean | null }; back?: () => boolean;
 };
 
 /** The app opened at `link` with `pushed` over it: the real layout, routes and screens, `host` as phone and store. */
 function notifications(host: Host, link: string, ...pushed: string[]) {
   const opened: boolean[] = [];
   const nav = navigation(link, ...pushed);
-  const setup = !nav.stack().includes('/settings');
-  const render = mount(`../../app/${setup ? 'notifications' : '(tabs)/settings'}/_layout.tsx`, {
+  if (host.setup) nav.holdFan(true);
+  const standalone = !nav.stack().includes('/settings');
+  const render = mount(`../../app/${standalone ? 'notifications' : '(tabs)/settings'}/_layout.tsx`, {
     '@/copy': { copy: { settings: {} } },
-    '@/state/appState': { useAppState: () => ({ gather: { ...gather, pausedReason: host.pausedReason ?? null } }) },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: setup, on: setup, allowed: false }) },
+    'react-native': { Platform: { OS: host.setup?.OS ?? 'ios' }, BackHandler: { addEventListener: (_: string, back: () => boolean) => { host.back = back; } } },
+    '@/notifications/ui/firstRun': { finishSetup: async () => { host.setup = undefined; nav.holdFan(); } },
+    '@/state/appState': { useAppState: () => ({ settingUp: !!host.setup, gather: { ...gather, pausedReason: host.pausedReason ?? null } }) },
+    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: host.setup ? host.setup.answer : false, on: standalone, allowed: false }) },
     '@/lib/useNow': { useNow: () => new Date() },
     '@/components/WideButton': { WideButton: 'button' },
     '@/notifications/context': { useNotifications: () => ({ loaded: true, setPage: async () => undefined, ...host }) },
@@ -133,7 +172,7 @@ function notifications(host: Host, link: string, ...pushed: string[]) {
   const part = (name: string) => render().find((node) => node.type === name)?.props;
   const master = () => part('master');
   return {
-    render, part, master, opened, stack: nav.stack,
+    render, part, master, opened, nav, stack: nav.stack,
     toggle: async (on: boolean) => { master()?.toggle?.(on); await setImmediate(); },
   };
 }
@@ -196,6 +235,12 @@ test('a link to setup with none pending opens Notifications over Settings, cold 
   }
 });
 
+test('a cold link to setup Pages returns to setup before the choices load', () => {
+  const { render, stack } = notifications({ loaded: false, permission: 'unavailable', preferences: NO_REMINDERS, setup: { OS: 'ios', answer: null } }, '/notifications/pages');
+  render();
+  assert.deepEqual(stack(), ['/notifications']);
+});
+
 test('the tab bar holds still under New releases and Pages, also while the player covers them', () => {
   let front = '(tabs)/settings/notifications/pages';
   const render = mount('../../app/(tabs)/_layout.ios.tsx', {
@@ -213,29 +258,45 @@ test('the tab bar holds still under New releases and Pages, also while the playe
   assert.equal(tabs()?.minimizeBehavior, 'never');
 });
 
+test('setup waits for the background answer on Android, holds off links and goes when the session does', () => {
+  const host: Host = { permission: 'granted', preferences: NO_REMINDERS, setup: { OS: 'android', answer: null } };
+  const { render, part, stack, nav } = notifications(host, '/releases');
+  assert.deepEqual([part('button'), part('master'), host.back?.(), stack()], [undefined, undefined, true, ['/notifications']]);
+  host.setup = { OS: 'android', answer: false };
+  assert.ok(part('button'));
+  nav.router.navigate('/settings');
+  assert.deepEqual(stack(), ['/notifications']);
+  host.pausedReason = 'logged_out';
+  nav.holdFan();
+  render();
+  assert.deepEqual(stack(), ['/']);
+});
+
 test('only confirming a nonempty draft activates notifications and all exits reach Feed', async () => {
-  for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'restore', 'retry', 'pages', 'dismiss']) {
-    let requests = 0;
+  for (const action of ['empty', 'pause', 'clear', 'confirm', 'denied', 'restore', 'retry', 'pages', 'dismiss', 'back', 'unread', 'expired']) {
+    let requests = 0, expired = action === 'expired';
     const saved: Preferences[] = [];
+    const untouched = action === 'empty' || action === 'unread';
     const host: Host = {
-      permission: 'undetermined', preferences: NO_REMINDERS,
+      loaded: action !== 'unread', setup: { OS: 'ios', answer: null }, permission: 'undetermined', preferences: NO_REMINDERS,
       request: async () => {
         requests++;
         host.permission = action === 'denied' || action === 'restore' ? 'denied' : action === 'dismiss' && requests === 1 ? 'retryable' : 'granted';
         return host.permission === 'granted';
       },
       update: async (p) => {
+        if (expired) { expired = false; throw new Error('not saved'); }
         saved.push(p);
         host.preferences = { ...host.preferences, ...p };
         if (action === 'retry') throw new ScheduleError();
       },
     };
-    const { render, part, master, toggle, opened, stack } = notifications(host, '/', '/notifications?setup=1');
+    const { render, part, master, toggle, opened, stack } = notifications(host, '/');
     const buttons = () => render().filter((n) => n.type === 'button').map((n) => n.props.label);
     assert.deepEqual(buttons(), ['Continue']);
     part('controls')?.change?.({ frequency: 'daily' });
     assert.equal(requests, 0);
-    if (action !== 'empty') {
+    if (!untouched) {
       await toggle(true);
       assert.equal(requests, 1);
       assert.deepEqual(buttons(), ['Continue']);
@@ -273,17 +334,20 @@ test('only confirming a nonempty draft activates notifications and all exits rea
         if (action === 'pause') master()?.toggle?.(false);
       }
     }
-    const confirm = ['confirm', 'restore', 'retry', 'pages', 'dismiss'].includes(action);
-    assert.deepEqual(buttons(), [confirm ? 'Done' : 'Continue']);
+    const confirm = ['confirm', 'restore', 'retry', 'pages', 'dismiss', 'expired'].includes(action);
+    assert.deepEqual(buttons(), [confirm || action === 'back' ? 'Done' : 'Continue']);
     assert.equal(saved.length, 0);
-    part('button')?.onPress?.();
+    assert.ok(!part('button')?.disabled);
+    if (action === 'back') host.back?.();
+    else part('button')?.onPress?.();
     await setImmediate();
-    if (action === 'retry') {
+    if (action === 'retry' || action === 'expired') {
       assert.deepEqual(stack(), ['/notifications']);
-      assert.deepEqual(buttons(), ['Continue']);
+      assert.deepEqual(buttons(), [action === 'retry' ? 'Continue' : 'Done']);
       part('button')?.onPress?.();
+      await setImmediate();
     }
-    assert.equal(requests, action === 'empty' ? 0 : action === 'dismiss' ? 2 : 1);
+    assert.equal(requests, untouched ? 0 : action === 'dismiss' ? 2 : 1);
     assert.deepEqual(stack(), ['/']);
     assert.equal(saved.length, confirm ? 1 : 0);
     const [first] = saved;
@@ -295,63 +359,54 @@ test('only confirming a nonempty draft activates notifications and all exits rea
   }
 });
 
-async function settle(render: () => Node[]) { render(); await setImmediate(); }
+/** The questions over the app, `at` as the phone and where the Fan stands. The usage sheet opens by its route. */
+async function questions(t: TestContext, at: { OS: string; path: string; answer: boolean | null; loaded: boolean; settingUp?: boolean }) {
+  const db = await testDb(t);
+  const shown: number[] = [];
+  let changed = (_state: string) => {};
+  const render = mount('../../components/FirstRunAsk.tsx', {
+    'react-native': { Platform: at, AppState: { addEventListener: (_: string, fn: typeof changed) => { changed = fn; } } },
+    'expo-router': { usePathname: () => at.path, router: { push: (route: string) => { at.path = route; } } },
+    '@/state/KeepUpProvider': { useKeepUp: () => at }, './KeepUpAsk': { KeepUpAsk: 'background' },
+    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded: at.loaded }) }, '@/tally/tally': { usageAskDue: () => at.loaded },
+    '@/notifications/ui/firstVisit': { showFeedFor: (fan: number) => shown.push(fan) },
+    '@/state/appState': { useAppState: () => ({ db, gather, settingUp: at.settingUp }) },
+  }, db);
+  return {
+    render, shown, settle: async () => { render(); await setImmediate(); },
+    revisit: () => ['background', 'active'].forEach((state) => changed(state)),
+  };
+}
 
 test('Usage waits through Connect, background consent, setup and permission until another visit', async (t) => {
-  const db = await testDb(t);
-  await offerSetup(db, 7);
-  const routes: string[] = [];
-  let path = '/connect';
-  let answer: boolean | null = null;
-  let changed = (_state: string) => {};
-  const revisit = () => ['background', 'active'].forEach((state) => changed(state));
-  const render = mount('../../components/FirstRunAsk.tsx', {
-    'react-native': { Platform: { OS: 'android' }, AppState: { addEventListener: (_: string, fn: typeof changed) => { changed = fn; } } },
-    'expo-router': { usePathname: () => path, router: { push: (route: string) => routes.push(route) } },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer }) },
-    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded: true }) },
-    '@/tally/tally': { usageAskDue: () => true },
-    './KeepUpAsk': { KeepUpAsk: 'background' },
-  }, db);
+  const at = { OS: 'android', path: '/connect', answer: null as boolean | null, loaded: true, settingUp: true };
+  const { render, settle, revisit } = await questions(t, at);
   assert.equal(render().length, 0);
-  path = '/';
+  at.path = '/notifications';
   assert.equal(render()[0]?.type, 'background');
-  await setImmediate();
-  assert.deepEqual(routes, []);
-  answer = false;
-  await settle(render);
-  path = '/notifications';
-  render();
+  at.answer = false;
+  assert.equal(render().length, 0);
   revisit();
-  path = '/';
-  await settle(render);
-  assert.deepEqual(routes, ['/notifications?setup=1']);
+  Object.assign(at, { path: '/', settingUp: false });
+  await settle();
+  assert.equal(at.path, '/');
   revisit();
-  await settle(render);
-  assert.deepEqual(routes, ['/notifications?setup=1', '/usage']);
+  await settle();
+  assert.equal(at.path, '/usage');
 });
 
 test('an upgrading Fan only sees the invitation on return from the Usage question', async (t) => {
-  const db = await testDb(t);
-  let path = '/';
-  let loaded = false;
-  const shown: number[] = [];
-  const render = mount('../../components/FirstRunAsk.tsx', {
-    'expo-router': { usePathname: () => path, router: { push: (route: string) => { path = route; } } },
-    '@/state/KeepUpProvider': { useKeepUp: () => ({ answer: true }) },
-    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded }) },
-    '@/tally/tally': { usageAskDue: () => loaded },
-    '@/notifications/ui/firstVisit': { showFeedFor: (fan: number) => shown.push(fan) },
-  }, db);
-  await settle(render);
+  const at = { OS: 'ios', path: '/', answer: true, loaded: false };
+  const { render, shown, settle } = await questions(t, at);
+  await settle();
   render();
-  loaded = true;
-  await settle(render);
-  assert.equal(path, '/usage');
+  at.loaded = true;
+  await settle();
+  assert.equal(at.path, '/usage');
   render();
   assert.deepEqual(shown, []);
-  path = '/';
-  await settle(render);
+  at.path = '/';
+  await settle();
   render();
   assert.deepEqual(shown, [7]);
 });
@@ -378,7 +433,7 @@ test('the first screen reveals portraits together, with a deadline for missing r
   assert.equal(exports.useFirstPortraits(rows, 3).ready, true);
 });
 
-test('a first sign-in lands on Feed alone, and signing in again returns to the screen that asked', async (t) => {
+test('a first sign-in lands on setup alone until it is finished, and signing in again returns to the screen that asked', async (t) => {
   const db = await testDb(t);
   const signIn = async (identity: object | null, link: string, ...pushed: string[]) => {
     const nav = navigation(link, ...pushed);
@@ -386,19 +441,24 @@ test('a first sign-in lands on Feed alone, and signing in again returns to the s
     await new Promise<void>((done) => {
       const app = {
         db, gather: { identity }, session: { probeIdentity: async () => ({ kind: 'ok', value: { fanId: 7, username: 'night' } }) },
-        setGather: () => { nav.holdFan(); done(); }, invalidate: () => undefined, runGather: async () => undefined,
+        setGather: () => { nav.holdFan(setupFan() === 7); done(); }, invalidate: () => undefined, runGather: async () => undefined,
       };
       mount('../../app/connect.tsx', {
         'react-native': { Platform: { OS: 'ios' }, StyleSheet: {}, AppState: { addEventListener: () => ({ remove: () => undefined }) } },
         '@/copy': { copy: { connect: {} } }, '@/bandcamp/signInCheck': { signInCheck }, '@/bandcamp/SignInWebView': { SignInWebView: 'page' },
-        '@/state/appState': { useAppState: () => app }, '@/state/gatherSink': gatherSink, '@/state/signIn': { saveSignIn },
+        '@/state/appState': { useAppState: () => app }, '@/state/gatherSink': gatherSink, '@/state/signIn': { saveSignIn }, '@/notifications/ui/firstRun': { setupFan },
         '@/tally/actions': actions, '@/tally/Sharing': { useSharing: () => ({ track: () => undefined }) },
         '@/theme/tokens': { useTokens: () => ({ c: {}, type: {} }), ripple: () => undefined },
       }, db, nav)().find(({ type }) => type === 'page')?.props.onMaybeSignedIn?.();
     });
     return nav.stack();
   };
-  assert.deepEqual(await signIn(null, '/welcome', '/connect'), ['/']);
-  assert.deepEqual(await signIn(null, '/connect'), ['/']);
+  for (const [held, link, ...pushed] of [[null, '/welcome', '/connect'], [null, '/connect'], [{ fanId: DEMO_FAN_ID }, '/settings/account', '/connect']] as const) {
+    await kv.writeKv(db, kv.IDENTITY_KEY, held);
+    assert.deepEqual(await signIn(held, link, ...pushed), ['/notifications'], link);
+  }
+  // The session ended before setup did, or a link opened Connect over it.
+  for (const under of ['/settings/account', '/notifications']) assert.deepEqual(await signIn({ fanId: 7 }, under, '/connect'), ['/notifications']);
+  await finishSetup(db);
   assert.deepEqual(await signIn({ fanId: 7 }, '/settings/account', '/connect'), ['/settings', '/settings/account']);
 });

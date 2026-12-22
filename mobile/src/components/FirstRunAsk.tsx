@@ -1,13 +1,13 @@
 /**
- * The first tab offers Android background updates (ADR-0029), then notification setup (ADR-0031).
- * After setup, the optional usage sheet (ADR-0021) waits for another visit.
+ * Android's background updates question (ADR-0029) comes over first-run setup, before its notification choices
+ * (ADR-0031), or over the first tab on an install that has never answered. The optional usage sheet (ADR-0021) waits
+ * for another visit after setup.
  */
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { takeSetup } from '@/notifications/ui/firstRun';
 import { showFeedFor } from '@/notifications/ui/firstVisit';
 import { useAppState } from '@/state/appState';
 import { useKeepUp } from '@/state/KeepUpProvider';
@@ -22,51 +22,27 @@ const USAGE_ASKED_KEY = 'usageAsked';
 const TABS = new Set(['/', '/releases', '/settings']);
 
 export function FirstRunAsk() {
-  const { gather } = useAppState();
+  const { gather, settingUp } = useAppState();
   const { answer, setOn } = useKeepUp();
   const pathname = usePathname();
-  // A failed write must not reopen the dialog over the next question.
-  const [answered, setAnswered] = useState(false);
 
-  const ready = TABS.has(pathname) && standingOf(gather.identity, gather.pausedReason) === 'connected';
-  const needsAnswer = Platform.OS === 'android' && !SAMPLE_MODE && !answered;
-  const waiting = needsAnswer && answer === undefined;
-  const askBackground = needsAnswer && answer === null;
+  const here = settingUp ? pathname === '/notifications' : TABS.has(pathname);
+  const ready = here && standingOf(gather.identity, gather.pausedReason) === 'connected';
+  const needsAnswer = Platform.OS === 'android' && !SAMPLE_MODE && answer == null;
 
-  useRemainingAsks(ready && !waiting && !askBackground, pathname);
-  if (!ready || !askBackground) return null;
-  return (
-    <KeepUpAsk
-      onboarding
-      onAnswer={(on) => {
-        setAnswered(true);
-        setOn(on);
-      }}
-    />
-  );
+  useUsageAsk(ready && !settingUp && !needsAnswer, pathname);
+  if (!ready || !needsAnswer || answer === undefined) return null;
+  return <KeepUpAsk onboarding onAnswer={setOn} />;
 }
 
-function useRemainingAsks(ready: boolean, pathname: string) {
-  const { db, gather } = useAppState();
+function useUsageAsk(ready: boolean, pathname: string) {
+  const { db, gather, settingUp } = useAppState();
   const { canSend, loaded, sharing } = useSharing();
   const fanId = gather.identity?.fanId ?? null;
-  const [checked, setChecked] = useState<number | null>(null);
   const [deferred, setDeferred] = useState(false);
   const [usageSeen, setUsageSeen] = useState(false);
+  if (settingUp && !deferred) setDeferred(true);
   const due = ready && usageAskDue({ canSend, loaded, sharing, fanId, pathname });
-  useEffect(() => {
-    if (!ready || fanId === null || checked === fanId) return;
-    let active = true;
-    void takeSetup(db, fanId, () => active).then((offer) => {
-      if (!active) return;
-      setChecked(fanId);
-      if (offer) {
-        setDeferred(true);
-        router.push('/notifications?setup=1');
-      }
-    }, () => undefined);
-    return () => { active = false; };
-  }, [db, ready, fanId, checked]);
 
   // Only a visit after returning to the tabs counts. The permission dialog can change AppState too.
   useEffect(() => {
@@ -79,7 +55,7 @@ function useRemainingAsks(ready: boolean, pathname: string) {
     return () => change.remove();
   }, [ready, deferred]);
   useEffect(() => {
-    if (!due || deferred || checked !== fanId || usageSeen) return;
+    if (!due || deferred || usageSeen) return;
     let active = true;
     const present = () => {
       if (active) router.push('/usage');
@@ -94,9 +70,9 @@ function useRemainingAsks(ready: boolean, pathname: string) {
     return () => {
       active = false;
     };
-  }, [db, due, deferred, checked, fanId, usageSeen]);
+  }, [db, due, deferred, usageSeen]);
 
-  const clear = ready && pathname === '/' && checked === fanId && (!canSend || (loaded && (!due || usageSeen)));
+  const clear = ready && pathname === '/' && (!canSend || (loaded && (!due || usageSeen)));
   useEffect(() => {
     if (clear && fanId !== null) return showFeedFor(fanId);
   }, [clear, fanId]);

@@ -3,7 +3,7 @@
  * The production transport's controls against stored release pages and recorded native commands (`test/transportRig.ts`).
  */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 
 import { readTracklist } from '@/store/queries';
 
@@ -53,6 +53,22 @@ test('the latest explicit Drop target survives a pending load and an ordinary ar
   assert.equal(at.reads(), 1);
 });
 
+/** A play re-aimed at the second Track while its page loads. The page lands without that Track, and `fresh` answers the read it starts. */
+async function reaimed(t: TestContext, fresh: BandcampSession['fetchReleasePage']) {
+  const at = await rig(t, null);
+  const initial = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
+  at.fetchWith((url, key) => (at.reads() === 1 ? initial.promise : fresh(url, key)));
+  at.controls.play(RELEASE, '101');
+  await settle();
+  at.controls.play(RELEASE, '102');
+  initial.resolve({ kind: 'ok', value: { kind: 'page', document: page(1, new Date().toISOString(), false) } });
+  await settle();
+  assert.equal(at.reads(), 2, 'the stale initial list must trigger one fresh page read');
+  assert.equal(at.read().status, 'loading');
+  assert.deepEqual(at.calls.filter((call) => call.startsWith('replace')), []);
+  return at;
+}
+
 test('a target missing from a pending load gets one fresh read before selection or fallback', async (t) => {
   for (const scenario of [
     { name: 'later Drop and refused start', latest: '102', secondPlays: true, refuses: true, expected: NEW_URI },
@@ -60,22 +76,8 @@ test('a target missing from a pending load gets one fresh read before selection 
     { name: 'fresh page still has no target stream', latest: '102', secondPlays: false, refuses: false, expected: OLD_URI },
   ]) {
     await t.test(scenario.name, async (t) => {
-      const at = await rig(t, null);
-      const initial = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
       const fresh = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
-      at.fetchWith(() => {
-        if (at.reads() === 1) return initial.promise;
-        if (at.reads() === 2) return fresh.promise;
-        throw new Error('unexpected extra page read');
-      });
-      at.controls.play(RELEASE, '101');
-      await settle();
-      at.controls.play(RELEASE, '102');
-      initial.resolve({ kind: 'ok', value: { kind: 'page', document: page(1, new Date().toISOString(), false) } });
-      await settle();
-      assert.equal(at.reads(), 2, 'the stale initial list must trigger one fresh page read');
-      assert.equal(at.read().status, 'loading');
-      assert.deepEqual(at.calls.filter((call) => call.startsWith('replace')), []);
+      const at = await reaimed(t, () => fresh.promise);
       at.controls.play(RELEASE, scenario.latest);
       at.controls.play(RELEASE);
       at.refuse(scenario.refuses);
@@ -99,20 +101,9 @@ test('a target missing from a pending load gets one fresh read before selection 
 });
 
 test('a newer Release retires the fresh read for an earlier pending target', async (t) => {
-  const at = await rig(t, null);
-  const initial = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
   const fresh = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
-  at.fetchWith((_url, key) => {
-    if (key.itemId === 2) return Promise.resolve({ kind: 'ok', value: { kind: 'page', document: page(2) } });
-    return at.reads() === 1 ? initial.promise : fresh.promise;
-  });
-  at.controls.play(RELEASE, '101');
-  await settle();
-  at.controls.play(RELEASE, '102');
-  initial.resolve({ kind: 'ok', value: { kind: 'page', document: page(1, new Date().toISOString(), false) } });
-  await settle();
-  assert.equal(at.read().status, 'loading');
-  assert.equal(at.reads(), 2);
+  const at = await reaimed(t, async (_url, key) =>
+    key.itemId === 2 ? { kind: 'ok', value: { kind: 'page', document: page(2) } } : fresh.promise);
   at.controls.play({ ...RELEASE, itemId: '2' }, '101');
   await settle();
   fresh.resolve({ kind: 'ok', value: { kind: 'page', document: page() } });
@@ -124,21 +115,8 @@ test('a newer Release retires the fresh read for an earlier pending target', asy
 });
 
 test('a failed fresh read settles the pending target with one error Tally', async (t) => {
-  const at = await rig(t, null);
-  const initial = deferred<Awaited<ReturnType<BandcampSession['fetchReleasePage']>>>();
   const fresh = deferred<void>();
-  at.fetchWith(async () => {
-    if (at.reads() === 1) return initial.promise;
-    await fresh.promise;
-    throw new Error('page read failed');
-  });
-  at.controls.play(RELEASE, '101');
-  await settle();
-  at.controls.play(RELEASE, '102');
-  initial.resolve({ kind: 'ok', value: { kind: 'page', document: page(1, new Date().toISOString(), false) } });
-  await settle();
-  assert.equal(at.read().status, 'loading');
-  assert.equal(at.reads(), 2);
+  const at = await reaimed(t, async () => { await fresh.promise; throw new Error('page read failed'); });
   fresh.resolve();
   await settle();
   assert.equal(at.read().status, 'error');

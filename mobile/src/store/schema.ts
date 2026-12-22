@@ -59,11 +59,14 @@ function storeFileMissing(error: unknown): boolean {
   return code === 'E_SQLITE_DELETE_DATABASE' && typeof message === 'string' && /\bDatabaseNotFoundException\b| not found$/m.test(message);
 }
 
-/** Every table emptied but the migration record. The Projection of nothing is this version's, so no rebuild is due. */
-export async function emptyStore(db: SQLiteDatabase): Promise<void> {
+/** Every table emptied but the migration record and the `kv` rows in `keep`. The Projection of nothing is this version's, so no rebuild is due. */
+export async function emptyStore(db: SQLiteDatabase, keep: readonly string[] = []): Promise<void> {
   const tables = await db.getAllAsync<{ name: string }>(
     "select name from sqlite_master where type = 'table' and name not in ('schema_migrations') and name not like 'sqlite_%'",
   );
-  for (const { name } of tables) await db.execAsync(`delete from "${name}"`);
+  for (const { name } of tables) {
+    if (name === 'kv') await db.runAsync(`delete from kv where key not in (${keep.map(() => '?').join()})`, [...keep]);
+    else await db.execAsync(`delete from "${name}"`);
+  }
   await writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION);
 }

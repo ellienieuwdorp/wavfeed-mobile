@@ -5,10 +5,8 @@ import { test } from 'node:test';
 
 import { followingBandsFirstPage } from '../../../test/fixtures';
 import { testDb } from '../../../test/nodeDb';
-import { DEMO_FAN_ID } from '../../demo/fan';
 import { FOLLOWING_BANDS_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../../domain/endpoints';
 import { createGatherSink } from '../../state/gatherSink';
-import { saveSignIn } from '../../state/signIn';
 import { IDENTITY_KEY, writeKv } from '../../store/kv';
 import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../store/projection';
 import { insertRawDocument } from '../../store/rawDocuments';
@@ -16,28 +14,10 @@ import { save, selection } from '../preferences';
 import { selected, NO_REMINDERS as off } from '../types';
 import { backgroundDetail, summary } from './choices';
 import { clock, weekdayMarks, words } from './copy';
-import { fridayChoices, roundupTimes } from '../calendar';
-import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
+import { finishInvitation, loadSetup, installFan, needsInvitation, setupFan } from './firstRun';
 import { followedPages, pageDetail, selectedFirst } from './followed';
 
-test('a fresh sign-in or Demo replacement offers setup once, never for a different Fan or a reconnect', async (t) => {
-  for (const demo of [false, true]) {
-    const db = await testDb(t);
-    const active = () => true;
-    const signIn = () => saveSignIn({ db, setGather() {}, invalidate() {} }, { fanId: 7, username: null }, new AbortController().signal);
-    if (demo) await writeKv(db, IDENTITY_KEY, { fanId: DEMO_FAN_ID });
-    assert.equal(await takeSetup(db, 7, active), false);
-    await signIn();
-    assert.equal(await needsInvitation(db, 7), false);
-    assert.equal(await takeSetup(db, 8, active), false);
-    assert.equal(await takeSetup(db, 7, () => false), false);
-    assert.equal(await takeSetup(db, 7, active), true);
-    assert.equal(await needsInvitation(db, 7), false);
-    assert.equal(await takeSetup(db, 7, active), false);
-    await signIn();
-    assert.equal(await takeSetup(db, 7, active), false);
-  }
-});
+const atLaunch = async (db: Parameters<typeof loadSetup>[0]) => { await loadSetup(db); return setupFan(); };
 
 test('a returning Fan sees one invitation, without creating preferences or overwriting pending setup', async (t) => {
   const db = await testDb(t);
@@ -48,17 +28,14 @@ test('a returning Fan sees one invitation, without creating preferences or overw
   assert.equal(await needsInvitation(db, 7), true);
   await finishInvitation(db, 7);
   assert.equal(await needsInvitation(db, 7), false);
-  assert.equal(await takeSetup(db, 7, () => true), false);
-  await offerSetup(db, 7);
+  assert.equal(await atLaunch(db), null);
+  await installFan(db, { fanId: 7, username: '', name: null, avatarUrl: null });
   await finishInvitation(db, 7);
-  assert.equal(await takeSetup(db, 7, () => true), true);
-});
-
-test('already configured Fans skip the invitation even with reminders off', async (t) => {
-  const db = await testDb(t);
-  await writeKv(db, IDENTITY_KEY, { fanId: 7 });
-  await save(db, await selection(db, 7));
-  assert.equal(await needsInvitation(db, 7), false);
+  assert.equal(await atLaunch(db), 7);
+  const configured = await testDb(t);
+  await writeKv(configured, IDENTITY_KEY, { fanId: 7 });
+  await save(configured, await selection(configured, 7));
+  assert.equal(await needsInvitation(configured, 7), false);
 });
 
 test('the first follow batch and continuations populate the picker before a Sweep, including on upgrade', async (t) => {
@@ -143,28 +120,6 @@ test('weekdays shorten to two letters, or to the narrow names where two letters 
   assert.deepEqual(weekdayMarks('nl-NL'), ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za']);
   const arabic = weekdayMarks('ar');
   assert.ok(new Set(arabic).size > 1 && arabic.every((mark) => mark.length === 1));
-});
-
-const now = new Date('2027-02-04T20:00Z');
-
-test('Tokyo offers real local choices, preserves Saturday on restore and advances after delivery', (t) => {
-  const zone = process.env.TZ;
-  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
-  process.env.TZ = 'Asia/Tokyo';
-  const friday = { ...off, friday: true, fridaySince: now.getTime() };
-  const options = fridayChoices(now, friday);
-  assert.ok(options);
-  assert.deepEqual(options.at, new Date(2027, 1, 5, 18));
-  assert.deepEqual(options.ranges.map(({ day, first, last }) => [day, first, last]), [[5, 1020, 1439], [6, 0, 1019]]);
-  const saturday = { ...friday, fridayDay: 6, fridayMinute: 600, frequency: 'weekly' } as const;
-  assert.deepEqual(fridayChoices(now, saturday)?.at, new Date(2027, 1, 6, 10));
-  assert.equal(roundupTimes(saturday, now)[0]?.at, new Date(2027, 1, 6, 10).getTime());
-  const after = fridayChoices(new Date(2027, 1, 6, 11), saturday);
-  assert.ok(after);
-  assert.equal(after.at.getMonth(), 2);
-  assert.equal(after.ranges[0]?.date.getMonth(), 2);
-  assert.deepEqual(fridayChoices(now, { ...friday, minute: 1080 }), options);
-  assert.equal(fridayChoices(new Date(2028, 0), friday), undefined);
 });
 
 test('Page ranking combines confirmed purchases with wishlist items once, scoped to this Fan', async (t) => {

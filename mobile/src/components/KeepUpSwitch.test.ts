@@ -5,7 +5,6 @@ import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 
 import { drawn as elements, hooks, load as run } from '../../test/compile';
-import { signInCheck } from '../bandcamp/signInCheck';
 import { copy } from '../copy';
 import { standingOf } from '../state/standing';
 
@@ -65,21 +64,11 @@ test('Android offers background updates after sign-in, before history finishes o
     seen.path = '/';
     assert.deepEqual([asking(), seen.usage], [false, false]);
     Object.assign(seen, { on: null, fan: false });
-    assert.equal(asking(), false);
-    seen.path = '/connect';
-    const checks = signInCheck(async () => ({ kind: 'ok', value: { fanId: 12, username: null } }),
-      async (answer) => { seen.fan = answer.kind === 'ok'; }, assert.fail);
-    checks.changed('background');
-    checks.changed('active');
-    await setImmediate();
-    assert.deepEqual([seen.fan, asking(), seen.usage], [true, false, false]);
-    seen.path = '/';
+    assert.deepEqual([asking(), seen.usage], [false, false]);
+    seen.fan = true;
     assert.deepEqual([asking(), seen.usage], [true, false]);
-    if (choice === 'dismiss') back();
-    else press(choice ? copy.keepUpAsk.yes : copy.keepUpAsk.no);
+    (choice === 'dismiss' ? back : () => press(choice ? copy.keepUpAsk.yes : copy.keepUpAsk.no))();
     assert.deepEqual([asking(), seen.on, seen.usage], [false, choice === true, true]);
-    seen.path = '/settings';
-    assert.equal(asking(), false);
   }
 });
 

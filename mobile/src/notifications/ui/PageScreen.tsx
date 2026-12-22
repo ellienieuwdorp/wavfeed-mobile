@@ -14,7 +14,8 @@ export function PageScreen() {
   const cover = useCover();
   const { setup, leave, home, enabled, loaded, list, p, setPage } = useChoices();
   if (leave) return <Return to={leave} />;
-  if (!loaded) return null;
+  // A setup draft starts without an opt-in, so it goes back at once. Settings waits to read what was chosen.
+  if (!loaded && !setup) return null;
   if (!enabled) return <Return to={home} />;
   return (
     <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: setup ? insets.top : 0 }}>

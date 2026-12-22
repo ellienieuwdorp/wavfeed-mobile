@@ -1,8 +1,8 @@
 /**
  * Keep the setup draft and warmed Page list alive across both native screens, in first-run setup's own stack and in
- * Settings' (ADR-0031). Only a `setup=1` visit to the standalone routes edits the draft.
+ * Settings' (ADR-0031). The standalone routes edit the draft while setup is pending. Otherwise they lead to Settings.
  */
-import { router, useFocusEffect, useLocalSearchParams, usePathname, type Href } from 'expo-router';
+import { router, useFocusEffect, usePathname, type Href } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Platform, Pressable, View } from 'react-native';
@@ -20,14 +20,17 @@ import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 import { useNotifications } from '../context';
 import { NO_REMINDERS, pageChoices, selected, type PageMode } from '../types';
 import { words } from './copy';
+import { finishSetup } from './firstRun';
 import { usePageList } from './pageImages';
 
 const ios = Platform.OS === 'ios';
 
 function useFlow(settings: boolean) {
   const state = useNotifications();
-  const { gather } = useAppState();
+  const { db, gather, settingUp } = useAppState();
   const connected = standingOf(gather.identity, gather.pausedReason) === 'connected';
+  // Held for the visit, so finishing setup does not redraw it on the way out.
+  const [setup] = useState(!settings && settingUp);
   const [optedIn, optIn] = useState(false);
   const [draft, setDraft] = useState(NO_REMINDERS);
   const [open, setOpen] = useState(0);
@@ -36,7 +39,11 @@ function useFlow(settings: boolean) {
     return () => setOpen((n) => n - 1);
   }, []);
   const list = usePageList(state.preferences.pages, usePathname().endsWith('/notifications/pages'), open > 0);
-  return { ...state, settings, connected, optedIn, optIn, draft, setDraft, list, enter };
+  const finish = useCallback(() => {
+    void finishSetup(db);
+    router.dismissTo('/');
+  }, [db]);
+  return { ...state, settings, setup, finish, connected, optedIn, optIn, draft, setDraft, list, enter };
 }
 
 const Flow = createContext<ReturnType<typeof useFlow> | null>(null);
@@ -47,23 +54,21 @@ export function NotificationFlow({ settings = false, children }: { settings?: bo
 
 /** `leave` names where a screen that no longer applies goes: signed out, or a bare link to the setup routes. */
 export function useChoices() {
-  const asked = useLocalSearchParams<{ setup?: string }>().setup === '1';
   const flow = useContext(Flow);
   if (!flow) throw new Error('Missing notification flow');
-  const { settings, connected, draft, setDraft, preferences, optedIn, loaded, permission, enter } = flow;
+  const { settings, setup, connected, draft, setDraft, preferences, optedIn, loaded, permission, enter } = flow;
   useEffect(enter, [enter]);
-  const setup = !settings && asked;
   const p = setup ? draft : preferences;
   const intent = setup ? optedIn : p.paused === false || selected(p);
   const enabled = loaded && permission === 'granted' && intent;
   const setPage = setup ? async (id: string, mode: PageMode) => {
     setDraft((old) => ({ ...old, pages: pageChoices(old, id, mode) }));
   } : flow.setPage;
-  const home: Href = setup ? '/notifications?setup=1' : '/settings/notifications';
-  const pagesPath: Href = setup ? '/notifications/pages?setup=1' : '/settings/notifications/pages';
+  const home: Href = setup ? '/notifications' : '/settings/notifications';
+  const pagesPath: Href = setup ? '/notifications/pages' : '/settings/notifications/pages';
   const signedOut: Href = settings ? '/settings' : '/';
   const leave = !connected ? signedOut : settings || setup ? null : home;
-  return { ...flow, setup, intent, enabled, p, setPage, home, pagesPath, leave };
+  return { ...flow, intent, enabled, p, setPage, home, pagesPath, leave };
 }
 
 /**

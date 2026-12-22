@@ -2,10 +2,10 @@
  * A first sign-in edits a private draft on the whole screen. Settings applies each change to the signed-in Fan
  * immediately, inside its own stack, where the tab bar and the player cover the foot of the list (ADR-0031).
  */
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, type ScrollViewInstance, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, BackHandler, Platform, ScrollView, type ScrollViewInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Type } from '@/components/Type';
@@ -22,8 +22,6 @@ import { words } from './copy';
 import { Return, useChoices, useCover } from './Flow';
 import { notificationSettings } from './systemSettings';
 
-const feed = () => router.dismissTo('/');
-
 export function Notifications() {
   const { c, dark } = useTokens();
   const insets = useSafeAreaInsets();
@@ -39,10 +37,12 @@ export function Notifications() {
     });
   };
   const background = useKeepUp();
-  const { setup, leave, pagesPath, draft, setDraft, optIn, intent, enabled, p, loaded, permission, update, request } = useChoices();
+  const { setup, finish, leave, pagesPath, draft, setDraft, optIn, intent, enabled, p, loaded, permission, update, request } = useChoices();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
+  // FirstRunAsk puts Android's background question over this step (ADR-0029).
+  const waiting = setup && Platform.OS === 'android' && background.answer == null;
   const saved = setup && failure === 'delayed';
   const blocked = permission === 'denied' || permission === 'channel';
   const unavailable = loaded && permission === 'unavailable';
@@ -85,16 +85,26 @@ export function Notifications() {
     }
     setDraft((old) => ({ ...old, ...patch }));
   };
+  // Setup is the only screen in the stack. Back skips it as Continue does with nothing chosen.
+  useFocusEffect(useCallback(() => {
+    if (!setup) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!busy && !waiting) finish();
+      return true;
+    });
+    return () => back.remove();
+  }, [setup, busy, waiting, finish]));
+  // Until the choices are read nothing here can be saved, so Continue only skips.
   const activate = enabled && selected(draft);
   const confirm = () => {
-    if (busy || !loaded) return;
+    if (busy) return;
     if (!activate || saved) {
-      feed();
+      finish();
       return;
     }
     setBusy(true);
     const { wishlist, frequency, weekday, minute, friday, fridayDay, fridayMinute, pages: choices } = draft;
-    void update({ wishlist, frequency, weekday, minute, friday, fridayDay, fridayMinute, pages: choices, paused: false }).then(feed, (error: unknown) => {
+    void update({ wishlist, frequency, weekday, minute, friday, fridayDay, fridayMinute, pages: choices, paused: false }).then(finish, (error: unknown) => {
       setBusy(false);
       fail(error);
     });
@@ -118,6 +128,7 @@ export function Notifications() {
     onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { offset.current = e.nativeEvent.contentOffset.y; },
   };
   if (leave) return <Return to={leave} />;
+  if (waiting) return <View style={{ flex: 1, backgroundColor: bg }} />;
   // The scroll view is the screen's own root so that iOS insets it for the bars and shrinks the tab bar with it.
   if (!setup) {
     return (
@@ -140,7 +151,7 @@ export function Notifications() {
       <View style={{ alignSelf: 'center', width: '100%', maxWidth: 520, paddingHorizontal: 24, paddingTop: 12, paddingBottom: insets.bottom + 20 }}>
         {alert ? <View style={{ paddingBottom: 8 }}>{alert}</View> : null}
         <WideButton kind="filled" label={activate && !saved ? words.confirm : words.continue}
-          busy={busy} disabled={!loaded} onPress={confirm} />
+          busy={busy} onPress={confirm} />
       </View>
     </View>
   );

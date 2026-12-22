@@ -1,28 +1,22 @@
 /** A confirmed Fan may replace the Demo or resume their own history. Publish only after saving both rows (ADR-0020). */
 import type { Identity } from '@/bandcamp/wire';
 import { isDemoFan } from '@/demo/fan';
-import { offerSetup } from '@/notifications/ui/firstRun';
-import { emptyStore } from '@/store/schema';
 import { beginWishlist, retireWishlist } from '@/wishlist/membership';
 
-import { patchGather, readStoredIdentity, writeIdentity, type SinkDeps } from './gatherSink';
+import { claimStore, patchGather, readStoredIdentity, type SinkDeps } from './gatherSink';
 
 export async function saveSignIn(deps: SinkDeps, identity: Identity, signal: AbortSignal) {
   const { db } = deps;
-  const held = await readStoredIdentity(db);
+  const demo = isDemoFan((await readStoredIdentity(db))?.fanId);
   if (signal.aborted) return { kind: 'cancelled' } as const;
-  if (held !== null && isDemoFan(held.fanId)) {
-    await retireWishlist(db);
-    try {
-      await emptyStore(db);
-    } finally {
-      beginWishlist(db);
-    }
-  } else if (held !== null && held.fanId !== identity.fanId) {
-    return { kind: 'refused', owner: held.username || held.name || String(held.fanId) } as const;
+  if (demo) await retireWishlist(db);
+  const claim = await claimStore(db, identity, demo).finally(() => {
+    if (demo) beginWishlist(db);
+  });
+  if (claim.kind === 'refused') {
+    const { username, name, fanId } = claim.owner;
+    return { kind: 'refused', owner: username || name || String(fanId) } as const;
   }
-  await writeIdentity(db, identity);
-  if (held === null || isDemoFan(held.fanId)) await offerSetup(db, identity.fanId).catch(() => undefined);
   await patchGather(deps, { identity, pausedReason: null, lastError: null, lastStatus: null, unreachedAt: null });
   deps.invalidate();
   return { kind: 'saved' } as const;

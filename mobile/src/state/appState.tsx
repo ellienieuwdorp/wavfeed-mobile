@@ -19,6 +19,7 @@ import type { GatherReason } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
 import { reportCode } from '@/tally/errors';
 import { appearance } from '@/theme/tokens';
+import { loadSetup, useSetupFan } from '@/notifications/ui/firstRun';
 import { beginWishlist, loadMembership, retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState } from './gatherSink';
@@ -57,6 +58,8 @@ export type AppState = {
   readonly db: SQLiteDatabase;
   readonly session: BandcampSession;
   readonly gather: ReturnType<typeof useScreenGather>;
+  /** The signed-in Fan has first-run setup to finish, and the tabs stay closed until then (ADR-0031). */
+  readonly settingUp: boolean;
   readonly setGather: (state: GatherState) => void;
   readonly invalidate: () => void;
   readonly putRaw: (doc: BandcampDocument) => Promise<{ deduped: boolean }>;
@@ -115,13 +118,13 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
       async (store) => {
         await appearance.restore(store);
         await replayOnce(store, (done, total) => alive && setReplaying({ done, total }));
+        await loadSetup(store);
         await loadGatherState({ db: store, setGather, invalidate: () => undefined }).catch(() => undefined);
         if (!alive) return;
         setReplaying(null);
         setDb(store);
       },
-      (error: unknown) => alive && setFailed({ error }),
-    );
+    ).catch((error: unknown) => alive && setFailed({ error }));
     return () => {
       alive = false;
     };
@@ -202,6 +205,7 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   }, [db, invalidate]);
 
   const standing = standingOf(gather.identity, gather.pausedReason);
+  const settingUp = useSetupFan() === gather.identity?.fanId && standing === 'connected';
   const asked = gather.wishlistFetchedAt !== null || gather.wishlistAskedAt !== null;
   const rows = useMemo(() => db && ({
     db, session: bandcampSession, putRaw, invalidate, standing, asked,
@@ -211,8 +215,8 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   }, [db, asked, version]);
 
   const value = useMemo(() => db && ({
-    db, session: bandcampSession, gather: screen, setGather, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally,
-  }), [db, screen, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally]);
+    db, session: bandcampSession, gather: screen, settingUp, setGather, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally,
+  }), [db, screen, settingUp, invalidate, putRaw, putRawFoldLater, runGather, removeStore, bindTally]);
 
   if (failed) {
     const reopen = () => {
