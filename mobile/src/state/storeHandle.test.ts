@@ -1,42 +1,21 @@
 /// <reference types="node" />
 /** The one open store over `node:sqlite`, with the native module's open and delete answered here (test/register.mjs). */
 import assert from 'node:assert/strict';
-import { afterEach, beforeEach, test } from 'node:test';
-import type { SQLiteDatabase } from 'expo-sqlite';
+import { afterEach, beforeEach, mock, test } from 'node:test';
 
 import { feedPayload, purchaseAt } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { nativeStore } from '../../test/nodeDb';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY, REPLAY_STRETCH_MS } from '../store/projection';
 import { readKv } from '../store/kv';
 import { insertRawDocument } from '../store/rawDocuments';
 import { openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
-const native = globalThis as {
-  __openDatabaseAsync?: () => Promise<SQLiteDatabase>;
-  __deleteDatabaseAsync?: (name: string) => Promise<void>;
-};
-let opens: number;
-let closed: SQLiteDatabase[];
-
-beforeEach(() => {
-  opens = 0;
-  closed = [];
-  native.__openDatabaseAsync = async () => {
-    opens += 1;
-    const { db, close } = await openTestStore();
-    return Object.assign(db, { closeAsync: async () => { closed.push(db); close(); } });
-  };
-  native.__deleteDatabaseAsync = async () => undefined;
-});
-
-afterEach(async () => {
-  await removeSharedStore();
-  delete native.__openDatabaseAsync;
-  delete native.__deleteDatabaseAsync;
-});
+let native: ReturnType<typeof nativeStore>;
+beforeEach(() => { native = nativeStore(); });
+afterEach(() => removeSharedStore());
 
 test('callers that open at once share one handle, and a failed open is tried again', async () => {
-  const works = native.__openDatabaseAsync;
+  const works = mock.fn(native.__openDatabaseAsync);
   native.__openDatabaseAsync = () => Promise.reject(new Error('disk I/O error'));
   const failed = await Promise.allSettled([openSharedStore(), openSharedStore()]);
   assert.deepEqual(failed.map((open) => open.status), ['rejected', 'rejected']);
@@ -45,19 +24,20 @@ test('callers that open at once share one handle, and a failed open is tried aga
   const [first, second] = await Promise.all([openSharedStore(), openSharedStore()]);
   assert.equal(first, second);
   assert.equal(await openSharedStore(), first);
-  assert.equal(opens, 1);
+  assert.equal(works.mock.callCount(), 1);
 });
 
 test('an open that arrives while the store is being removed waits for the fresh one', async () => {
   const old = await openSharedStore();
+  const opens = mock.method(native, '__openDatabaseAsync').mock;
   const deleting = Promise.withResolvers<void>();
   const asked = Promise.withResolvers<void>();
   native.__deleteDatabaseAsync = () => { asked.resolve(); return deleting.promise; };
   const removing = removeSharedStore();
   const opening = openSharedStore();
   await asked.promise;
-  assert.deepEqual(closed, [old]);
-  assert.equal(opens, 1, 'nothing opens the file while it is being deleted');
+  await assert.rejects(readKv(old, 'gather'), /not open/);
+  assert.equal(opens.callCount(), 0, 'nothing opens the file while it is being deleted');
   deleting.resolve();
   await removing;
   const fresh = await opening;

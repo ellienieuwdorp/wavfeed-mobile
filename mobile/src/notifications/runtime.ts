@@ -34,10 +34,22 @@ async function finishCleanup(db: SQLiteDatabase, ledger: Ledger) {
   }
 }
 
-async function clearQueue(db: SQLiteDatabase, owner: number) {
+/** Revoke every tap and record that the phone still owes a full clear. */
+async function oweClear(db: SQLiteDatabase, owner: number) {
   const empty: Ledger = { owner, entries: [], cleanup: 'all' };
   await writeKv(db, QUEUE, empty);
-  await finishCleanup(db, empty);
+  return empty;
+}
+
+async function clearQueue(db: SQLiteDatabase, owner: number) {
+  await finishCleanup(db, await oweClear(db, owner));
+}
+
+/** Without its ledger a kept baseline would alert again on what the Fan has already seen. */
+async function dropBaseline(db: SQLiteDatabase, current: Selection) {
+  if (current.baseline === undefined) return;
+  delete current.baseline;
+  await save(db, current);
 }
 
 async function cancelDisabled(db: SQLiteDatabase, ledger: Ledger, prefs: Preferences) {
@@ -59,10 +71,7 @@ async function reset(db: SQLiteDatabase, owner: number) {
 
 /** Clear delivery and the baseline, keeping every choice. The ledger row outlives a failed clear, so a later pass retries. */
 async function suspend(db: SQLiteDatabase, current: Selection, held: Ledger | null) {
-  if (current.baseline !== undefined) {
-    delete current.baseline;
-    await save(db, current);
-  }
+  await dropBaseline(db, current);
   if (held) await clearQueue(db, held.owner);
 }
 
@@ -93,8 +102,21 @@ async function caughtUp(db: SQLiteDatabase, { signedOutAfter }: Selection, state
     (state.phase === 'idle' && state.lastSuccessAt !== signedOutAfter && await readKv(db, WALK_KEY) === null);
 }
 
-export function removeReminders() {
-  return serial(os.clearAll);
+async function recordRemoval(db: SQLiteDatabase) {
+  const current = await readKv<Selection>(db, SETTINGS);
+  if (current) await dropBaseline(db, current);
+  // An empty ledger routes no taps, so its owner matters only until the clear succeeds.
+  await oweClear(db, current?.owner ?? 0);
+}
+
+/**
+ * Clears the phone before its store is deleted, and rejects if any alert could remain. The record stays in the store
+ * for a later pass to retry. A store that takes no writes can still be cleared and deleted. Call it inside `serial`
+ * and hold that turn until the store is gone, or a queued pass could schedule again.
+ */
+export async function removeReminders(db: SQLiteDatabase | null) {
+  if (db) await recordRemoval(db).catch(() => undefined);
+  await os.clearAll();
 }
 
 export function takeTap(db: SQLiteDatabase, owner: number, id: string) {

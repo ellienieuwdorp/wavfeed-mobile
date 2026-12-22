@@ -5,12 +5,15 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { beforeEach, test, type TestContext } from 'node:test';
-import { testDb } from '../../test/nodeDb';
+import { setImmediate } from 'node:timers/promises';
+import { hooks, load } from '../../test/compile';
+import { nativeStore, storeFile, testDb } from '../../test/nodeDb';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { GATHER_KEY, readKv, writeKv } from '../store/kv';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
 import { selection, SETTINGS } from './preferences';
 import { ScheduleError, type Notice } from './types';
+import type { AppState } from '../state/appState';
 
 const notice: Notice = {
   id: 'release:123', at: 0, title: 'Title', body: 'Artist', artId: '123',
@@ -101,6 +104,9 @@ const missing: typeof import('./native') = await import(new URL('./native.ts?mis
 installed = true;
 const native = await import('./native');
 const { editChoices, reconcile, takeTap } = await import('./runtime');
+const storeHandle = await import('../state/storeHandle');
+const { openSharedStore } = storeHandle;
+const membership = await import('../wishlist/membership');
 
 beforeEach(() => {
   platform.OS = 'android';
@@ -158,8 +164,8 @@ test('only Android 13 and later offer an explicit retry after a dismissal or ret
   assert.deepEqual(calls, []);
 });
 
-async function subscribed(t: TestContext) {
-  const db = await testDb(t);
+async function subscribed(t: TestContext, open = () => testDb(t)) {
+  const db = await open();
   const gather = (patch: Partial<GatherState> = {}) => writeKv(db, GATHER_KEY,
     { ...EMPTY_GATHER_STATE, initialWalkDone: true, lastSuccessAt: 1, identity: { fanId: 7, username: null }, ...patch });
   await gather();
@@ -237,8 +243,7 @@ test('a signed-out answer suspends delivery and the same Fan resumes after the c
 
 test('a failed clear revokes old tap ids and retries before resuming the same Fan', async (t) => {
   const { db, gather, queue } = await subscribed(t);
-  const entry = { token: 'old', notice, submitted: true };
-  await writeKv(db, 'reminderQueue', { owner: 7, entries: [{ ...entry, notice: { ...notice, at: Date.now() } }] });
+  await writeKv(db, 'reminderQueue', { owner: 7, entries: [{ token: 'old', submitted: true, notice: { ...notice, at: Date.now() } }] });
   const failure = t.mock.method(bridge, 'cancelAllScheduledNotificationsAsync', () => { throw new Error('busy'); });
   await gather({ pausedReason: 'logged_out' });
   await reconcile(db);
@@ -251,6 +256,77 @@ test('a failed clear revokes old tap ids and retries before resuming the same Fa
   await reconcile(db);
   assert.equal((await queue())?.entries.length, 2);
   assert.ok(calls.includes('cancel all'));
+});
+
+/** The app state provider over the real shared store. It draws null while no store is open. */
+function screens(t: TestContext) {
+  const { restart, unmount, ...react } = hooks();
+  t.after(unmount);
+  const jsx = (type: unknown, props: object) => ({ type, props });
+  const nothing = async () => {};
+  const imports: Record<string, unknown> = {
+    react: { ...react, createContext: () => 'app', useContext: () => null, useMemo: (make: () => unknown) => make(), useCallback: (fn: unknown) => fn },
+    'react/jsx-runtime': { jsx, jsxs: jsx }, '@/components/Failed': { StoreFailed: 'failed' }, '@/fetcher/sink': { EMPTY_GATHER_STATE },
+    '@/notifications/ui/firstRun': { loadSetup: nothing, useSetupFan: () => null }, '@/theme/tokens': { appearance: { restore: nothing } },
+    '@/wishlist/membership': membership, './gatherSink': { loadGatherState: nothing }, './mountedScreens': { bindScreens: () => nothing },
+    './standing': { standingOf: () => 'connected' }, './storeHandle': storeHandle,
+  };
+  const { AppStateProvider } = load<typeof import('../state/appState')>(new URL('../state/appState.tsx', import.meta.url), (id) => imports[id], { setTimeout, clearTimeout });
+  const draw = () => { restart(); return AppStateProvider({ children: null }) as { type: string; props: { value: AppState; onRetry: () => void } } | null; };
+  const app = () => draw()?.props.value ?? assert.fail('the screens are unmounted');
+  const opened = async () => {
+    for (let turn = 0; turn < 100 && !draw(); turn++) await setImmediate();
+    return app().db;
+  };
+  return { draw, app, opened };
+}
+
+test('deleting history waits for every alert to clear. A refusal leaves the screens on their open store for a retry', async (t) => {
+  const { open } = storeFile(t);
+  const phone = nativeStore(open);
+  const { db, gather, queue, release, resumedAfter } = await subscribed(t, async () => (await open()).db);
+  const at = await release();
+  const { draw, app, opened } = screens(t);
+  const shared = await opened();
+  const clearAll = 'cancelAllScheduledNotificationsAsync';
+  const clear = t.mock.method(bridge, clearAll, () => { queued.clear(); void reconcile(shared); });
+  await app().removeStore();
+  await reconcile(shared);
+  assert.deepEqual([await native.pending(), calls.at(-1), phone.deleted.splice(0).length], [[], ['dismiss', 'delivered'], 3]);
+  clear.mock.restore();
+
+  const held = await opened();
+  for (const [step, pausedReason] of [
+    [clearAll, null], ['getPresentedNotificationsAsync', null], ['dismissNotificationAsync', null], [clearAll, 'not_connected'],
+  ] as const) {
+    await gather({ pausedReason });
+    const failure = t.mock.method(bridge, step, () => { throw new Error('busy'); });
+    await reconcile(held);
+    await assert.rejects(app().removeStore(), /busy/);
+    failure.mock.restore();
+    assert.deepEqual([app().db === held, membership.wishlistLifetime(held).active(), phone.deleted], [true, true, []]);
+    assert.deepEqual([(await queue())?.entries, (await selection(db, 7)).baseline, (await db.getAllAsync('select 1 from releases')).length], [[], undefined, 1]);
+    await reconcile(held);
+    if (pausedReason) assert.deepEqual([await queue(), await readKv(db, SETTINGS)], [null, null]);
+    else {
+      await resumedAfter(at);
+      assert.equal(await openSharedStore(), held);
+    }
+  }
+  Object.assign(held, { runAsync: () => Promise.reject(new Error('disk full')) });
+  await app().removeStore();
+  await assert.rejects(readKv(held, SETTINGS), /not open/);
+  assert.equal(phone.deleted.length, 3, 'a store that takes no writes can still be deleted');
+
+  await opened();
+  const disk = () => Promise.reject(new Error('disk'));
+  Object.assign(phone, { __openDatabaseAsync: disk, __deleteDatabaseAsync: disk });
+  await assert.rejects(app().removeStore(), /disk/);
+  const failed = draw();
+  assert.equal(failed?.type, 'failed');
+  nativeStore(open);
+  failed.props.onRetry();
+  assert.ok(await readKv(await opened(), GATHER_KEY));
 });
 
 test('a failed permission check preserves wanted requests but still cancels disabled topics', async (t) => {

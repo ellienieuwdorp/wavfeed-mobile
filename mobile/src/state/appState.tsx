@@ -19,7 +19,7 @@ import type { GatherReason } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
 import { reportCode } from '@/tally/errors';
 import { appearance } from '@/theme/tokens';
-import { loadMembership, retireWishlist } from '@/wishlist/membership';
+import { beginWishlist, loadMembership, retireWishlist } from '@/wishlist/membership';
 
 import { loadGatherState } from './gatherSink';
 import { historyReads } from './historyReads';
@@ -182,19 +182,24 @@ export function AppStateProvider({ children, runner }: { children: ReactNode; ru
   const removeStore = useCallback(async () => {
     if (!db) return;
     await retireWishlist(db);
-    removed.add(db);
-    setDb(null);
     try {
-      await removeSharedStore();
+      await removeSharedStore(() => {
+        removed.add(db);
+        setDb(null);
+      });
     } catch (error) {
-      // The account screen has unmounted and the old handle is closed. Offer a fresh open.
-      setFailed({ error });
+      if (removed.has(db)) setFailed({ error });
+      else {
+        // The reminders would not clear. The store stays open under the account screen, which offers the retry.
+        beginWishlist(db);
+        invalidate();
+      }
       throw error;
     }
     setGather(EMPTY_GATHER_STATE);
     setStopped(false);
     setGeneration((g) => g + 1);
-  }, [db]);
+  }, [db, invalidate]);
 
   const standing = standingOf(gather.identity, gather.pausedReason);
   const asked = gather.wishlistFetchedAt !== null || gather.wishlistAskedAt !== null;
