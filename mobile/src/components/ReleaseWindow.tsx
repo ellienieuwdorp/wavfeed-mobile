@@ -70,7 +70,7 @@ const Row = memo(function Row({ index, renderItem, top, slot, touch, measure }: 
   const onTouchStart = useCallback(() => touch(slot), [touch, slot]);
   const onLayout = useCallback((event: LayoutChangeEvent) => measure(event.nativeEvent.layout.height), [measure]);
   return (
-    <FilterEaseCell pooled style={{ position: 'absolute', top, left: 0, right: 0 }}
+    <FilterEaseCell style={{ position: 'absolute', top, left: 0, right: 0 }}
       onTouchStart={onTouchStart}
       onLayout={onLayout}>
       {renderItem({ index })}
