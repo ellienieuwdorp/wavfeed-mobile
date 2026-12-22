@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { compile } from '../../test/compile';
+import { load as run } from '../../test/compile';
 import * as copy from '@/copy';
 import { UPCOMING_MAX_RELEASES } from '@/domain/upcoming';
 import * as selection from '@/notifications/visit/selection';
@@ -43,12 +43,8 @@ type Item = { readonly kind: string; readonly key: string; readonly clear?: () =
 type Slot = { value?: unknown; deps?: readonly unknown[]; cleanup?: () => void };
 
 function load(file: string, imports: Record<string, unknown>) {
-  const module = { exports: {} as Record<string, unknown> };
-  compile(new URL(file, import.meta.url)).runInNewContext({
-    module, exports: module.exports, Date, setInterval, clearInterval, setTimeout, clearTimeout,
-    require: (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; },
-  });
-  return module.exports;
+  const find = (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; };
+  return run<Record<string, unknown>>(new URL(file, import.meta.url), find, { Date, setInterval, clearInterval, setTimeout, clearTimeout });
 }
 
 type FilterRig = { params: { people?: string } };

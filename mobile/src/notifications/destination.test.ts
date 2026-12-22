@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import { bandDetailsPayload, followingBandsFirstPage, UPCOMING_ITEM_ID } from '../../test/fixtures';
 import { FAN } from '../../test/gatherRig';
 import { testDb } from '../../test/nodeDb';
@@ -46,11 +46,7 @@ test('a cold tap navigates, a warm tap pops Upcoming, a modal returns to the tab
     './NoticePlayer': { holdPreview() {} },
     './visit/preview': preview,
   };
-  const mod = { exports: {} as { useNoticeDestination: typeof useNoticeDestination } };
-  compile(new URL('./destination.tsx', import.meta.url)).runInNewContext({
-    module: mod, exports: mod.exports, require: (name: string) => imports[name],
-  });
-  const tap = mod.exports.useNoticeDestination();
+  const tap = load<{ useNoticeDestination: typeof useNoticeDestination }>(new URL('./destination.tsx', import.meta.url), (name) => imports[name]).useNoticeDestination();
   tap({ ...notice, keys: ['a:0'] });
   tap({ kind: 'player', key: 'a:1e2' });
   assert.equal(routes.length, 0);

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import * as wave from './waveform';
 
 test('a tab waiting for focus follows the same live waveform as the focused tab', () => {
@@ -32,8 +32,7 @@ test('a tab waiting for focus follows the same live waveform as the focused tab'
     '@/theme/tokens': { useTokens: () => ({ c: {} }) },
     './waveform': wave,
   };
-  const exports = {} as { Separator: (props: unknown) => void };
-  compile(new URL('./PullWave.tsx', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] ?? {} });
+  const exports = load<{ Separator: (props: unknown) => void }>(new URL('./PullWave.tsx', import.meta.url), (name) => imports[name]);
   const pull = { drag: fixed(0), finger: fixed(0), armed: fixed(0), handoff: fixed(0), reduce: false };
   let distance = 0;
   exports.Separator({ pull: { ...pull, drag: { get: () => distance } } });
@@ -76,8 +75,7 @@ test('waiting on a manual refresh keeps the full pulse at a fixed history fracti
   };
   for (const platform of ['android', 'ios']) {
     imports['react-native'] = { Platform: { OS: platform }, useWindowDimensions: () => ({ width: 402 }) };
-    const exports = {} as typeof import('./tabProgress');
-    compile(new URL('./tabProgress.ts', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] });
+    const exports = load<typeof import('./tabProgress')>(new URL('./tabProgress.ts', import.meta.url), (name) => imports[name]);
     for (const recent of [true, false]) {
       const progress = exports.useProgress(0.37, recent);
       if (recent) assert.equal(progress.level.get(), 1);
@@ -103,12 +101,11 @@ test('Android moves pooled rows through the pull and rebound without resizing th
     'react-native': { Platform: { OS: 'android' } },
     'react-native-reanimated': { createAnimatedComponent: () => null, useAnimatedStyle: (read: unknown) => read },
   };
-  const exports = {} as {
+  const exports = load<{
     usePullTranslation: () => () => { transform: { translateY: number }[] };
     FixedPullTitle: (props: { children: string }) => { value: unknown };
     PullSpace: () => { style: () => { height: number } };
-  };
-  compile(new URL('./PullWave.tsx', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] ?? {} });
+  }>(new URL('./PullWave.tsx', import.meta.url), (name) => imports[name]);
   const shift = exports.usePullTranslation();
   const ordinary = exports.PullSpace().style;
   pull = exports.FixedPullTitle({ children: 'title' }).value;

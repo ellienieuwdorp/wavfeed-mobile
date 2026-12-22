@@ -69,6 +69,15 @@ export function newReleaseRow(overrides: Partial<FeedStoryRow> = {}): FeedStoryR
   });
 }
 
+/** A Release out on `day` with its new-release Story, bought by `buyers` Fans. */
+export function released(itemId: number, day: string, tags: FeedStoryRow['tags'], buyers: number): FeedStoryRow[] {
+  const release = { itemId, releaseDate: new Date(`${day}T00:00:00.000Z`), tags };
+  return [
+    newReleaseRow({ ...release, storyDate: new Date(`${day}T09:00:00.000Z`) }),
+    ...Array.from({ length: buyers }, (_, fan) => storyRow({ ...release, fanId: 300 + fan, fanUsername: `fan${fan}` })),
+  ];
+}
+
 export type ChainOptions = {
   readonly count: number;
   readonly gapMinutes: number;

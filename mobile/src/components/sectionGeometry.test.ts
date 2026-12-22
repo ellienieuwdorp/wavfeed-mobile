@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import * as shared from '@/lib/sharedValues';
 import * as geometry from './sectionGeometry';
 import { SIGNAL_ROOM } from './waveform';
@@ -63,8 +63,7 @@ function week() {
     '@/lib/sharedValues': shared, './sectionGeometry': geometry,
   };
   type Band = { value: Node; children: { onLayout: (event: unknown) => void } };
-  const exports = {} as { useWeekBands: (items: []) => { bands: { StickyHeaderComponent: (props: unknown) => Band } } };
-  compile(new URL('./WeekHead.tsx', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] ?? {} });
+  const exports = load<{ useWeekBands: (items: []) => { bands: { StickyHeaderComponent: (props: unknown) => Band } } }>(new URL('./WeekHead.tsx', import.meta.url), (name) => imports[name]);
   const { StickyHeaderComponent } = exports.useWeekBands([]).bands;
   const firstSlot = i;
   const scroll = new Animated.Value(0);

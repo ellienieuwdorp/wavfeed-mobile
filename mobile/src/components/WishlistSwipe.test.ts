@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load } from '../../test/compile';
 import * as swipe from '../wishlist/swipe';
 
 test('a queued swipe and its Undo still address the release under the finger after recycling', () => {
@@ -36,8 +36,7 @@ test('a queued swipe and its Undo still address the release under the finger aft
     '@/wishlist/state': { useWishlistPress: () => ({ itemId }: { itemId: string }, verb: string) => !!writes.push(verb + itemId) },
     './noticeState': { useNotice: () => ({ show: ({ action }: { action: { onPress: () => void } }) => { undo = action.onPress; } }) },
   };
-  const exports = {} as { WishlistSwipe: (props: unknown) => void };
-  compile(new URL('./WishlistSwipe.tsx', import.meta.url)).runInNewContext({ exports, require: (name: string) => imports[name] ?? {} });
+  const exports = load<{ WishlistSwipe: (props: unknown) => void }>(new URL('./WishlistSwipe.tsx', import.meta.url), (name) => imports[name]);
   function draw(itemId: string) {
     at = 0;
     exports.WishlistSwipe({ release: { itemType: 'a', itemId }, width: 400, membership: { known: true, on: false } });
