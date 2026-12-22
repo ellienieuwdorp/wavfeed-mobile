@@ -4,7 +4,12 @@ import { DAY_MS } from '@/lib/time';
 import type { Notice, Preferences } from './types';
 
 type Entry = { token: string; notice: Notice; submitted: boolean; opened?: boolean };
-export type Ledger = { owner: number; entries: Entry[] };
+export type Ledger = {
+  owner: number;
+  entries: Entry[];
+  /** Routing is gone even when the OS still owes us a successful cancellation. */
+  cleanup?: 'all' | string[];
+};
 export type Delivery = {
   pending(): Promise<readonly string[]>;
   cancel(id: string): Promise<void>;

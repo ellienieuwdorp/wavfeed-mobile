@@ -10,9 +10,13 @@ import {
 } from '../../test/fixtures';
 import { testDb } from '../../test/nodeDb';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, FOLLOWING_BANDS_ENDPOINT, RELEASE_PAGE_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
-import { fold, rebuild } from '../store/projection';
+import { fold, rebuild, REPLAY_THROUGH_KEY } from '../store/projection';
+import { readKv } from '../store/kv';
 import { insertRawDocument } from '../store/rawDocuments';
 import { readFacts } from './facts';
+import { individuals } from './individual';
+import { planRoundups } from './roundup';
+import { NO_REMINDERS, type Preferences } from './types';
 
 const first = '2026-10-10T12:00:00.000Z';
 const next = '2026-10-11T12:00:00.000Z';
@@ -57,7 +61,7 @@ test('a wishlist-only album can be dated and replayed, and a damaged snapshot ca
   ]);
   assert.deepEqual(await fact(db), {
     key: `a:${ITEM_ID}`, title: 'Dunes', artist: 'Mila', bandId: String(BAND_ID), artId: '42', day: null,
-    announcedAt: null, releasedAt: null, followed: false, wishlisted: true, preorder: null,
+    announcedAt: null, releasedAt: null, onSaleAt: null, followed: false, wishlisted: true, preorder: null,
     observedAt: null, url: ITEM_URL, playing: null, total: null,
   });
   await page(db, next, true, { artist: 'Mila & Max', trackinfo: [{ id: 2, title: 'Sand', streaming: 1, file: { 'mp3-128': 'https://example.com/song' } }] });
@@ -93,12 +97,14 @@ test('only new additions after a catalog baseline announce. Old imports, missing
   const item = (id: number, date: string, preorder?: boolean) => discographyItem({ item_id: id, release_date: date, is_preorder: preorder });
   const base = [item(1, future, true), item(2, today), item(3, old, false)];
   await catalog(db, first, base);
-  await catalog(db, next, [...base, item(4, future, true), item(5, old, false), item(6, today, false)]);
+  await catalog(db, next, [...base, item(4, future, true), item(5, old, false), item(6, today, false),
+    item(7, first, false), item(8, '2026-10-09T00:00:00.000Z', false), item(9, first)]);
   const rows = await readFacts(db, Date.parse(later));
   assert.ok(rows.every((r) => r.followed));
-  assert.deepEqual(rows.map((r) => [r.key, r.preorder, r.announcedAt, r.releasedAt]), [
-    ['a:2', null, null, null], ['a:6', false, Date.parse(next), Date.parse(next)],
-    ['a:1', true, null, null], ['a:4', true, Date.parse(next), null],
+  assert.deepEqual(rows.map((r) => [r.key, r.preorder, r.announcedAt, r.releasedAt, r.onSaleAt]), [
+    ['a:8', false, null, null, null], ['a:7', false, null, Date.parse(next), Date.parse(first)], ['a:9', null, null, null, null],
+    ['a:2', null, null, null, null], ['a:6', false, Date.parse(next), Date.parse(next), Date.parse(today)],
+    ['a:1', true, null, null, null], ['a:4', true, Date.parse(next), null, null],
   ]);
   await catalog(db, later, [item(1, future, false)]);
   assert.equal((await readFacts(db, Date.parse(later))).find((r) => r.key === 'a:1')?.releasedAt, Date.parse(later));
@@ -115,6 +121,34 @@ test('a reobserved catalog body uses its own time and conflicting reads cannot c
   await page(db, later, true);
   const held = await fact(db);
   assert.deepEqual([held.preorder, held.releasedAt], [null, null]);
+});
+
+test('a direct sale is confirmed when read on its day or the next, counts once and never crosses a later opt-in', async (t) => {
+  const story = '2026-10-10T20:00:00.000Z';
+  for (const [at, confirmed] of [['2026-10-10T21:00:00.000Z', true], [next, true], [later, false]] as const) {
+    const db = await testDb(t);
+    await put(db, FOLLOWING_BANDS_ENDPOINT, first, followingBandsFirstPage());
+    await put(db, FEED_UPDATES_ENDPOINT, at, feedPayload({ entries: [nrEntry({ story_date: '2026-10-10T20:30:00.000Z', is_preorder: false })] }));
+    await page(db, at, false, { current: { release_date: first, publish_date: story } });
+    await page(db, '2026-10-12T13:00:00.000Z', false, { current: { release_date: first } });
+    await rebuild(db);
+    const now = Date.parse('2026-10-13T00:00:00Z');
+    const [held] = await readFacts(db, now);
+    assert.ok(held);
+    const [sale, read] = [Date.parse(story), Date.parse(at)];
+    assert.deepEqual([held.announcedAt, held.releasedAt, held.onSaleAt], confirmed ? [sale, read, sale] : [sale, null, null]);
+    const replay = await readFacts(db, now, (await readKv<number>(db, REPLAY_THROUGH_KEY)) ?? 0);
+    for (const [since, count] of [[sale - 1, confirmed ? 1 : 0], [sale + 1, 0], [read - 1, 0]] as const) {
+      const prefs: Preferences = { ...NO_REMINDERS, pages: { [BAND_ID]: 'full' }, frequency: 'daily', since };
+      const saved = { owner: 1, prefs, pagesSince: { [BAND_ID]: since }, watchesSince: {}, alwaysSince: 0 };
+      assert.equal(individuals(saved, [held], new Map(), new Date(read)).length, count);
+      assert.deepEqual(individuals(saved, replay, new Map(), new Date(read)), []);
+      assert.equal(individuals(saved, replay, new Map(), new Date(read), new Set(['out:' + held.key])).length, count);
+      const mornings = [11, 12, 13].map((day) => new Date(2026, 9, day, 9, 30));
+      const counted: Date[] = mornings.filter((now) => planRoundups(prefs, [held], now, now.getTime())[0]?.at === now.getTime() + 30 * 60_000);
+      assert.equal(counted.length, count);
+    }
+  }
 });
 
 test('a repair cannot turn an old pre-order story into a new release, and a purchase cannot confirm one', async (t) => {

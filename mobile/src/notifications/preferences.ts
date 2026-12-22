@@ -17,6 +17,8 @@ export type Selection = {
   watchesSince: Record<string, number>;
   alwaysSince: number;
   baseline?: number;
+  /** `lastSuccessAt` when Bandcamp answered signed out. The next baseline waits for a later complete poll. */
+  signedOutAfter?: number | null;
 };
 
 let tail = Promise.resolve();
@@ -28,9 +30,17 @@ export function serial<T>(work: () => Promise<T>): Promise<T> {
   return result;
 }
 
-export async function activeFan(db: SQLiteDatabase) {
+/** A signed-out answer keeps the owner of the saved choices. The app's own sign-out and the Demo have none. */
+export async function choicesOwner(db: SQLiteDatabase) {
   const state = await readKv<GatherState>(db, GATHER_KEY);
-  return state?.identity && standingOf(state.identity, state.pausedReason) === 'connected' ? state.identity.fanId : null;
+  const standing = standingOf(state?.identity ?? null, state?.pausedReason ?? null);
+  const connected = standing === 'connected';
+  return { state, connected, owner: connected || standing === 'signedOut' ? state?.identity?.fanId ?? null : null };
+}
+
+export async function activeFan(db: SQLiteDatabase) {
+  const { connected, owner } = await choicesOwner(db);
+  return connected ? owner : null;
 }
 
 export async function selection(db: SQLiteDatabase, owner: number): Promise<Selection> {

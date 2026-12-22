@@ -3,15 +3,15 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import type { GatherState } from '@/fetcher/sink';
-import { deleteKv, GATHER_KEY, readKv, writeKv } from '@/store/kv';
-import { rebuildDue } from '@/store/projection';
+import { deleteKv, readKv, WALK_KEY, writeKv } from '@/store/kv';
+import { rebuildDue, REPLAY_THROUGH_KEY } from '@/store/projection';
 
 import { coverage } from './coverage';
 import { readFacts } from './facts';
 import { individuals } from './individual';
 import { consume, deliver, stillWanted, type Ledger } from './ledger';
 import * as os from './native';
-import { activeFan, changed, changes, prune, save, selection, serial, SETTINGS, type Selection } from './preferences';
+import { activeFan, changed, changes, choicesOwner, prune, save, selection, serial, SETTINGS, type Selection } from './preferences';
 import { planRoundups } from './roundup';
 import { ScheduleError, selected, type Notice, type Preferences } from './types';
 
@@ -22,15 +22,75 @@ function token() {
   return randomUUID();
 }
 
-async function clearQueue(db: SQLiteDatabase) {
-  await os.clearAll();
-  await deleteKv(db, QUEUE);
+/** Persist revoked routes before crossing the native bridge. Failed cleanup retries before any submission. */
+async function finishCleanup(db: SQLiteDatabase, ledger: Ledger) {
+  if (ledger.cleanup === 'all') {
+    await os.clearAll();
+    await deleteKv(db, QUEUE);
+  } else if (ledger.cleanup) {
+    for (const id of ledger.cleanup) await os.cancel(id);
+    delete ledger.cleanup;
+    await writeKv(db, QUEUE, ledger);
+  }
 }
 
-async function reset(db: SQLiteDatabase) {
+async function clearQueue(db: SQLiteDatabase, owner: number) {
+  const empty: Ledger = { owner, entries: [], cleanup: 'all' };
+  await writeKv(db, QUEUE, empty);
+  await finishCleanup(db, empty);
+}
+
+async function cancelDisabled(db: SQLiteDatabase, ledger: Ledger, prefs: Preferences) {
+  const removed = ledger.entries.filter(({ notice }) => !stillWanted(notice, prefs));
+  if (removed.length) {
+    const tokens = new Set(removed.map((entry) => entry.token));
+    ledger.entries = ledger.entries.filter((entry) => !tokens.has(entry.token));
+    ledger.cleanup = [...(Array.isArray(ledger.cleanup) ? ledger.cleanup : []), ...tokens];
+    await writeKv(db, QUEUE, ledger);
+  }
+  await finishCleanup(db, ledger);
+}
+
+async function reset(db: SQLiteDatabase, owner: number) {
   await deleteKv(db, SETTINGS);
   changes.notify();
-  await clearQueue(db);
+  await clearQueue(db, owner);
+}
+
+/** Clear delivery and the baseline, keeping every choice. The ledger row outlives a failed clear, so a later pass retries. */
+async function suspend(db: SQLiteDatabase, current: Selection, held: Ledger | null) {
+  if (current.baseline !== undefined) {
+    delete current.baseline;
+    await save(db, current);
+  }
+  if (held) await clearQueue(db, held.owner);
+}
+
+/** Maintenance or an expired session also reads as signed out. Only another Fan or a sign-out in the app drops choices. */
+async function admit(db: SQLiteDatabase, held: Ledger | null) {
+  const current = await readKv<Selection>(db, SETTINGS);
+  if (!current) {
+    if (held) await clearQueue(db, held.owner);
+    return null;
+  }
+  const { state, connected, owner } = await choicesOwner(db);
+  if (!state || owner !== current.owner) {
+    await reset(db, current.owner);
+    return null;
+  }
+  if (connected) return { current, state, owner };
+  if (current.signedOutAfter !== state.lastSuccessAt) {
+    current.signedOutAfter = state.lastSuccessAt;
+    await save(db, current);
+  }
+  await suspend(db, current, held);
+  return null;
+}
+
+/** Events carry their observation time, so a baseline set before the catch-up poll ends would alert on the backlog. */
+async function caughtUp(db: SQLiteDatabase, { signedOutAfter }: Selection, state: GatherState) {
+  return signedOutAfter === undefined ||
+    (state.phase === 'idle' && state.lastSuccessAt !== signedOutAfter && await readKv(db, WALK_KEY) === null);
 }
 
 export function removeReminders() {
@@ -47,16 +107,18 @@ export function takeTap(db: SQLiteDatabase, owner: number, id: string) {
   });
 }
 
-async function plan(db: SQLiteDatabase, current: Selection, state: GatherState) {
+async function plan(db: SQLiteDatabase, current: Selection, state: GatherState, ledger: Ledger) {
   const { saved, names } = await prune(db, current, state);
   const now = new Date();
-  const facts = await readFacts(db, now.getTime());
+  const boundary = await readKv<number>(db, REPLAY_THROUGH_KEY);
+  const facts = await readFacts(db, now.getTime(), boundary ?? 0);
   const fresh = await coverage(db, state);
   const observed = fresh && facts.reduce((last, f) =>
     f.followed ? Math.max(last, f.releasedAt ?? 0, f.announcedAt ?? 0) : last, fresh.newest);
-  const since = Math.max(saved.prefs.since, saved.baseline ?? 0);
-  const roundups = planRoundups({ ...saved.prefs, since }, facts, now, fresh?.oldest ?? null, observed);
-  const singles = state.initialWalkDone && !state.repair ? individuals(saved, facts, names, now) : [];
+  const roundups = planRoundups(saved.prefs, facts, now, fresh?.oldest ?? null, observed,
+    { baseline: saved.baseline, ledger });
+  const pending = new Set(ledger.entries.map(({ notice }) => notice.id));
+  const singles = state.initialWalkDone && !state.repair ? individuals(saved, facts, names, now, pending) : [];
   return { notices: [...roundups, ...singles], prefs: saved.prefs };
 }
 
@@ -74,46 +136,53 @@ async function eligible(db: SQLiteDatabase, notice: Notice) {
 }
 
 async function sync(db: SQLiteDatabase, signal?: AbortSignal) {
-  const current = await readKv<Selection>(db, SETTINGS);
-  const held = await readKv<Ledger>(db, QUEUE);
-  if (!current && !held) return;
-  const owner = await activeFan(db);
-  if (!current || owner !== current.owner || (held && owner !== held.owner)) return reset(db);
+  let held = await readKv<Ledger>(db, QUEUE);
+  const admitted = await admit(db, held);
+  if (!admitted || signal?.aborted) return;
+  const { current, state, owner } = admitted;
   if (!selected(current.prefs)) {
-    if (held) await clearQueue(db);
+    if (held) await clearQueue(db, held.owner);
     return;
   }
-  const granted = await os.permission() === 'granted';
-  const state = await readKv<GatherState>(db, GATHER_KEY);
-  if (state?.identity?.fanId !== owner) return reset(db);
-  if (!granted) {
-    if (current.baseline !== undefined) {
-      delete current.baseline;
-      await save(db, current);
-    }
-    if (held) await clearQueue(db);
+  if (held && (held.owner !== owner || held.cleanup === 'all')) {
+    // A previous Fan's unfinished cleanup must never delete the new Fan's preferences.
+    await clearQueue(db, held.owner);
+    held = null;
   }
+  if (held) await cancelDisabled(db, held, current.prefs);
+  const permission = await os.permission();
+  if (permission === 'unknown') throw new Error('Could not check notification permission');
+  const granted = permission === 'granted';
+  if (!granted) await suspend(db, current, held);
   if (await rebuildDue(db)) return;
   if (!granted) {
     await prune(db, current, state);
     return;
   }
   if (current.baseline === undefined && state.initialWalkDone) {
+    if (!(await caughtUp(db, current, state))) return;
+    delete current.signedOutAfter;
     current.baseline = Date.now();
     await save(db, current);
   }
-  const { notices, prefs } = await plan(db, current, state);
   const ledger = held ?? { owner, entries: [] };
+  const { notices, prefs } = await plan(db, current, state, ledger);
   const active = async () => !signal?.aborted && await activeFan(db) === owner;
-  if (!(await active())) return;
-  await deliver(os, ledger, notices, Date.now(), token, () => writeKv(db, QUEUE, ledger), active,
-    (notice) => stillWanted(notice, prefs), (notice) => eligible(db, notice));
-  if (await activeFan(db) !== owner) await reset(db);
+  try {
+    if (await active()) {
+      await deliver(os, ledger, notices, Date.now(), token, () => writeKv(db, QUEUE, ledger), active,
+        (notice) => stillWanted(notice, prefs), (notice) => eligible(db, notice));
+    }
+  } finally {
+    // The Fan can sign out while the queue is being written.
+    await admit(db, ledger);
+  }
 }
 
-/** A notification error cannot fail a gather. An unfinished submission remains retryable on the next pass. */
+/** A notification error cannot fail a gather. An unfinished submission remains retryable on the next pass.
+ * A stopped wake still clears delivery for a Fan who is no longer signed in. */
 export function reconcile(db: SQLiteDatabase, signal?: AbortSignal) {
-  if (SAMPLE_MODE || signal?.aborted) return Promise.resolve();
+  if (SAMPLE_MODE) return Promise.resolve();
   return serial(() => sync(db, signal)).catch(() => undefined);
 }
 

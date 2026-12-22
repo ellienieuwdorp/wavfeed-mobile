@@ -21,7 +21,7 @@ const fan = { ...EMPTY_GATHER_STATE, identity: { fanId: 42, username: 'test' }, 
 const enabled = changed(start, { pages: { '3': 'all' }, watches: { 'a:2': true }, wishlist: 'ask' }, now - DAY_MS);
 const album: ReleaseFact = {
   key: 'a:2', title: 'Shore', artist: 'Demo artist', bandId: '3', artId: null, day: '2027-01-04',
-  announcedAt: now - HOUR_MS, releasedAt: now, followed: true, wishlisted: true,
+  announcedAt: now - HOUR_MS, releasedAt: now, onSaleAt: now, followed: true, wishlisted: true,
   preorder: false, observedAt: now, url: '', playing: 11, total: 13,
 };
 const names = new Map([['3', 'Label']]);
@@ -31,7 +31,7 @@ const notice: Notice = {
 };
 
 test('one event for an 11/13 release matching both a label and the wishlist, distinct from an announcement', () => {
-  const announced = { ...album, preorder: true, releasedAt: null, playing: 13 };
+  const announced = { ...album, preorder: true, releasedAt: null, onSaleAt: null, playing: 13 };
   assert.deepEqual(individuals(enabled, [album, album], names, noon), [notice]);
   assert.equal(individuals(enabled, [announced], names, noon)[0]?.id, 'announced:a:2');
   const full = changed(enabled, { pages: { '3': 'full' } }, now - 1);
@@ -57,7 +57,7 @@ test('only authoritative snapshots prune choices and stale catalogs prevent a fr
   assert.deepEqual((await prune(db, enabled, fan)).saved, enabled);
   assert.deepEqual((await prune(db, enabled, complete)).saved.prefs.watches, {});
   await db.runAsync("insert into follows values (3, '', '')");
-  assert.equal(await coverage(db, complete), null);
+  assert.deepEqual(await coverage(db, complete), { oldest: null, newest: now });
   const old = now - DAY_MS;
   await db.runAsync("insert into pages(band_id,name,first_seen_at,last_seen_at,catalog_read_at) values (3,'Label','','',?)", [new Date(old).toISOString()]);
   await db.runAsync("insert into band_sweeps (band_id,last_swept_at,tier,failures) values (3,?,'cold',0)", [new Date(old).toISOString()]);

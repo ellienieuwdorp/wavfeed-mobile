@@ -4,13 +4,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { beforeEach, test } from 'node:test';
+import { beforeEach, test, type TestContext } from 'node:test';
 import { testDb } from '../../test/nodeDb';
-import { EMPTY_GATHER_STATE } from '../fetcher/sink';
+import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { GATHER_KEY, readKv, writeKv } from '../store/kv';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
-import { selection } from './preferences';
-import type { Notice } from './types';
+import { selection, SETTINGS } from './preferences';
+import { ScheduleError, type Notice } from './types';
 
 const notice: Notice = {
   id: 'release:123', at: 0, title: 'Title', body: 'Artist', artId: '123',
@@ -100,7 +100,7 @@ installed = false;
 const missing: typeof import('./native') = await import(new URL('./native.ts?missing', import.meta.url).href);
 installed = true;
 const native = await import('./native');
-const { editChoices, reconcile } = await import('./runtime');
+const { editChoices, reconcile, takeTap } = await import('./runtime');
 
 beforeEach(() => {
   platform.OS = 'android';
@@ -158,10 +158,11 @@ test('only Android 13 and later offer an explicit retry after a dismissal or ret
   assert.deepEqual(calls, []);
 });
 
-test('a muted channel clears delivery, keeps subscriptions and restores only future reminders', async (t) => {
+async function subscribed(t: TestContext) {
   const db = await testDb(t);
-  const fan = { ...EMPTY_GATHER_STATE, initialWalkDone: true, identity: { fanId: 7, username: null } };
-  await writeKv(db, GATHER_KEY, fan);
+  const gather = (patch: Partial<GatherState> = {}) => writeKv(db, GATHER_KEY,
+    { ...EMPTY_GATHER_STATE, initialWalkDone: true, lastSuccessAt: 1, identity: { fanId: 7, username: null }, ...patch });
+  await gather();
   await writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION);
   channel = { importance: 5 };
   await editChoices(db, 7, () => ({ frequency: 'weekly', wishlist: 'always' }), false);
@@ -170,27 +171,107 @@ test('a muted channel clears delivery, keeps subscriptions and restores only fut
   const queue = () => readKv<{ entries: { notice: Notice }[] }>(db, 'reminderQueue');
   assert.equal((await queue())?.entries.length, 2);
   assert.equal((await native.pending()).length, 2);
-  channel.importance = 2;
+  const release = async () => {
+    const at = new Date().toISOString();
+    await db.runAsync(`insert into releases(item_type,item_id,band_id,title,url,first_seen_at,last_seen_at,observed_preorder,preorder_observed_at,released_at,on_sale_at)
+      values ('a',1,2,'Shore','','','',0,?,?,?)`, [at, at, at]);
+    await db.execAsync("insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,'')");
+    return Date.parse(at);
+  };
+  const suspended = async (prefs = saved.prefs) => {
+    const held = await selection(db, 7);
+    assert.deepEqual([held.prefs, held.baseline], [prefs, undefined]);
+    assert.deepEqual([await queue(), await native.pending()], [null, []]);
+  };
+  const resumedAfter = async (at: number) => {
+    const { prefs, baseline } = await selection(db, 7);
+    assert.deepEqual(prefs, saved.prefs);
+    assert.ok(baseline && baseline >= at);
+    assert.deepEqual((await queue())?.entries.map((e) => e.notice.target.kind), ['releases', 'releases']);
+    assert.equal((await native.pending()).length, 2);
+  };
+  return { db, gather, saved, queue, release, suspended, resumedAfter };
+}
+
+test('a muted channel clears delivery, keeps subscriptions and restores only future reminders', async (t) => {
+  const { db, release, suspended, resumedAfter } = await subscribed(t);
+  channel = { importance: 2 };
   await reconcile(db);
   assert.ok(calls.includes('cancel all'));
-  assert.equal(await queue(), null);
-  assert.deepEqual(await native.pending(), []);
-  assert.equal((await selection(db, 7)).baseline, undefined);
-  const release = new Date().toISOString();
-  await db.runAsync(`insert into releases(item_type,item_id,band_id,title,url,first_seen_at,last_seen_at,observed_preorder,released_at)
-    values ('a',1,2,'Shore','','','',0,?)`, [release]);
-  await db.execAsync("insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,'')");
-  channel.importance = 5;
+  await suspended();
+  const at = await release();
+  channel = { importance: 5 };
   await reconcile(db);
-  const restored = await selection(db, 7);
-  assert.deepEqual(restored.prefs, saved.prefs);
-  assert.ok(restored.baseline && restored.baseline >= Date.parse(release));
-  assert.deepEqual((await queue())?.entries.map((e) => e.notice.target.kind), ['releases', 'releases']);
-  assert.equal((await native.pending()).length, 2);
+  await resumedAfter(at);
   await editChoices(db, 7, () => ({ paused: true }), false);
   await reconcile(db);
   assert.deepEqual(await native.pending(), []);
   assert.equal((await selection(db, 7)).prefs.wishlist, 'always');
+});
+
+test('a signed-out answer suspends delivery and the same Fan resumes after the catch-up poll without its backlog', async (t) => {
+  const { db, gather, saved, release, suspended, resumedAfter } = await subscribed(t);
+  await gather({ pausedReason: 'logged_out' });
+  await reconcile(db, AbortSignal.abort());
+  await suspended();
+  assert.deepEqual(calls.at(-1), ['dismiss', 'delivered']);
+  for (const early of [{}, { phase: 'dating', lastSuccessAt: 2 }] as const) {
+    await gather(early);
+    await reconcile(db);
+    await suspended();
+  }
+  const at = await release();
+  await gather({ lastSuccessAt: 2 });
+  await reconcile(db);
+  await resumedAfter(at);
+  t.mock.method(bridge, 'scheduleNotificationAsync', async (id: string) => {
+    queued.add(id);
+    await gather({ pausedReason: 'logged_out' });
+  });
+  await editChoices(db, 7, () => ({ minute: 615 }), false);
+  await suspended({ ...saved.prefs, minute: 615, since: (await selection(db, 7)).prefs.since });
+  await gather({ pausedReason: 'not_connected' });
+  await reconcile(db);
+  assert.equal(await readKv(db, SETTINGS), null);
+});
+
+test('a failed clear revokes old tap ids and retries before resuming the same Fan', async (t) => {
+  const { db, gather, queue } = await subscribed(t);
+  const entry = { token: 'old', notice, submitted: true };
+  await writeKv(db, 'reminderQueue', { owner: 7, entries: [{ ...entry, notice: { ...notice, at: Date.now() } }] });
+  const failure = t.mock.method(bridge, 'cancelAllScheduledNotificationsAsync', () => { throw new Error('busy'); });
+  await gather({ pausedReason: 'logged_out' });
+  await reconcile(db);
+  await gather();
+  assert.equal(await takeTap(db, 7, 'old'), null);
+  await gather({ lastSuccessAt: 2 });
+  await reconcile(db);
+  assert.equal((await queue())?.entries.length, 0);
+  failure.mock.restore();
+  await reconcile(db);
+  assert.equal((await queue())?.entries.length, 2);
+  assert.ok(calls.includes('cancel all'));
+});
+
+test('a failed permission check preserves wanted requests but still cancels disabled topics', async (t) => {
+  const { db, saved, queue } = await subscribed(t);
+  const before = [await queue(), await native.pending()];
+  let failure = new Error('busy');
+  t.mock.method(bridge, 'getPermissionsAsync', () => { throw failure; });
+  calls.length = 0;
+  assert.equal(await native.permission(), 'unknown');
+  await assert.rejects(editChoices(db, 7, () => ({ minute: 615 }), false), ScheduleError);
+  await reconcile(db);
+  const held = await selection(db, 7);
+  assert.deepEqual([held.prefs.minute, held.baseline], [615, saved.baseline]);
+  assert.deepEqual([await queue(), await native.pending(), calls], [...before, []]);
+  await assert.rejects(editChoices(db, 7, () => ({ frequency: 'off' }), false), ScheduleError);
+  assert.deepEqual(await native.pending(), []);
+  assert.deepEqual((await queue())?.entries, []);
+  assert.equal((await selection(db, 7)).baseline, saved.baseline);
+  failure = Object.assign(new Error('missing'), { code: 'ERR_UNAVAILABLE' });
+  await reconcile(db);
+  assert.deepEqual([await native.permission(), await native.pending()], ['unavailable', []]);
 });
 
 test('only opaque identifiers and displayed copy reach Android, with the same channel now and later', async () => {
@@ -204,41 +285,26 @@ test('only opaque identifiers and displayed copy reach Android, with the same ch
   ]);
 });
 
-test('iOS accepts provisional authorization, uses a disposable cover and retries rejected artwork as text', async () => {
+test('iOS takes a disposable cover no earlier than the ledger time, falls back to text and stops on denial', async () => {
   platform.OS = 'ios';
   permission = { status: 'undetermined', ios: { status: 3 } };
-  cached = '/images/art.jpg';
-  rejectImage = true;
-  await native.schedule('x', notice);
+  const text = { title: 'Title', body: 'Artist' };
   const url = 'file:///cache/copy.jpg';
-  assert.deepEqual(calls, [
+  const covered = (trigger: unknown) => [
     { from: 'file:///images/art.jpg', to: url },
-    ['x', { title: 'Title', body: 'Artist', attachments: [{ identifier: 'cover', url, type: 'public.jpeg' }] }, null],
+    ['x', { ...text, attachments: [{ identifier: 'cover', url, type: 'public.jpeg' }] }, trigger],
     ['delete', url],
-    ['x', { title: 'Title', body: 'Artist' }, null],
-  ]);
-});
-
-test('iOS cache misses degrade to text, denial stops scheduling', async () => {
-  platform.OS = 'ios';
+  ];
   await native.schedule('x', notice);
-  permission = { status: 'denied' };
-  await assert.rejects(native.schedule('y', notice));
-  assert.deepEqual(calls, [['x', { title: 'Title', body: 'Artist' }, null]]);
-});
-
-test('iOS schedules a cached cover no earlier than the ledger time and removes only its temporary copy', async () => {
-  platform.OS = 'ios';
   cached = '/images/art.jpg';
   const second = Math.floor(Date.now() / 1000) + 60;
   await native.schedule('x', { ...notice, at: second * 1000 + 1 });
-  const url = 'file:///cache/copy.jpg';
-  assert.deepEqual(calls, [
-    { from: 'file:///images/art.jpg', to: url },
-    ['x', { title: 'Title', body: 'Artist', attachments: [{ identifier: 'cover', url, type: 'public.jpeg' }] },
-      { type: 'date', timestamp: (second + 1) * 1000 }],
-    ['delete', url],
-  ]);
+  rejectImage = true;
+  await native.schedule('x', notice);
+  permission = { status: 'denied' };
+  await assert.rejects(native.schedule('y', notice));
+  const date = { type: 'date', timestamp: (second + 1) * 1000 };
+  assert.deepEqual(calls, [['x', text, null], ...covered(date), ...covered(null), ['x', text, null]]);
 });
 
 test('consumes cold and warm taps once and suppresses foreground presentation', async () => {

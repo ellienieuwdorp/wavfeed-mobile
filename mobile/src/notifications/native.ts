@@ -21,12 +21,14 @@ export function installHandler(): void {
   local?.suppressForeground();
 }
 
+/** `unavailable` is permanent in this build. `unknown` is a check the system failed to answer and may answer next time. */
 export async function permission(ask = false): Promise<Permission> {
   if (!local) return 'unavailable';
   try {
     return await local.authorization(ask);
-  } catch {
-    return 'unavailable';
+  } catch (error) {
+    // Expo throws this code when the binary lacks the native method.
+    return error instanceof Error && 'code' in error && error.code === 'ERR_UNAVAILABLE' ? 'unavailable' : 'unknown';
   }
 }
 

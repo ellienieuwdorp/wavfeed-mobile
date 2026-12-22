@@ -16,10 +16,10 @@ const fire = Date.parse('2027-02-05T10:00Z');
 const checked = fire - 3 * HOUR_MS;
 const release: ReleaseFact = {
   key: 'a:1', title: 'Glacier', artist: 'Haze', bandId: '23', artId: null, day: '2027-02-05',
-  announcedAt: null, releasedAt: checked, followed: true, wishlisted: false, preorder: false,
+  announcedAt: null, releasedAt: checked, onSaleAt: checked, followed: true, wishlisted: false, preorder: false,
   observedAt: checked, url: '', playing: null, total: null,
 };
-const announcement = { ...release, day: '2027-09-10', releasedAt: null, announcedAt: checked, preorder: true };
+const announcement = { ...release, day: '2027-09-10', releasedAt: null, onSaleAt: null, announcedAt: checked, preorder: true };
 
 function first(prefs: Preferences, facts: readonly ReleaseFact[], freshAt: number | null = checked, when = now) {
   const [notice] = planRoundups(prefs, facts, when, freshAt);
@@ -27,7 +27,7 @@ function first(prefs: Preferences, facts: readonly ReleaseFact[], freshAt: numbe
   return { ...notice, keys: notice.target.keys, label: notice.target.label };
 }
 
-test('only a complete refresh within three hours at delivery can count or suppress', () => {
+test('a complete check can suppress an empty digest and stale evidence stays neutral', () => {
   const single = first(daily, [release]);
   assert.equal(single.title, 'Daily digest');
   assert.equal(single.at, fire);
@@ -78,10 +78,11 @@ test('two announcements alone open Upcoming and never count as Friday releases',
 
 test('opt-in and consecutive cutoffs bound delayed unlocks, old backfill and missed weeks', () => {
   const since = Date.parse('2027-02-04T15:00Z');
-  const late = { ...release, day: '2027-02-03', releasedAt: since };
+  const late = { ...release, day: '2027-02-03', onSaleAt: since, releasedAt: since };
   const facts = [
     late, { ...late, key: 'a:2', releasedAt: since - 1 }, { ...release, key: 'a:3', day: '2025-01-03' },
     { ...announcement, key: 'a:4', announcedAt: since - 1 },
+    { ...late, key: 'a:6', onSaleAt: since - 1, releasedAt: checked },
   ];
   assert.deepEqual(first({ ...daily, since }, facts).keys, ['a:1']);
   const next = new Date('2027-02-06T09:30Z');
@@ -99,13 +100,23 @@ test('overlapping digests merge at the event time, with one union and including 
   assert.match(both.body, /^2 new releases from pages you follow, including 1 on Friday/);
   assert.deepEqual(both.keys, ['a:1', 'a:2', 'a:3']);
   assert.equal(both.id, first(friday, facts).id);
-  const distinct = first({ ...prefs, since: checked - HOUR_MS }, [
+  const distinct = first({ ...prefs, since: checked - HOUR_MS, fridaySince: checked - 3 * HOUR_MS }, [
     { ...prior, releasedAt: checked }, { ...release, releasedAt: checked - 2 * HOUR_MS }, { ...announcement, key: 'a:3' },
   ]);
   assert.doesNotMatch(distinct.body, /including/);
   assert.deepEqual(distinct.keys, ['a:1', 'a:2', 'a:3']);
   const later = planRoundups({ ...prefs, fridayMinute: 601 }, facts, now, checked);
   assert.deepEqual(later.filter((s) => s.at <= fire + 60_000).map((s) => s.at), [fire + 60_000]);
+});
+
+test('Friday keeps its support reminder without music from before opt-in or reconnection', () => {
+  const after = checked + 1;
+  const [support] = planRoundups(friday, [], now, checked);
+  assert.ok(support);
+  for (const [fridaySince, baseline] of [[after, 0], [1, after]] as const) {
+    const [event] = planRoundups({ ...friday, fridaySince }, [release], now, checked, checked, { baseline });
+    assert.deepEqual(event, support);
+  }
 });
 
 test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releases out', () => {
@@ -123,9 +134,14 @@ test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releas
   assert.deepEqual(event.keys, ['a:1']);
 });
 
-test('the oldest complete read controls freshness while a later poll can contribute new releases', () => {
-  const [notice] = planRoundups(daily, [{ ...release, releasedAt: checked + 1 }], now, checked, now.getTime());
-  assert.ok(notice?.target.kind === 'releases');
-  assert.deepEqual(notice.target.keys, ['a:1']);
-  assert.equal(notice.at, fire);
+test('a later poll can report finds even with an old or missing catalog, but cannot infer a zero', () => {
+  for (const oldest of [checked, checked - 1, null]) {
+    const plan = (facts: ReleaseFact[]) => planRoundups(daily, facts, now, oldest, now.getTime())[0];
+    const notice = plan([{ ...release, releasedAt: checked + 1 }]);
+    assert.ok(notice?.target.kind === 'releases');
+    assert.deepEqual(notice.target.keys, ['a:1']);
+    assert.equal(notice.at, fire);
+    assert.equal(notice.body.startsWith('Found 1 new release'), oldest !== checked);
+    assert.equal(plan([])?.at, oldest === checked ? fire + 24 * HOUR_MS : fire);
+  }
 });
