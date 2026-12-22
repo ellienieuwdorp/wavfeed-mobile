@@ -15,7 +15,7 @@ import { insertRawDocument } from '../../store/rawDocuments';
 import { save, selection } from '../preferences';
 import { selected, NO_REMINDERS as off } from '../types';
 import { backgroundDetail, summary } from './choices';
-import { clock, words } from './copy';
+import { clock, weekdayMarks, words } from './copy';
 import { fridayChoices, roundupTimes } from '../calendar';
 import { finishInvitation, needsInvitation, offerSetup, takeSetup } from './firstRun';
 import { followedPages, pageDetail, selectedFirst } from './followed';
@@ -120,6 +120,8 @@ test('even a single Page is an opt-in, a cancelled watch is not, and permission 
   const pages = { ...off, pages: { '3': 'full' } } as const;
   assert.equal(selected({ ...off, watches: { 'a:1': false } }), false);
   assert.equal(summary(off, 'granted'), words.off);
+  assert.equal(summary({ ...off, paused: false }, 'granted'), 'No alerts selected');
+  assert.equal(summary({ ...pages, paused: true }, 'granted'), words.off);
   assert.equal(summary(pages, 'undetermined'), words.pending);
   assert.equal(summary(pages, 'granted'), words.on);
   assert.equal(summary(pages, 'denied'), words.denied);
@@ -134,6 +136,13 @@ test('even a single Page is an opt-in, a cancelled watch is not, and permission 
   assert.match(clock(1085, 'en-GB', false), /6:05\s*pm/i);
   assert.match(clock(1085, 'en-US'), /6:05\s*PM/);
   assert.equal(clock(1085, 'en-GB'), '18:05');
+});
+
+test('weekdays shorten to two letters, or to the narrow names where two letters repeat', () => {
+  assert.deepEqual(weekdayMarks('en-US'), ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']);
+  assert.deepEqual(weekdayMarks('nl-NL'), ['zo', 'ma', 'di', 'wo', 'do', 'vr', 'za']);
+  const arabic = weekdayMarks('ar');
+  assert.ok(new Set(arabic).size > 1 && arabic.every((mark) => mark.length === 1));
 });
 
 const now = new Date('2027-02-04T20:00Z');

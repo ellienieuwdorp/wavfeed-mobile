@@ -148,7 +148,7 @@ export default function Settings() {
       {usageGroup}
       <GroupHead label={s.aboutHead} />
       <Group>
-        <SettingsRow icon="mail" title={s.feedback} trailing={ios ? undefined : external} onPress={sendFeedback} />
+        <SettingsRow icon="mail" title={s.feedback} trailing={external} onPress={sendFeedback} />
         <SettingsRow icon="shield" title={s.privacy} trailing={external} onPress={() => open(PRIVACY_URL)} />
         <SettingsRow icon="document" title={s.terms} trailing={external} onPress={() => open(TERMS_URL)} />
       </Group>

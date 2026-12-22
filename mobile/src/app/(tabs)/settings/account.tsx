@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Alert, Platform, ScrollView, View } from 'react-native';
 
 import { AccountHeading, signIn, useAccountProfile } from '@/components/AccountProfile';
+import { AccountStats } from '@/components/AccountStats';
 import { ChoiceDialog } from '@/components/ConfirmDialog';
 import { useDockClearance } from '@/components/player/Dock';
 import { Cell, FOOT_BOX, Group, GroupFoot, TILE_SUB, TileRow } from '@/components/SettingsList';
@@ -59,6 +60,7 @@ export default function Account() {
     <ScrollView contentInsetAdjustmentBehavior="automatic" contentContainerStyle={{ paddingTop: 20, paddingBottom: 40 + clearance, gap: 32 }}>
       {logoutView}
       <AccountHeading profile={profile} />
+      {profile.held ? <AccountStats checked={profile.checked} /> : null}
       {failure ? (
         <Type accessibilityLiveRegion="polite" style={{ ...FOOT_BOX, ...TILE_SUB, color: c.ink }}>{failure}</Type>
       ) : null}
@@ -76,7 +78,7 @@ export default function Account() {
         <Group>
           <Row title={s.removeAll} tone="danger" disabled={disabled} busy={busy === 'remove'} onPress={() => ask('remove')} />
         </Group>
-        <GroupFoot text={connected ? s.removeDetail : s.removeAllBody(false)} />
+        <GroupFoot text={s.removeDetail} />
       </View>
       {dialog ? <ChoiceDialog {...prompts[dialog]} cancel={s.cancel} onCancel={() => setDialog(null)} /> : null}
     </ScrollView>

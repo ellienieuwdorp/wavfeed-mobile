@@ -1,4 +1,6 @@
 /** Setup and the matching Settings controls (ADR-0031). */
+import { thisDevice } from '@/copy';
+
 export const words = {
   title: 'Notifications',
   invitation: 'New release alerts',
@@ -11,27 +13,27 @@ export const words = {
   topics: 'Notify me about',
   paused: 'Notifications are off in wavfeed Settings.',
   allow: 'Allow notifications for wavfeed in system settings.',
-  allowIos: 'Allow notifications in Settings › Apps › wavfeed › Notifications.',
   channel: 'Turn on Reminders in your notification settings for wavfeed.',
   channelOff: 'Reminders blocked in system settings',
   retry: 'wavfeed needs permission to show notifications.',
-  confirm: 'Turn on notifications',
+  confirm: 'Done',
   off: 'Off',
+  empty: 'No alerts selected',
   on: 'On',
   denied: 'Blocked in system settings',
   unavailable: 'Unavailable in this version of wavfeed.',
   pending: 'Permission needed',
-  blocked: 'Your choices are saved. Allow notifications for wavfeed in system settings to receive them.',
+  blocked: `Notifications are blocked on ${thisDevice}.`,
+  openSettings: 'Open Settings',
   failed: 'Couldn’t change notifications. Try again.',
   delayed: 'Choices saved. Your phone couldn’t update reminders. We’ll retry when you open wavfeed.',
   continue: 'Continue',
-  background: 'Scheduled reminders can still arrive. To check for releases while wavfeed is closed, turn on background checks in Settings under New music.',
-  backgroundRestricted: 'Scheduled reminders can still arrive. Background App Refresh is off, so wavfeed can only check for releases while it’s open.',
+  background: 'Background checks are off in wavfeed, so it only finds new releases while it’s open. Scheduled reminders can still arrive.',
+  backgroundRestricted: 'Background App Refresh is off in system settings, so wavfeed only finds new releases while it’s open. Scheduled reminders can still arrive.',
   wishlist: 'Wishlist reminders',
   ask: 'Ask each time',
   always: 'All albums',
-  roundup: 'Weekly digest',
-  dailyRoundup: 'Daily digest',
+  roundup: 'Release digest',
   details: {
     friday: 'Artists and labels keep 100% after processing fees.',
     combined: 'One alert on Bandcamp Fridays.',
@@ -59,7 +61,7 @@ export const words = {
   pageHelp: 'Pick artists and labels for release alerts.',
   search: 'Search pages you follow',
   searchCount: (n: number) => n === 1 ? 'Search 1 page' : `Search ${n} pages`,
-  empty: 'No pages to show yet. Pages you follow on Bandcamp appear here as wavfeed finds them.',
+  emptyPages: 'No pages to show yet. Pages you follow on Bandcamp appear here as wavfeed finds them.',
   noResults: 'No matching pages.',
   failedPages: 'Couldn’t read the pages you follow.',
   full: 'Full releases only',
@@ -76,6 +78,13 @@ export function timeValue(minute: number) {
   return new Date(2024, 0, 1, 0, minute);
 }
 
-export function weekday(day: number, width: 'long' | 'narrow' | 'short' = 'long') {
-  return new Date(2024, 0, 7 + day).toLocaleDateString(undefined, { weekday: width });
+export function weekday(day: number, width: 'long' | 'narrow' | 'short' = 'long', locale?: string) {
+  return new Date(2024, 0, 7 + day).toLocaleDateString(locale, { weekday: width });
+}
+
+/** Two letters per weekday from Sunday, or the locale's own narrow names where two letters repeat, as in Arabic. */
+export function weekdayMarks(locale?: string) {
+  const days = [0, 1, 2, 3, 4, 5, 6];
+  const pairs = days.map((day) => Array.from(weekday(day, 'short', locale)).slice(0, 2).join(''));
+  return new Set(pairs).size === 7 ? pairs : days.map((day) => weekday(day, 'narrow', locale));
 }

@@ -59,7 +59,11 @@ describe('screenFor', () => {
     assert.ok(!paths.includes('/page'));
     assert.equal(screenFor('/notifications/pages'), 'settings');
     assert.equal(screenFor('/settings/account'), 'settings');
-    const shared = new Set(['/settings/account', '/usage', '/welcome', '/filters', '/notifications', '/notifications/pages']);
+    const shared = new Set([
+      '/settings/account', '/settings/notifications', '/settings/notifications/pages',
+      '/usage', '/welcome', '/filters', '/notifications', '/notifications/pages',
+    ]);
+    assert.deepEqual([...shared].filter((p) => !paths.includes(p)), [], 'a shared screen names a route that is gone');
     const screens = paths.filter((p) => !shared.has(p)).map(screenFor);
     assert.ok(!screens.includes('other'), `unmapped: ${paths.filter((p) => screenFor(p) === 'other').join(', ')}`);
     assert.equal(new Set(screens).size, screens.length);
@@ -79,6 +83,8 @@ describe('screenFor', () => {
       ['./(tabs)/releases/index.tsx', 'releases'],
       ['./(tabs)/settings/index.tsx', 'settings'],
       ['./(tabs)/settings/account.tsx', 'settings'],
+      ['./(tabs)/settings/notifications/index.tsx', 'settings'],
+      ['./(tabs)/settings/notifications/pages.tsx', 'settings'],
       ['./player.tsx', 'player'],
       ['./(tabs)/_layout.ios.tsx', 'other'],
     ] as const;

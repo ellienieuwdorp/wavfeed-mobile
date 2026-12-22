@@ -36,7 +36,7 @@ export function Invitation({ ready }: { ready: boolean }) {
   if (!visible) return null;
   return (
     <View style={{ marginHorizontal: type.gutter, marginTop: 4, marginBottom: 20, backgroundColor: c.tint, borderRadius: 22, overflow: 'hidden', flexDirection: 'row' }}>
-      <Pressable accessibilityRole="button" onPress={() => router.push('/notifications')}
+      <Pressable accessibilityRole="button" onPress={() => router.push('/settings/notifications', { withAnchor: true })}
         android_ripple={ripple(c.track)}
         style={({ pressed }) => ({ flex: 1, paddingLeft: 16, paddingVertical: 16, gap: 6, opacity: pressedOpacity(pressed) })}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>

@@ -69,10 +69,12 @@ test('every line under a Settings group or on the first screen is two sentences 
 test('the first screen and Settings keep the facts that matter for trust, in the house words', () => {
   const s = copy.settings;
   for (const text of [copy.welcome.custody, s.custody]) assert.match(text, /Bandcamp sign-in stays on this (iPhone|phone)/, text);
-  assert.match(s.removeAllBody(true), /feed and its history from this (iPhone|phone)/);
-  assert.match(s.removeAllBody(true), /you stay signed in/);
-  assert.doesNotMatch(s.removeAllBody(false), /stay signed in/);
-  for (const text of [s.signOutBody, s.removeAllBody(true), s.removeAllBody(false)]) assert.match(text, /Bandcamp collection won’t change/);
+  for (const text of [s.removeAllBody(true), s.removeAllBody(false), s.removeDetail]) assert.match(text, /feed, reminders and settings .*from this (iPhone|phone)/);
+  assert.match(s.removeAllBody(true), /stay signed in to Bandcamp/);
+  assert.doesNotMatch(s.removeAllBody(false) + s.removeDetail, /stay signed in/);
+  assert.match(s.signOutBody, /clears your notification choices, and deleting history also removes your settings/);
+  for (const text of [s.actionFailed.both, s.actionFailed.remove]) assert.ok(text.includes(`Tap ${s.removeAll} `), text);
+  for (const text of [s.signOutBody, s.removeAllBody(false), s.removeDetail]) assert.match(text, /Bandcamp collection won’t change/);
   assert.match(copy.welcome.title, /^Discover new music from pages you follow/);
   assert.match(copy.welcome.sub, /^Explore releases/);
   assert.doesNotMatch(Object.values(copy.welcome).join(' '), /labels you follow|mobile data/i);
@@ -95,6 +97,8 @@ test('sign-in guidance keeps email conditional and distinguishes a check from si
 
 test('a feedback mail carries the build and the code only when there is one', () => {
   const s = copy.settings;
+  for (const build of ['1.0.0', '?']) assert.equal(s.version('1.0.0', build), 'Version 1.0.0');
+  assert.equal(s.version('1.0.0', '37'), 'Version 1.0.0 (37)');
   assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'iOS 26', code: null }), '\n\nVersion 1.0.0 (37)\u00a0· iOS 26');
   assert.equal(s.feedbackBody({ version: '1.0.0', build: '37', os: 'Android 16', code: CODE }), '\n\nVersion 1.0.0 (37)\u00a0· Android 16\u00a0· code 3b9f0c');
 });

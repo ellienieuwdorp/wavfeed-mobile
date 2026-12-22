@@ -35,7 +35,7 @@ test('the header follows the whole chain, including work after the feed and paus
   assert.ok(fractions.every((n, i) => n > (fractions[i - 1] ?? 0) && n < 1));
   assert.equal(new Set(phases.map((phase) => label({ phase }, true))).size, phases.length);
   assert.equal(label({}), 'Updated just now');
-  assert.equal(label({ followsAskedAt: 1 }), 'More to load');
+  assert.equal(label({ followsAskedAt: 1 }), 'Feed incomplete');
   assert.equal(label({ pausedReason: 'logged_out' }), 'Signed out');
   assert.equal(label({ lastError: 'bandcamp_unreachable' }), 'No response');
   assert.equal(label({ lastError: 'store_error' }), 'Update paused');

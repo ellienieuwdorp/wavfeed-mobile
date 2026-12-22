@@ -10,7 +10,7 @@ export function summary(p: Preferences, permission: Permission) {
   if (permission === 'channel') return words.channelOff;
   if (permission === 'denied') return words.denied;
   if (permission === 'retryable' && !p.paused) return words.pending;
-  if (!selected(p)) return words.off;
+  if (!selected(p)) return permission === 'granted' && p.paused === false ? words.empty : words.off;
   return permission === 'granted' ? words.on : words.pending;
 }
 
