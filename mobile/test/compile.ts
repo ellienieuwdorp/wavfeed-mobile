@@ -30,10 +30,24 @@ export function hooks() {
   let slot = 0;
   const useState = (first: unknown) => {
     const n = slot++;
-    if (!(n in slots)) slots[n] = first;
+    if (!(n in slots)) slots[n] = typeof first === 'function' ? first() : first;
     return [slots[n], (next: unknown) => { slots[n] = typeof next === 'function' ? next(slots[n]) : next; }];
   };
-  return { useState, useRef: (current: unknown) => useState({ current })[0], restart: () => { slot = 0; } };
+  const effects: { deps: unknown[]; stop?: (() => void) | void }[] = [];
+  /** Runs at once, again only when `deps` change, for a test that needs React's timing. */
+  const useEffect = (run: () => (() => void) | void, deps: unknown[]) => {
+    const n = slot++;
+    if (effects[n]?.deps.every((dep, i) => Object.is(dep, deps[i]))) return;
+    effects[n]?.stop?.();
+    effects[n] = { deps, stop: run() };
+  };
+  const useRef = (current: unknown) => useState({ current })[0] as { current: unknown };
+  const useEffectEvent = (run: (...args: unknown[]) => unknown) => {
+    const n = slot++;
+    slots[n] = run;
+    return (...args: unknown[]) => (slots[n] as typeof run)(...args);
+  };
+  return { useState, useEffect, useRef, useEffectEvent, restart: () => { slot = 0; }, unmount: () => effects.forEach(({ stop }) => stop?.()) };
 }
 
 /** Every native element under `node`, its components drawn on the way. `enter` hears each before its children. */

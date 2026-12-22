@@ -7,7 +7,7 @@
  * alone is the Release on the shelf and in the weeks, and opens it when no other read has.
  */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import {
@@ -25,7 +25,7 @@ import {
   preorderTralbumBlob,
   releasePagePayload,
 } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, FOLLOWING_BANDS_ENDPOINT, RELEASE_PAGE_ENDPOINT } from '../domain/endpoints';
 import { readUpcomingDue } from './enrichment';
 import { fold, rebuild } from './projection';
@@ -60,13 +60,13 @@ function trackBought(fetchedAt: string): RawDocumentInput {
 }
 
 /** Each read stored and folded before the next, as a gather turn does. */
-async function gathered(reads: readonly RawDocumentInput[]): Promise<{ db: SQLiteDatabase; close: () => void }> {
-  const store = await openTestStore();
+async function gathered(t: TestContext, reads: readonly RawDocumentInput[]): Promise<SQLiteDatabase> {
+  const db = await testDb(t);
   for (const read of reads) {
-    await insertRawDocument(store.db, read);
-    await fold(store.db);
+    await insertRawDocument(db, read);
+    await fold(db);
   }
-  return store;
+  return db;
 }
 
 /** Day, Tracks playing, Tracks named, and the newest Track let out, newest day first. */
@@ -79,8 +79,8 @@ const FOLLOWED: RawDocumentInput = { endpoint: FOLLOWING_BANDS_ENDPOINT, payload
 
 const ANNOUNCED = [feedRead('2026-09-29T10:00:00.000Z', 1, 3), albumRead('2026-09-29T10:05:00.000Z', [2])];
 
-test('the feed and the pages write a Drop per rise, a Track page dates the later one, and a rebuild writes the same', async () => {
-  const { db, close } = await gathered([
+test('the feed and the pages write a Drop per rise, a Track page dates the later one, and a rebuild writes the same', async (t) => {
+  const db = await gathered(t, [
     ...ANNOUNCED,
     // The feed entry is rewritten with a second Track playing; the page read after it names that Track.
     feedRead('2026-10-05T09:00:00.000Z', 2, 4),
@@ -115,17 +115,15 @@ test('the feed and the pages write a Drop per rise, a Track page dates the later
   await rebuild(db);
   assert.deepEqual(await held(), folded);
   assert.deepEqual(await drops(db), expected);
-  close();
 });
 
 test('a Drop compares against the previous observation when an earlier page body returned', async (t) => {
-  const { db, close } = await gathered([
+  const db = await gathered(t, [
     ...ANNOUNCED,
     albumRead('2026-10-02T12:00:00.000Z', [2, 3]),
     albumRead('2026-10-03T12:00:00.000Z', [2]),
     albumRead('2026-10-04T12:00:00.000Z', [2, 3, 4]),
   ]);
-  t.after(close);
   const held = () => db.getFirstAsync<{ after_read_at: string; track_ids: string }>(
     "select after_read_at, track_ids from drops where item_type = 'a' and item_id = ? and day = '2026-10-04'", [PREORDER_ITEM_ID],
   );
@@ -135,42 +133,39 @@ test('a Drop compares against the previous observation when an earlier page body
   assert.deepEqual({ ...await held() }, expected);
 });
 
-test("a Track page moment outside the reads' window leaves the Drop on its read's day, and the newest inside dates it", async () => {
+test("a Track page moment outside the reads' window leaves the Drop on its read's day, and the newest inside dates it", async (t) => {
   const later = [...ANNOUNCED, albumRead('2026-10-08T12:00:00.000Z', [2, 3, 4])];
   const edits = [
     // An edit after the read that showed more, and a moment before the read that showed fewer.
     trackRead('2026-10-08T12:01:00.000Z', 3, '10 Oct 2026 08:00:00 GMT'),
     trackRead('2026-10-08T12:02:00.000Z', 4, '20 Sep 2026 08:00:00 GMT'),
   ];
-  let store = await gathered([...later, ...edits]);
-  assert.deepEqual(await drops(store.db), [
+  let db = await gathered(t, [...later, ...edits]);
+  assert.deepEqual(await drops(db), [
     ['2026-10-08', 3, 4, preorderTrackId(4)],
     ['2026-09-29', 1, 4, preorderTrackId(2)],
   ]);
-  store.close();
 
-  store = await gathered([
+  db = await gathered(t, [
     ...later,
     trackRead('2026-10-08T12:01:00.000Z', 3, '06 Oct 2026 10:00:00 GMT'),
     trackRead('2026-10-08T12:02:00.000Z', 4, '07 Oct 2026 21:40:00 GMT'),
   ]);
-  assert.deepEqual((await drops(store.db)).map(([day]) => day), ['2026-10-07', '2026-09-29']);
-  store.close();
+  assert.deepEqual((await drops(db)).map(([day]) => day), ['2026-10-07', '2026-09-29']);
 });
 
-test('a first rise after reads that showed none playing sits in their window, not on the publish date', async () => {
+test('a first rise after reads that showed none playing sits in their window, not on the publish date', async (t) => {
   const quiet = [feedRead('2026-09-29T10:00:00.000Z', 0, 3), albumRead('2026-09-29T10:05:00.000Z', [])];
-  const store = await gathered([...quiet, albumRead('2026-10-06T08:00:00.000Z', [2])]);
-  assert.deepEqual(await drops(store.db), [['2026-10-06', 1, 4, preorderTrackId(2)]]);
+  const db = await gathered(t, [...quiet, albumRead('2026-10-06T08:00:00.000Z', [2])]);
+  assert.deepEqual(await drops(db), [['2026-10-06', 1, 4, preorderTrackId(2)]]);
 
-  await insertRawDocument(store.db, trackRead('2026-10-06T08:01:00.000Z', 2, '03 Oct 2026 17:02:11 GMT'));
-  await fold(store.db);
-  assert.deepEqual(await drops(store.db), [['2026-10-03', 1, 4, preorderTrackId(2)]]);
-  store.close();
+  await insertRawDocument(db, trackRead('2026-10-06T08:01:00.000Z', 2, '03 Oct 2026 17:02:11 GMT'));
+  await fold(db);
+  assert.deepEqual(await drops(db), [['2026-10-03', 1, 4, preorderTrackId(2)]]);
 });
 
-test('two rises on one GMT day are one Drop, with the later counts', async () => {
-  const { db, close } = await gathered([
+test('two rises on one GMT day are one Drop, with the later counts', async (t) => {
+  const db = await gathered(t, [
     ...ANNOUNCED,
     albumRead('2026-10-08T08:00:00.000Z', [2, 3]),
     albumRead('2026-10-08T20:00:00.000Z', [2, 3, 4]),
@@ -179,13 +174,12 @@ test('two rises on one GMT day are one Drop, with the later counts', async () =>
     ['2026-10-08', 3, 4, preorderTrackId(4)],
     ['2026-09-29', 1, 4, preorderTrackId(2)],
   ]);
-  close();
 });
 
-test("a Release only the Sweep found drops on its page's publish date, and a read on its release day writes none", async () => {
+test("a Release only the Sweep found drops on its page's publish date, and a read on its release day writes none", async (t) => {
   const item = discographyItem({ item_id: PREORDER_ITEM_ID, item_url: PREORDER_URL, title: 'Moth Season', release_date: PREORDER_RELEASE_DATE });
   const sweep = { endpoint: BAND_DETAILS_ENDPOINT, payload: bandDetailsPayload({ items: [item] }), fetchedAt: '2026-09-30T08:00:00.000Z' };
-  const { db, close } = await gathered([
+  const db = await gathered(t, [
     FOLLOWED,
     sweep,
     albumRead('2026-10-01T08:00:00.000Z', [2]),
@@ -193,21 +187,19 @@ test("a Release only the Sweep found drops on its page's publish date, and a rea
     albumRead('2026-10-13T10:00:00.000Z', [1, 2, 3, 4]),
   ]);
   assert.deepEqual(await drops(db), [['2026-09-29', 1, 4, preorderTrackId(2)]]);
-  close();
 });
 
-test('a Drop is drawn only while its Page is followed or a Story reaches its Release, as the shelf is', async () => {
+test('a Drop is drawn only while its Page is followed or a Story reaches its Release, as the shelf is', async (t) => {
   const item = discographyItem({ item_id: PREORDER_ITEM_ID, item_url: PREORDER_URL, title: 'Moth Season', release_date: PREORDER_RELEASE_DATE });
   const sweep = { endpoint: BAND_DETAILS_ENDPOINT, payload: bandDetailsPayload({ items: [item] }), fetchedAt: '2026-09-30T08:00:00.000Z' };
-  const { db, close } = await gathered([sweep, albumRead('2026-10-01T08:00:00.000Z', [2])]);
+  const db = await gathered(t, [sweep, albumRead('2026-10-01T08:00:00.000Z', [2])]);
   const view = await readNewReleases(db, { now: new Date(Date.UTC(2026, 9, 2, 12)) });
   assert.deepEqual(await drops(db), []);
   assert.deepEqual([view.upcoming.length, view.weeks.length], [0, 0]);
-  close();
 });
 
-test("a Track bought alone is its album on the shelf, in the weeks and on its release day, and its buyer is the album's", async () => {
-  const { db, close } = await gathered([
+test("a Track bought alone is its album on the shelf, in the weeks and on its release day, and its buyer is the album's", async (t) => {
+  const db = await gathered(t, [
     ...ANNOUNCED,
     trackBought('2026-10-02T21:09:00.000Z'),
     trackRead('2026-10-02T23:21:00.000Z', 2, '29 Sep 2026 09:12:40 GMT'),
@@ -228,11 +220,10 @@ test("a Track bought alone is its album on the shelf, in the weeks and on its re
     `item:a:${PREORDER_ITEM_ID}`,
     `drop:a:${PREORDER_ITEM_ID}:2026-09-29`,
   ]);
-  close();
 });
 
-test('a Track page opens the Upcoming album no other read named, which is drawn and read in its place', async () => {
-  const { db, close } = await gathered([
+test('a Track page opens the Upcoming album no other read named, which is drawn and read in its place', async (t) => {
+  const db = await gathered(t, [
     trackBought('2026-10-02T21:09:00.000Z'),
     trackRead('2026-10-02T23:21:00.000Z', 2, '29 Sep 2026 09:12:40 GMT'),
   ]);
@@ -245,5 +236,4 @@ test('a Track page opens the Upcoming album no other read named, which is drawn 
   );
   assert.deepEqual(view.weeks, []);
   assert.deepEqual(await readUpcomingDue(db, 10, now), [{ itemType: 'a', itemId: PREORDER_ITEM_ID, url: PREORDER_URL }]);
-  close();
 });

@@ -19,7 +19,7 @@ import {
   releasePagePayload,
 } from '../../test/fixtures';
 import { DAY } from '../../test/history';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT } from '../domain/endpoints';
 import { markReleasePageAttempt, readUndatedReleases, readUpcomingDue } from './enrichment';
 import { fold, rebuild } from './projection';
@@ -28,8 +28,8 @@ import { insertRawDocument } from './rawDocuments';
 
 const NOW = Date.UTC(2026, 8, 25, 12, 0, 0);
 
-test('an attempted page waits a day, and a week after three failures', async () => {
-  const { db, close } = await openTestStore();
+test('an attempted page waits a day, and a week after three failures', async (t) => {
+  const db = await testDb(t);
   const at = Math.floor(NOW / 1000) - 3600;
   const payload = feedPayload({ entries: [purchaseAt(11, at), purchaseAt(12, at - 60)] });
   await insertRawDocument(db, { endpoint: 'fan_dash_feed_updates', payload, fetchedAt: new Date(NOW).toISOString() });
@@ -47,22 +47,20 @@ test('an attempted page waits a day, and a week after three failures', async () 
   await markReleasePageAttempt(db, { itemType: 'a', itemId: 11 }, 'unparsable', new Date(NOW + 2 * DAY));
   assert.deepEqual(await due(NOW + 9 * DAY - 1), [12]);
   assert.deepEqual(await due(NOW + 9 * DAY), [11, 12]);
-  close();
 });
 
-test('an undated pre-order is asked before a Release with a newer Story', async () => {
-  const { db, close } = await openTestStore();
+test('an undated pre-order is asked before a Release with a newer Story', async (t) => {
+  const db = await testDb(t);
   // The pre-order's Story is 29 September, the purchase a week later.
   const payload = feedPayload({ entries: [preorderNrEntry(), purchaseAt(11, Date.UTC(2026, 9, 6) / 1000)] });
   await insertRawDocument(db, { endpoint: FEED_UPDATES_ENDPOINT, payload, fetchedAt: '2026-10-06T12:00:00.000Z' });
   await fold(db);
   const due = await readUndatedReleases(db, 10, new Date(Date.UTC(2026, 9, 6, 12)));
   assert.deepEqual(due.map((release) => release.itemId), [PREORDER_ITEM_ID, 11]);
-  close();
 });
 
-test("a pre-order the feed announces waits for its release page, and keeps the page's date when the feed says it again", async () => {
-  const { db, close } = await openTestStore();
+test("a pre-order the feed announces waits for its release page, and keeps the page's date when the feed says it again", async (t) => {
+  const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 8, 29, 12, 0, 0));
   // The feed rewrites an entry in place, so a later poll carries the same Story with a field moved.
   const feed = (fetchedAt: string, collected: number) =>
@@ -89,11 +87,10 @@ test("a pre-order the feed announces waits for its release page, and keeps the p
   assert.deepEqual(await readUndatedReleases(db, 10, now), []);
   await rebuild(db);
   assert.deepEqual(await shelf(), dated);
-  close();
 });
 
-test('an Upcoming page is due once a day old, at once when the feed names more Tracks playing, and a failure still waits', async () => {
-  const { db, close } = await openTestStore();
+test('an Upcoming page is due once a day old, at once when the feed names more Tracks playing, and a failure still waits', async (t) => {
+  const db = await testDb(t);
   const read = async (endpoint: string, payload: unknown, fetchedAt: string) => {
     await insertRawDocument(db, { endpoint, payload, fetchedAt });
     await fold(db);
@@ -123,5 +120,4 @@ test('an Upcoming page is due once a day old, at once when the feed names more T
   await read(FEED_UPDATES_ENDPOINT, feed(2, 5), '2026-09-30T12:00:00.000Z');
   assert.deepEqual(await due('2026-10-01T12:01:00.000Z'), []);
   assert.deepEqual(await due('2026-10-07T11:20:00.000Z'), [PREORDER_ITEM_ID]);
-  close();
 });

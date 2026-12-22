@@ -8,8 +8,8 @@ import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import { compile } from './compile';
-import { openTestStore } from './nodeDb';
+import { compile, hooks } from './compile';
+import { testDb } from './nodeDb';
 import type { BandcampSession } from '../src/bandcamp/session';
 import type { BandcampDocument } from '../src/bandcamp/wire';
 import type { ReleaseKey } from '../src/domain/endpoints';
@@ -55,30 +55,18 @@ export async function settle() {
 }
 
 function mount(deps: transport.TransportDeps & TransportTallies) {
-  const slots: unknown[] = [];
   const effects: (() => void | (() => void))[] = [];
   const cleanups: (() => void)[] = [];
   const calls: string[] = [];
   let lockScreen = 0;
   let onStatus: ((status: Record<string, unknown>) => void) | null = null;
-  let cursor = 0;
   let mounted = false;
   let refuses = false;
-  const hooks = {
+  const { useState, useRef, restart } = hooks();
+  const react = {
+    useState, useRef,
     useCallback: <T>(fn: T) => fn,
     useMemo: <T>(fn: () => T) => fn(),
-    useRef: <T>(current: T) => {
-      const at = cursor++;
-      if (!mounted) slots[at] = { current };
-      return slots[at];
-    },
-    useState: <T>(initial: T) => {
-      const at = cursor++;
-      if (!mounted) slots[at] = initial;
-      return [slots[at], (next: T | ((before: T) => T)) => {
-        slots[at] = typeof next === 'function' ? (next as (before: T) => T)(slots[at] as T) : next;
-      }];
-    },
     useEffect: (effect: () => void | (() => void)) => { if (!mounted) effects.push(effect); },
   };
   const audio = {
@@ -95,7 +83,7 @@ function mount(deps: transport.TransportDeps & TransportTallies) {
     },
   };
   const imports: Record<string, unknown> = {
-    react: hooks,
+    react,
     'expo-audio': { useAudioPlayer: () => audio, setAudioModeAsync: async () => {} },
     '@/dev/sampleMode': { SAMPLE_MODE: false },
     '@/tally/actions': actions,
@@ -107,7 +95,7 @@ function mount(deps: transport.TransportDeps & TransportTallies) {
     require: (name: string) => { assert.ok(name in imports, `unexpected dependency ${name}`); return imports[name]; },
   });
   const view = () => {
-    cursor = 0;
+    restart();
     const result = module.exports.useTransport(deps);
     if (!mounted) {
       mounted = true;
@@ -131,8 +119,7 @@ type RigOptions = {
 };
 
 export async function rig(t: TestContext, stored: BandcampDocument | null = page(), options: RigOptions = {}) {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   if (stored) await insertRawDocument(db, stored);
   const tallies: Tally[] = [];
   let reads = 0;

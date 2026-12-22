@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { writeKv } from '../store/kv';
 import {
   FILTER_KEY,
@@ -27,8 +27,7 @@ import {
 const SAVED: FilterSettings = { people: { on: true, min: 3 }, tags: ['ambient', 'dub'] };
 
 test('saved settings come back from the kv table as written, and nothing saved reads as null', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   assert.equal(await readFilterSettings(db), null);
   await writeFilterSettings(db, SAVED);
   assert.deepEqual(await readFilterSettings(db), SAVED);
@@ -37,8 +36,7 @@ test('saved settings come back from the kv table as written, and nothing saved r
 });
 
 test('settings saved with the old on switch read as they applied: off is nothing chosen, on keeps its choices', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   await writeKv(db, FILTER_KEY, { on: false, people: { on: true, min: 4 }, tags: ['dub'] });
   assert.deepEqual(await readFilterSettings(db), { people: { on: false, min: 4 }, tags: [] });
   await writeKv(db, FILTER_KEY, { on: true, people: { on: true, min: 4 }, tags: ['dub'] });
@@ -46,8 +44,7 @@ test('settings saved with the old on switch read as they applied: off is nothing
 });
 
 test('a stored minimum outside the stepper is read inside it, and a value this code never wrote is null', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   await writeKv(db, FILTER_KEY, { people: { on: true, min: 40 }, tags: ['dub', 'dub', 7, ''] });
   assert.deepEqual(await readFilterSettings(db), { people: { on: true, min: 6 }, tags: ['dub'] });
   await writeKv(db, FILTER_KEY, { ...SAVED, people: { on: true, min: 0 } });

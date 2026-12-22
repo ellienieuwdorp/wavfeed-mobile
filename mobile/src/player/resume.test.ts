@@ -11,7 +11,7 @@ import { writeKv } from '@/store/kv';
 import { insertRawDocument } from '@/store/rawDocuments';
 
 import { FAN_ID, ITEM_ID, OTHER_FAN_ID, releasePagePayload } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { loadResume, RESUME_KEY, savedPlayback, savePlayback } from './resume';
 import type { PlayableRelease } from './transport';
 
@@ -30,8 +30,7 @@ const SECOND = '55501123';
 const SILENT = '55501124';
 
 async function store(t: TestContext, { row = true, page = true } = {}) {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   if (row) {
     await db.runAsync(
       `insert into releases (item_type, item_id, band_id, title, url, first_seen_at, last_seen_at)
