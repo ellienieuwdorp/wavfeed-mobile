@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { load as run } from '../../test/compile';
 import { copy } from '../copy';
 
 type Button = { text: string; style?: string; onPress?: () => void };
@@ -19,9 +19,11 @@ for (const OS of ['ios', 'android']) {
     const rows = new Map<string, Props>();
     let buttons: Button[] = [];
     let dismiss: (() => void) | undefined;
+    let stack = '';
     const jsx = (type: unknown, props: Props) => {
       if (typeof type === 'function') return (type as (props: Props) => unknown)(props);
       if (props.onDismissRequest) dismiss = props.onDismissRequest;
+      if (type === 'column') stack = [props.children].flat(2).join(' | ');
       if (type === 'row') rows.set(props.title, props);
       if (type === 'button') buttons.push({ text: props.children, style: props.colors.contentColor, onPress: props.onClick });
       return props.children;
@@ -30,17 +32,13 @@ for (const OS of ['ios', 'android']) {
       react: { useState: () => [dialog, (next: unknown) => { dialog = next; }], useEffect: () => {}, useRef: () => ({ current: false }) },
       'react/jsx-runtime': { jsx, jsxs: jsx }, 'expo-router': { usePreventRemove: (value: boolean) => { navigation.blocked = value; } },
       'react-native': { Platform: { OS }, Alert: { alert: (_: string, _body: string, choices: Button[]) => { buttons = choices; } } },
-      '@expo/ui/jetpack-compose': { AlertDialog: {}, TextButton: 'button' },
+      '@expo/ui/jetpack-compose': { AlertDialog: {}, Column: 'column', TextButton: 'button' },
       '@/components/SettingsList': { Cell: 'row', TileRow: 'row' }, '@/components/player/Dock': { useDockClearance: () => 0 },
       '@/components/AccountProfile': { useAccountProfile: () => ({ connected: true }) },
       '@/state/accountActions': { useAccountActions: () => actions }, '@/copy': { copy },
       '@/theme/tokens': { useTokens: () => ({ c: { danger: 'destructive' } }) },
     };
-    const load = (file: string) => {
-      const exports = {} as { default: () => void };
-      compile(new URL(file, import.meta.url)).runInNewContext({ exports, require: (id: string) => modules[id] ?? {} });
-      return exports;
-    };
+    const load = (file: string) => run<{ default: () => void }>(new URL(file, import.meta.url), (id) => modules[id]);
     modules['@/components/ConfirmDialog'] = load('./ConfirmDialog.tsx');
     const render = load('../app/(tabs)/settings/account.tsx').default;
     for (const [row, choice, action] of [
@@ -56,6 +54,7 @@ for (const OS of ['ios', 'android']) {
       assert.ok(button, choice);
       assert.equal(button.style === 'destructive', action === 'both' || action === 'remove');
       if (row === s.signOut && choice === s.cancel && OS === 'android') {
+        assert.equal(stack, [s.keepHistory, s.deleteHistory, s.cancel].join(' | '));
         dismiss?.();
         buttons.find((b) => b.style === 'destructive')?.onPress?.();
       }

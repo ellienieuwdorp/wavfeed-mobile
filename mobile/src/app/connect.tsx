@@ -1,6 +1,6 @@
 /** Bandcamp's sign-in sheet. The shared session, never a redirect or email link, identifies the Fan (ADR-0020). */
 import { openURL } from 'expo-linking';
-import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
@@ -130,7 +130,8 @@ function statusMessage(status: Status, load: Page): string | null {
 
 function SignIn({ visit }: { visit: Visit }) {
   const { c, type } = useTokens();
-  const { db, session, setGather, invalidate, runGather } = useAppState();
+  const { db, gather, session, setGather, invalidate, runGather } = useAppState();
+  const firstFan = gather.identity === null;
   const { signedIn, fail } = visit;
   // Keep the guidance in place during a check so the form below it doesn't jump.
   const [phase, setPhase] = useState<Status | { kind: 'checking'; previous: Status }>({ kind: 'ready' });
@@ -168,12 +169,13 @@ function SignIn({ visit }: { visit: Visit }) {
     const result = await saveSignIn({
       db,
       invalidate,
-      // Close before publishing the Fan swaps the welcome route for the tabs.
+      // The router moves after the Fan is published, when the guard has taken the first screen from under Connect.
       setGather(next) {
         if (!signal.aborted) {
           checks.current?.cancel();
           signedIn();
-          closeSheet();
+          if (firstFan) router.replace('/');
+          else closeSheet();
         }
         setGather(next);
       },
@@ -184,7 +186,7 @@ function SignIn({ visit }: { visit: Visit }) {
     } else if (result.kind === 'saved') {
       void runGather('open');
     }
-  }, [db, fail, invalidate, runGather, setGather, signedIn]);
+  }, [db, fail, firstFan, invalidate, runGather, setGather, signedIn]);
 
   const check = useCallback(() => {
     void checks.current?.check();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
 
-import { compile } from '../../test/compile';
+import { drawn as elements, hooks, load as run } from '../../test/compile';
 import { signInCheck } from '../bandcamp/signInCheck';
 import { copy } from '../copy';
 import { standingOf } from '../state/standing';
@@ -12,22 +12,13 @@ import { standingOf } from '../state/standing';
 type Props = { label?: string; onRequestClose?: () => void; sub?: string; onPress?: () => void; onClick?: () => void; onDismissRequest?: () => void; onChange?: (on: boolean) => void; children?: unknown };
 type Element = { type: unknown; props: Props };
 
-function load(file: string, stubs: Record<string, unknown>) {
-  const exports = {} as { wakesAllowed: () => Promise<boolean>; KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
-  compile(new URL(file, import.meta.url)).runInNewContext({ exports, require: (name: string) => stubs[name] ?? {} });
-  return exports;
-}
+type Loaded = { wakesAllowed: () => Promise<boolean>; KeepUpSwitch: () => Element; FirstRunAsk: () => Element | null };
+const load = (file: string, stubs: Record<string, unknown>) => run<Loaded>(new URL(file, import.meta.url), (id) => stubs[id]);
 
 /** An undefined initial preference starts at onboarding. A saved preference opens Settings. */
 async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, native: object | null = null) {
   const seen = { on, allowed: true, settingsOpened: 0, path: '/connect', usage: false, fan: true };
-  const states: unknown[] = [];
-  let hook = 0;
-  const useState = (first: unknown) => {
-    const n = hook++;
-    if (!(n in states)) states[n] = first;
-    return [states[n], (next: unknown) => (states[n] = next)];
-  };
+  const { useState, restart } = hooks();
   const jsx = (type: unknown, props: unknown) => ({ type, props });
   const stubs: Record<string, unknown> = {
     react: { useEffect: () => {}, useCallback: (fn: unknown) => fn, useState, useRef: (current: unknown) => ({ current }) },
@@ -55,14 +46,9 @@ async function phone(OS: 'ios' | 'android', on: boolean | null | undefined, nati
   const render = on === undefined ? load('./FirstRunAsk.tsx', stubs).FirstRunAsk : load('./KeepUpSwitch.tsx', stubs).KeepUpSwitch;
   render();
   await setImmediate();
-  const walk = (node: Element | null): Element[] => {
-    if (!node?.props) return [];
-    if (typeof node.type === 'function') return walk((node.type as (props: Props) => Element)(node.props));
-    return [node, ...([node.props.children].flat() as Element[]).flatMap(walk)];
-  };
   const drawn = () => {
-    hook = 0;
-    return walk(render());
+    restart();
+    return elements(render());
   };
   const cell = (type: string) => drawn().find((element) => element.type === type)?.props;
   const press = (label: string) => {
