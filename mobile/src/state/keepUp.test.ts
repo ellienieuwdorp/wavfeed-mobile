@@ -1,34 +1,27 @@
 /// <reference types="node" />
 /** What a wake does with the stored switch, against test/gatherRig.ts's Bandcamp. The app state's hooks module is stood in. */
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, test } from 'node:test';
-import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { FAN, resetRig, rig, session } from '../../test/gatherRig';
+import { nativeStore } from '../../test/nodeDb';
+import '../../test/runner';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { writeKv } from '../store/kv';
 import { GATHER_KEY } from './gatherSink';
 import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === './appState') return { url: 'data:text/javascript,export function useAppState() {} export function useGatherDetail() {}', shortCircuit: true };
-    return next(specifier, context);
-  },
-});
+// Loaded after test/runner.ts has stood in the app state's hooks module.
 const { KEEP_UP_KEY, keepUp } = await import('./keepUp');
 
-const native = globalThis as { __openDatabaseAsync?: () => Promise<SQLiteDatabase>; __deleteDatabaseAsync?: () => Promise<void> };
 const caughtUp: GatherState = { ...EMPTY_GATHER_STATE, identity: FAN, initialWalkDone: true };
 
 beforeEach(async (t) => {
   await resetRig(t);
   Object.assign(bandcampSession, session);
-  native.__openDatabaseAsync = async () => Object.assign(rig.db, { closeAsync: async () => undefined });
-  native.__deleteDatabaseAsync = async () => undefined;
+  nativeStore();
 });
-afterEach(removeSharedStore);
+afterEach(() => removeSharedStore());
 
 const cases: readonly [string, boolean | null, GatherState, boolean][] = [
   ['gathers while the switch is on', true, caughtUp, true],

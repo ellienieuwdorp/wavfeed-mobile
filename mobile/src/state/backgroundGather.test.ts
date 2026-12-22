@@ -4,11 +4,12 @@
  * process's one session. The app state's hooks module is stood in, since Node cannot load its TSX.
  */
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { FAN, resetRig, rig, session, START, stories } from '../../test/gatherRig';
+import { nativeStore } from '../../test/nodeDb';
+import { runner } from '../../test/runner';
 import { loadDemo } from '../demo/demo';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { IDENTITY_KEY, readKv, writeKv } from '../store/kv';
@@ -20,17 +21,10 @@ import { GATHER_KEY, loadGatherState } from './gatherSink';
 import { bindScreens, runnerDeps } from './mountedScreens';
 import { bandcampSession, openSharedStore, removeSharedStore, replayOnce } from './storeHandle';
 
-registerHooks({
-  resolve(specifier, context, next) {
-    if (specifier === './appState') return { url: 'data:text/javascript,export function useAppState() {} export function useGatherDetail() {}', shortCircuit: true };
-    return next(specifier, context);
-  },
-});
+// Loaded after test/runner.ts has stood in the app state's hooks module.
 const { gatherInBackground } = await import('./backgroundGather');
-const { runner } = await import('./gather');
 const { AppState: foreground } = (await import('react-native')) as { AppState: { currentState: string } };
 
-const native = globalThis as { __openDatabaseAsync?: () => Promise<SQLiteDatabase>; __deleteDatabaseAsync?: () => Promise<void> };
 const caughtUp: GatherState = { ...EMPTY_GATHER_STATE, identity: FAN, initialWalkDone: true };
 let db: SQLiteDatabase;
 
@@ -40,8 +34,7 @@ beforeEach(async (t) => {
   Object.assign(bandcampSession, session);
   mock.timers.enable({ apis: ['Date'], now: START });
   foreground.currentState = 'background';
-  native.__openDatabaseAsync = async () => Object.assign(rig.db, { closeAsync: async () => undefined });
-  native.__deleteDatabaseAsync = async () => undefined;
+  nativeStore();
   db = await openSharedStore();
   await replayOnce(db);
   await writeKv(db, IDENTITY_KEY, { fanId: FAN.fanId, username: FAN.username, name: null, avatarUrl: null });
@@ -71,7 +64,7 @@ const skips: Record<string, () => Promise<unknown>> = {
   'history is pending but the last turn is recent': () => writeKv(db, GATHER_KEY, { ...caughtUp, historyBefore: START / 1000, lastTurnAt: START - 60_000 }),
   'the last turn is recent': () => writeKv(db, GATHER_KEY, { ...caughtUp, lastTurnAt: START - 60_000 }),
   'the Fan signed out from Settings': () => writeKv(db, GATHER_KEY, { ...caughtUp, pausedReason: 'not_connected' }),
-  'the store holds the Demo': () => loadDemo(db, START),
+  'the store holds the Demo': () => emptyStore(db).then(() => loadDemo(db, START)),
 };
 for (const [when, arrange] of Object.entries(skips)) {
   test(`no request goes out when ${when}`, async () => {
@@ -135,6 +128,7 @@ test('its Tally waits in the outbox with no screens mounted', async () => {
 });
 
 test('a store emptied for a sign-in over the Demo is due no rebuild', async () => {
+  await emptyStore(db);
   await loadDemo(db, START);
   await emptyStore(db);
   await writeKv(db, GATHER_KEY, caughtUp);
@@ -144,7 +138,7 @@ test('a store emptied for a sign-in over the Demo is due no rebuild', async () =
 test('a store that will not open fails the run without throwing', async (t) => {
   const warning = t.mock.method(console, 'warn', () => undefined);
   await removeSharedStore();
-  native.__openDatabaseAsync = () => Promise.reject(new Error('disk I/O error'));
+  nativeStore(() => Promise.reject(new Error('disk I/O error')));
   assert.equal(await gatherInBackground(), 'failed');
   assert.deepEqual(warning.mock.calls.map((call) => call.arguments), [['background gather stopped on the store:', 'disk I/O error']]);
 });
