@@ -137,7 +137,8 @@ function GuardedStack() {
         <Stack.Screen name="notifications" />
       </Stack.Protected>
       <Stack.Protected guard={hasFan && !settingUp} redirectTo={hasFan ? 'notifications' : '/welcome'}>
-        <Stack.Screen name="(tabs)" />
+        {/* Android clears the outgoing screen before its default transition starts, so fading Feed in leaves the page empty. */}
+        <Stack.Screen name="(tabs)" options={ios ? undefined : { animation: 'none' }} />
         <Stack.Screen
           name="player"
           options={
