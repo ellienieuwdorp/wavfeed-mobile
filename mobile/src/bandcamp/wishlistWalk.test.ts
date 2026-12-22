@@ -27,17 +27,20 @@ test('only a signed-out answer reads as signed out', async (t) => {
   }
 });
 
-test('a budget stop or unreadable item keeps the landed wishlist page additive', async (t) => {
-  for (const body of [
-    { items: [{ tralbum_type: 'a', tralbum_id: 17 }], more_available: true, last_token: 'next' },
-    { items: [{}], more_available: false },
+test('a budget stop or unreadable item keeps every landed wishlist page additive', async (t) => {
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => (clock += 1000));
+  const item = { tralbum_type: 'a', tralbum_id: 17 };
+  for (const { bodies, inBudget } of [
+    { bodies: [{ items: [item], more_available: true, last_token: 'next' }], inBudget: false },
+    { bodies: [{ items: [{}], more_available: false }], inBudget: true },
+    { bodies: [{ items: [item, {}], more_available: true, last_token: 'next' }, { items: [{ ...item, tralbum_id: 18 }], more_available: false }], inBudget: true },
   ]) {
-    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(body));
-    const documents: unknown[] = [];
-    const answer = await new BandcampSession().fetchWishlistItems(1, async (doc) => { documents.push(doc.payload); }, undefined, () => false);
-    assert.equal(fetch.mock.callCount(), 1);
-    assert.equal(documents.length, 1);
-    assert.deepEqual(answer, { kind: 'ok', value: { pages: 1, seen: 1, complete: false } });
+    const landed: unknown[] = [];
+    const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(bodies[landed.length]));
+    const answer = await new BandcampSession().fetchWishlistItems(1, async (doc) => { landed.push((doc.payload as { response: unknown }).response); }, undefined, () => inBudget);
+    assert.deepEqual(landed, bodies);
+    assert.deepEqual(answer, { kind: 'ok', value: { pages: bodies.length, seen: bodies.flatMap((body) => body.items).length, complete: false } });
     fetch.mock.restore();
   }
 });
