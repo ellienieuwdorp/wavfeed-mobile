@@ -7,6 +7,7 @@ import type { NoticeLine } from '@/components/noticeState';
 import type { ItemType } from '@/domain/types';
 import { announce } from '@/lib/a11y';
 import { useNotifications } from '@/notifications/context';
+import { ScheduleError } from '@/notifications/types';
 import { words } from '@/notifications/ui/copy';
 import { storeItemType, type PlayableRelease } from '@/player/transport';
 import { useRowState } from '@/state/appState';
@@ -37,8 +38,8 @@ function useAction(key: string) {
     label: enabled ? wishlistCopy.reminder.cancel : wishlistCopy.reminder.add,
     run: () => {
       if (!lifetime.active() || !confirmed()) return;
-      void watch(key, !enabled).catch(() => {
-        if (lifetime.active()) Alert.alert(words.failed);
+      void watch(key, !enabled).catch((error: unknown) => {
+        if (lifetime.active()) Alert.alert(error instanceof ScheduleError ? words.delayed : words.failed);
       });
     },
   };

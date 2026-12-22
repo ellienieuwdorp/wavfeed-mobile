@@ -73,6 +73,7 @@ export function Cell({
   tone = 'ink',
   strong = false,
   ownsFocus = false,
+  expanded,
   onPress,
 }: {
   title?: string;
@@ -86,6 +87,8 @@ export function Cell({
   tone?: Tone;
   /** The trailing control takes its own accessibility focus, so the row does not swallow it (a SwiftUI Toggle). */
   ownsFocus?: boolean;
+  /** Whether the choices under the row are open, for a row that discloses some. */
+  expanded?: boolean;
   onPress?: () => void;
 }) {
   const { c } = useTokens();
@@ -96,7 +99,7 @@ export function Cell({
       disabled={!onPress || disabled}
       accessible={ownsFocus ? false : undefined}
       accessibilityLabel={accessibilityLabel}
-      accessibilityState={onPress ? { busy, disabled } : undefined}
+      accessibilityState={onPress ? { busy, disabled, expanded } : undefined}
       accessibilityRole={onPress ? 'button' : undefined}
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingLeft: INSET, backgroundColor: pressed ? PRESS_FLASH : undefined })}
@@ -136,6 +139,7 @@ export function TileRow({
   trailing,
   tone = 'ink',
   checked,
+  expanded,
   busy = false,
   disabled = busy,
   onPress,
@@ -150,6 +154,7 @@ export function TileRow({
   tone?: Tone;
   /** Makes the whole row one switch. */
   checked?: boolean;
+  expanded?: boolean;
   busy?: boolean;
   disabled?: boolean;
   onPress: () => void;
@@ -163,7 +168,10 @@ export function TileRow({
         disabled={disabled}
         accessibilityLabel={accessibilityLabel}
         accessibilityRole={checked === undefined ? 'button' : 'switch'}
-        accessibilityState={checked === undefined ? { disabled, busy } : { checked }}
+        accessibilityState={checked === undefined ? { disabled, busy, expanded } : { checked }}
+        // React Native adds Expand or Collapse from the state, but the action only reaches a handler if named here.
+        accessibilityActions={expanded === undefined ? undefined : [{ name: expanded ? 'collapse' : 'expand' }]}
+        onAccessibilityAction={expanded === undefined ? undefined : onPress}
         android_ripple={{ color: c.track }}
         unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
         style={TILE_ROW}
