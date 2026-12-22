@@ -4,14 +4,13 @@
  * dropdown menu anchored to the row, mounted only while open. The wishlist item runs the heart's own press (ADR-0016),
  * is named for the press the heart's drawn state would take, a travelling press included, and is greyed while
  * membership is not asked yet. Only an https address from the wire is opened or shared, and an open is counted as a
- * hand-off. The same items, with Bought by where the row draws who bought it, are the screen reader's actions on the
- * row and on its art (rowActions.ts, VIS-9 and FLOW-13): the render prop's second argument, and `useSpokenActions`
- * under it.
+ * hand-off. The same items, and Bought by where the row draws who bought it, are the screen reader's actions on the row
+ * and its art (rowActions.ts, VIS-9, FLOW-13). Other assistive input gets "More actions", which opens the menu.
  */
 import { Box, DropdownMenu, DropdownMenuItem, Host as ComposeHost, Text as ComposeText } from '@expo/ui/jetpack-compose';
 import { fillMaxSize } from '@expo/ui/jetpack-compose/modifiers';
 import { openURL } from 'expo-linking';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, ActionSheetIOS, Platform, Pressable, Share, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { copy } from '@/copy';
@@ -133,7 +132,7 @@ function AnchoredMenu({ items, paused, children }: { items: (pause: boolean) => 
   );
 }
 
-/** Resolves row menu hooks only after a long press when no screen reader needs live rotor actions. */
+/** Resolves row menu hooks only once the menu opens when no screen reader needs live rotor actions. */
 function OpenedMenu({ release, from, onClose }: { release: RowRelease; from: string | null | undefined; onClose: () => void }) {
   const { items, paused } = useRowActions(release, from);
   const [playing] = useState(paused);
@@ -148,13 +147,15 @@ function OpenedMenu({ release, from, onClose }: { release: RowRelease; from: str
   return ios ? null : <AndroidDropdown actions={actions} onClose={onClose} />;
 }
 
-const NO_SPOKEN: SpokenActions = { accessibilityActions: [], onAccessibilityAction: () => undefined };
-
-function LazyMenu({ release, from, children }: RowMenuProps) {
+function LazyMenu({ release, boughtBy, from, children }: RowMenuProps) {
   const [open, setOpen] = useState(false);
   const trigger = useCallback(() => setOpen(true), []);
   const close = useCallback(() => setOpen(false), []);
-  const body = children(trigger, NO_SPOKEN);
+  const spoken = useMemo(
+    () => spokenActions([{ key: 'more', label: copy.rowMenu.more, enabled: true, run: trigger }], boughtBy ?? [], openBoughtBy),
+    [boughtBy, trigger],
+  );
+  const body = <SpokenContext.Provider value={spoken}>{children(trigger, spoken)}</SpokenContext.Provider>;
   if (ios) {
     return (
       <>
