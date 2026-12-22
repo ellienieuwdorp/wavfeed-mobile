@@ -14,7 +14,8 @@ export function WelcomeHeading({ title, sub, onMarkDisplayed }: { title: string;
   const { c } = useTokens();
   return (
     <View>
-      <Image onDisplay={onMarkDisplayed} source={MARK} tintColor={c.accent} accessible accessibilityLabel={copy.welcome.mark} style={{ width: 76, height: 35 }} />
+      {/* Android skips the memory cache by default and would load the mark again on each step. */}
+      <Image onDisplay={onMarkDisplayed} source={MARK} cachePolicy={ios ? undefined : 'memory-disk'} tintColor={c.accent} accessible accessibilityLabel={copy.welcome.mark} style={{ width: 76, height: 35 }} />
       <Type accessibilityRole="header" scale="head" style={{
         marginTop: 22, fontSize: ios ? 34 : 32, lineHeight: 39, fontWeight: ios ? '700' : '500', letterSpacing: -0.7, color: c.ink,
       }}>{title}</Type>

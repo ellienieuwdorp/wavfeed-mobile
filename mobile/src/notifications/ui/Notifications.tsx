@@ -8,9 +8,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, Platform, ScrollView, type ScrollViewInstance, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { KeepUpStep } from '@/components/KeepUpAsk';
 import { Type } from '@/components/Type';
 import { WelcomeHeading } from '@/components/WelcomeHeading';
 import { WideButton } from '@/components/WideButton';
+import { useLaunchSettled } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
 import { useKeepUp } from '@/state/KeepUpProvider';
 import { useTokens } from '@/theme/tokens';
@@ -41,8 +43,10 @@ export function Notifications() {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<'delayed' | 'failed' | null>(null);
   const fail = (error: unknown) => setFailure(error instanceof ScheduleError ? 'delayed' : 'failed');
-  // FirstRunAsk puts Android's background question over this step (ADR-0029).
+  // Android's background question comes before this step, once its answer is read and the launch cover has gone (ADR-0029).
   const waiting = setup && Platform.OS === 'android' && background.answer == null;
+  const uncovered = useLaunchSettled();
+  const asking = waiting && uncovered && background.answer === null;
   const saved = setup && failure === 'delayed';
   const blocked = permission === 'denied' || permission === 'channel';
   const unavailable = loaded && permission === 'unavailable';
@@ -85,15 +89,15 @@ export function Notifications() {
     }
     setDraft((old) => ({ ...old, ...patch }));
   };
-  // Setup is the only screen in the stack. Back skips it as Continue does with nothing chosen.
+  // Setup is the only screen in the stack. Back skips it as Continue does with nothing chosen. The question has its own.
   useFocusEffect(useCallback(() => {
-    if (!setup) return;
+    if (!setup || asking) return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
       if (!busy && !waiting) finish();
       return true;
     });
     return () => back.remove();
-  }, [setup, busy, waiting, finish]));
+  }, [setup, asking, busy, waiting, finish]));
   // Until the choices are read nothing here can be saved, so Continue only skips.
   const activate = enabled && selected(draft);
   const confirm = () => {
@@ -128,6 +132,7 @@ export function Notifications() {
     onScroll: (e: { nativeEvent: { contentOffset: { y: number } } }) => { offset.current = e.nativeEvent.contentOffset.y; },
   };
   if (leave) return <Return to={leave} />;
+  if (asking) return <KeepUpStep onAnswer={background.setOn} />;
   if (waiting) return <View style={{ flex: 1, backgroundColor: bg }} />;
   // The scroll view is the screen's own root so that iOS insets it for the bars and shrinks the tab bar with it.
   if (!setup) {
