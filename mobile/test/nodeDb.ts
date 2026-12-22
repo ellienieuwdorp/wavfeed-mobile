@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { TestContext } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { migrate } from '../src/store/migrations';
@@ -95,6 +96,19 @@ export async function openTestStore(file = ':memory:'): Promise<{ db: SQLiteData
   const db = node as unknown as SQLiteDatabase;
   await migrate(db);
   return { db, sync: node.d, close: () => node.d.close() };
+}
+
+/** Answers the native open and delete behind the app's shared store (test/register.mjs). A close takes a turn, as on the phone. */
+export function nativeStore(open: () => ReturnType<typeof openTestStore> = openTestStore) {
+  const deleted: string[] = [];
+  return Object.assign(globalThis, {
+    deleted,
+    __openDatabaseAsync: async () => {
+      const { db, close } = await open();
+      return Object.assign(db, { closeAsync: () => setImmediate().then(close) });
+    },
+    __deleteDatabaseAsync: async (name: string) => { deleted.push(name); },
+  });
 }
 
 export async function testDb(t: TestContext): Promise<SQLiteDatabase> {

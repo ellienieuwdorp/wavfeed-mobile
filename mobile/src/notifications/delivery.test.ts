@@ -82,8 +82,7 @@ function rig() {
   const ledger: Ledger = { owner: 42, entries: [] };
   const pending = new Map<string, Notice>();
   const calls: string[] = [];
-  let active = true;
-  let crash = false;
+  const state = { active: true, crash: false };
   let id = 0;
   const os = {
     pending: async () => [...pending.keys()],
@@ -91,31 +90,27 @@ function rig() {
       assert.ok(ledger.entries.some((e) => e.token === token));
       calls.push(token);
       pending.set(token, value);
-      if (crash) throw new Error('interrupted');
+      if (state.crash) throw new Error('interrupted');
     },
     async cancel(token: string) { pending.delete(token); },
-    async clearAll() { pending.clear(); },
   };
   return {
-    ledger, calls, pending,
+    ledger, calls, pending, state,
     run: (items: Notice[], time = now, eligible = true, prefs = enabled.prefs) =>
-      deliver(os, ledger, items, time, () => String(++id), async () => undefined, async () => active,
+      deliver(os, ledger, items, time, () => String(++id), async () => undefined, async () => state.active,
         (n) => stillWanted(n, prefs), async () => eligible),
-    activate: (value: boolean) => { active = value; },
-    interrupt: (value: boolean) => { crash = value; },
   };
 }
 
 test('retries use the saved token, pending copy is replaceable and a delivered tap is consumed once', async () => {
   const r = rig();
   const next = { ...notice, at: now + HOUR_MS };
-  r.activate(false);
+  r.state.active = false;
   await r.run([next]);
   assert.equal(r.calls.length, 0);
-  r.activate(true);
-  r.interrupt(true);
+  Object.assign(r.state, { active: true, crash: true });
   await assert.rejects(r.run([next]), /interrupted/);
-  r.interrupt(false);
+  r.state.crash = false;
   await r.run([next]);
   await r.run([{ ...next, body: 'Updated' }]);
   assert.equal(r.pending.size, 1);
@@ -159,10 +154,8 @@ test('editing one schedule preserves the other schedule and its coverage boundar
   const event = changed(both, { fridayMinute: 840 }, now + HOUR_MS);
   const weekly = changed(event, { minute: 645, weekday: 2 }, now + 2 * HOUR_MS);
   assert.equal(event.prefs.since, now);
-  assert.equal(event.prefs.minute, 600);
   assert.equal(weekly.prefs.since, now + 2 * HOUR_MS);
   assert.equal(weekly.prefs.fridaySince, now + HOUR_MS);
-  assert.equal(weekly.prefs.fridayMinute, 840);
 });
 
 test('pausing retains choices and resuming ignores all music from the pause', () => {

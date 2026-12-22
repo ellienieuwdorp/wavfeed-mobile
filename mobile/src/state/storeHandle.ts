@@ -1,11 +1,12 @@
 /**
  * The process's one open store and one Bandcamp session, which paces its requests per instance (ADR-0001), for the
  * screens and for a gather with none mounted. An open that fails is forgotten, so the next caller tries again, and one
- * that arrives while the store is being removed waits for the fresh file.
+ * that arrives while the store is being removed waits for the fresh file, or for the same handle if it was kept.
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { BandcampSession } from '@/bandcamp/session';
+import { serial } from '@/notifications/preferences';
 import { removeReminders } from '@/notifications/runtime';
 import type { ReplayProgress } from '@/store/projection';
 import { deleteStoreFile, emptyStore, openStore } from '@/store/schema';
@@ -16,11 +17,13 @@ import { replayAtLaunch } from './gatherSink';
 export const bandcampSession = new BandcampSession();
 
 let opened: Promise<SQLiteDatabase> | null = null;
-let removal: Promise<unknown> = Promise.resolve();
+/** Settles with the handle a refused removal kept open. */
+let removal: Promise<SQLiteDatabase | null> = Promise.resolve(null);
 
 export function openSharedStore(): Promise<SQLiteDatabase> {
   if (opened !== null) return opened;
-  const opening = removal.then(async () => {
+  const opening = removal.then(async (kept) => {
+    if (kept) return kept;
     const { db } = await openStore();
     errorReports.setSink(db);
     return db;
@@ -49,26 +52,41 @@ export async function replayOnce(db: SQLiteDatabase, onProgress: ReplayProgress 
   watching.delete(onProgress);
 }
 
-/** Closes the store if one is open and deletes its file; rejects when the file can be neither deleted nor emptied. */
-export function removeSharedStore(): Promise<void> {
+async function deleteOrEmpty(): Promise<void> {
+  try {
+    await deleteStoreFile();
+  } catch {
+    // The file would not go (a connection still open): empty every table of a fresh open instead.
+    const { db: fresh } = await openStore();
+    await emptyStore(fresh);
+    await fresh.closeAsync();
+  }
+}
+
+/**
+ * Clears the phone's reminders, then closes the store if one is open and deletes its file. A failed clear rejects with
+ * the store still open and in use, since its ledger is what a later pass retries from (ADR-0031). `leave` runs once the
+ * clear has succeeded, before the store closes. After it, a rejection means the file could be neither deleted nor emptied.
+ */
+export function removeSharedStore(leave: () => void = () => undefined): Promise<void> {
   const closing = opened;
   opened = null;
-  const removing = removal.then(async () => {
-    await removeReminders().catch(() => undefined);
-    const db = await closing?.catch(() => null);
-    if (db) {
-      errorReports.setSink(null);
-      await db.closeAsync().catch(() => undefined);
-    }
-    try {
-      await deleteStoreFile();
-    } catch {
-      // The file would not go (a connection still open): empty every table of a fresh open instead.
-      const { db: fresh } = await openStore();
-      await emptyStore(fresh);
-      await fresh.closeAsync();
-    }
+  let kept: SQLiteDatabase | null = null;
+  const removing = removal.then(async (left) => {
+    const db = await closing?.catch(() => null) ?? left;
+    // Reconciliation queued meanwhile finds the store closed or empty, so it cannot schedule for the deleted history.
+    await serial(async () => {
+      kept = db;
+      await removeReminders(db);
+      kept = null;
+      leave();
+      if (db) {
+        errorReports.setSink(null);
+        await db.closeAsync().catch(() => undefined);
+      }
+      await deleteOrEmpty();
+    });
   });
-  removal = removing.catch(() => undefined);
+  removal = removing.then(() => null, () => kept);
   return removing;
 }
