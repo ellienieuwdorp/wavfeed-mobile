@@ -127,6 +127,7 @@ function bandcamp(t: TestContext, script: readonly Answer[] | Responder) {
     return new Response(answer.body, { status: answer.status ?? 200, headers: { 'content-type': answer.type } });
   });
   return {
+    session: new BandcampSession(),
     calls,
     /** Each call as `METHOD url`, a write followed by the crumb it carried. */
     trace: () =>
@@ -141,9 +142,7 @@ function failureOf(outcome: WishlistWriteOutcome): string | null {
 describe('the crumb', () => {
   test("a first press reads the Release's page signed in, then writes its crumb with Origin and Referer", async (t) => {
     const wire = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN]);
-    const outcome = await new BandcampSession().collectItem(ITEM);
-
-    assert.equal(failureOf(outcome), null);
+    assert.equal(failureOf(await new BandcampSession().collectItem(ITEM)), null);
     assert.deepEqual(wire.trace(), [`GET ${RELEASE_URL}`, `POST ${COLLECT} ${COLLECT_CRUMB}`]);
     const [read, write] = wire.calls;
     assert.equal(read?.credentials, 'include');
@@ -161,15 +160,14 @@ describe('the crumb', () => {
 
   describe('the page map is read in any markup the site could serve it in', () => {
     const map = `{"collect_item_cb":"${COLLECT_CRUMB}"}`;
-    const cases: readonly (readonly [string, string])[] = [
+    for (const [name, meta] of [
       ['single quotes around raw JSON, the map first', `<meta data-crumbs='${map}' id='js-crumbs-data'>`],
       [
         'numeric entities, an unquoted id, self-closed',
         `<meta id=js-crumbs-data data-crumbs="${map.replace(/"/g, '&#34;')}" />`,
       ],
       ['hex entities and upper-case names', `<META DATA-CRUMBS="${map.replace(/"/g, '&#X22;')}" ID="js-crumbs-data">`],
-    ];
-    for (const [name, meta] of cases) {
+    ] as const) {
       test(name, async (t) => {
         const wire = bandcamp(t, [html(releasePage(meta)), WRITTEN]);
         assert.equal(failureOf(await new BandcampSession().collectItem(ITEM)), null);
@@ -179,12 +177,8 @@ describe('the crumb', () => {
   });
 
   test("later presses reuse each path's held crumb without reading the page again", async (t) => {
-    const wire = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, WRITTEN, WRITTEN]);
-    const session = new BandcampSession();
-    const outcomes = [];
-    for (const press of ['add', 'remove', 'add']) {
-      outcomes.push(await (press === 'add' ? session.collectItem(ITEM) : session.uncollectItem(ITEM)));
-    }
+    const { session, ...wire } = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, WRITTEN, WRITTEN]);
+    const outcomes = [await session.collectItem(ITEM), await session.uncollectItem(ITEM), await session.collectItem(ITEM)];
 
     assert.deepEqual(outcomes.map(failureOf), [null, null, null]);
     assert.deepEqual(wire.trace(), [
@@ -196,49 +190,45 @@ describe('the crumb', () => {
   });
 
   test('sign-out forgets the held crumbs, so a signed-out page then reads as signed out', async (t) => {
-    const wire = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, LOGIN_PAGE, page({}), LOGIN_PAGE]);
-    const session = new BandcampSession();
+    const { session, ...wire } = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, LOGIN_PAGE, json({ error: true, error_message: 'must be logged in' }), page({}), LOGIN_PAGE]);
     assert.equal(failureOf(await session.collectItem(ITEM)), null);
     assert.equal(await session.signOut(), 'ok');
-    const outcome = await session.uncollectItem(ITEM);
-
-    assert.equal(failureOf(outcome), 'logged_out');
+    assert.equal(failureOf(await session.uncollectItem(ITEM)), 'logged_out');
     assert.deepEqual(wire.trace(), [
       `GET ${RELEASE_URL}`,
       `POST ${COLLECT} ${COLLECT_CRUMB}`,
       `GET ${LOGOUT}`,
+      `GET ${PROBE}`,
       `GET ${RELEASE_URL}`,
       `GET ${PROBE}`,
     ]);
   });
 
-  describe('a signed-in page with no crumb for the path is refused without a write', () => {
-    const cases: readonly (readonly [string, Answer])[] = [
-      ['a map without the path', page({ follow_band_cb: FOLLOW_CRUMB })],
-      ['no map at all', html(releasePage('<meta name="description" content="Salt Flats by Low Tide Sound">'))],
-    ];
-    for (const [name, answer] of cases) {
-      test(name, async (t) => {
-        const wire = bandcamp(t, [answer, SIGNED_IN_PROBE]);
-        const outcome = await new BandcampSession().collectItem(ITEM);
-        assert.equal(failureOf(outcome), 'bandcamp_rejected');
-        assert.deepEqual(wire.trace(), [`GET ${RELEASE_URL}`, `GET ${PROBE}`]);
-      });
-    }
-  });
-
-  test('a page with no crumb and a probe Bandcamp turns away with a 429 is unreachable, not signed out', async (t) => {
-    const wire = bandcamp(t, [page({}), html('<!DOCTYPE html><html><title>Too Many Requests</title>', 429)]);
-    const outcome = await new BandcampSession().collectItem(ITEM);
-    assert.equal(failureOf(outcome), 'bandcamp_unreachable');
-    assert.deepEqual(wire.trace(), [`GET ${RELEASE_URL}`, `GET ${PROBE}`]);
-  });
+  // The jar sends the session to bandcamp.com hosts only, so a custom domain's page reads signed out.
+  const unwritten = [`GET ${RELEASE_URL}`, `GET ${PROBE}`];
+  for (const [name, item, script, failure, trace] of [
+    ['a map without the path is refused without a write', ITEM,
+      [page({ follow_band_cb: FOLLOW_CRUMB }), SIGNED_IN_PROBE], 'bandcamp_rejected', unwritten],
+    ['no map at all is refused without a write', ITEM,
+      [html(releasePage('<meta name="description" content="Salt Flats by Low Tide Sound">')), SIGNED_IN_PROBE], 'bandcamp_rejected', unwritten],
+    ['a page with no crumb and a probe Bandcamp turns away with a 429 is unreachable, not signed out', ITEM,
+      [page({}), html('<!DOCTYPE html><html><title>Too Many Requests</title>', 429)], 'bandcamp_unreachable', unwritten],
+    ["a custom domain reads the crumb off the stand-in Release's page on a bandcamp.com host", { ...CUSTOM_ITEM, standInUrl: STAND_IN_URL },
+      [SIGNED_IN_PAGE, WRITTEN], null, [`GET ${STAND_IN_URL}`, `POST ${COLLECT} ${COLLECT_CRUMB}`]],
+    ['a custom domain with no stand-in reads its own page, which carries no crumb, and is refused without a write', CUSTOM_ITEM,
+      [page({}), SIGNED_IN_PROBE], 'bandcamp_rejected', [`GET ${CUSTOM_URL}`, `GET ${PROBE}`]],
+  ] as const) {
+    test(name, async (t) => {
+      const wire = bandcamp(t, script);
+      assert.equal(failureOf(await wire.session.collectItem(item)), failure);
+      assert.deepEqual(wire.trace(), trace);
+    });
+  }
 });
 
 describe('a refused crumb', () => {
   test('invalid_crumb carrying a fresh crumb is replayed with it, and that one held for the next press', async (t) => {
-    const wire = bandcamp(t, [SIGNED_IN_PAGE, invalidCrumb(FRESH_CRUMB), WRITTEN, WRITTEN]);
-    const session = new BandcampSession();
+    const { session, ...wire } = bandcamp(t, [SIGNED_IN_PAGE, invalidCrumb(FRESH_CRUMB), WRITTEN, WRITTEN]);
     const outcomes = [await session.collectItem(ITEM), await session.collectItem(ITEM)];
 
     assert.deepEqual(outcomes.map(failureOf), [null, null]);
@@ -251,19 +241,15 @@ describe('a refused crumb', () => {
   });
 
   describe('without a fresh crumb, the held one is dropped and the page read once more', () => {
-    const cases: readonly (readonly [string, Answer])[] = [
+    for (const [name, refusal] of [
       ['the crash envelope naming the crumb, under an HTTP 500', CRUMB_CRASH],
       ['a bare invalid_crumb', BARE_INVALID_CRUMB],
-    ];
-    for (const [name, refusal] of cases) {
+    ] as const) {
       test(name, async (t) => {
         const refreshed = page({ ...SIGNED_IN_MAP, collect_item_cb: REFRESHED_CRUMB });
-        const wire = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, refusal, refreshed, WRITTEN]);
-        const session = new BandcampSession();
+        const { session, ...wire } = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, refusal, refreshed, WRITTEN]);
         await session.collectItem(ITEM);
-        const outcome = await session.collectItem(ITEM);
-
-        assert.equal(failureOf(outcome), null);
+        assert.equal(failureOf(await session.collectItem(ITEM)), null);
         assert.deepEqual(wire.trace().slice(2), [
           `POST ${COLLECT} ${COLLECT_CRUMB}`,
           `GET ${RELEASE_URL}`,
@@ -281,8 +267,7 @@ describe('a refused crumb', () => {
       return writes === 1 ? WRITTEN : writes === 2 ? invalidCrumb(FRESH_CRUMB, 200) : CRUMB_CRASH;
     });
     const session = new BandcampSession();
-    const outcomes = [];
-    for (let press = 0; press < 3; press += 1) outcomes.push(await session.collectItem(ITEM));
+    const outcomes = [await session.collectItem(ITEM), await session.collectItem(ITEM), await session.collectItem(ITEM)];
 
     assert.deepEqual(outcomes.map(failureOf), [null, 'bandcamp_rejected', 'bandcamp_rejected']);
     assert.deepEqual(wire.trace(), [
@@ -302,57 +287,22 @@ describe('a refused crumb', () => {
     const wire = bandcamp(t, (call) =>
       call.method === 'GET' ? SIGNED_IN_PAGE : invalidCrumb(`|collect_item_cb|172753110${(turn += 1)}|Qm9v==`),
     );
-    const outcome = await new BandcampSession().collectItem(ITEM);
-
-    assert.equal(failureOf(outcome), 'bandcamp_rejected');
-    assert.deepEqual(
-      wire.calls.map((call) => call.method),
-      ['GET', 'POST', 'POST', 'POST'],
-    );
+    assert.equal(failureOf(await new BandcampSession().collectItem(ITEM)), 'bandcamp_rejected');
+    assert.deepEqual(wire.calls.map((call) => call.method), ['GET', 'POST', 'POST', 'POST']);
   });
 });
 
 describe('a Release on a custom domain', () => {
-  /** The jar sends the session to bandcamp.com hosts only, so a custom domain's page reads signed out. */
-  const byHost = (call: Call): Answer =>
-    call.url === PROBE
-      ? SIGNED_IN_PROBE
-      : call.method === 'POST'
-        ? WRITTEN
-        : call.url.startsWith('https://music.')
-          ? page({})
-          : SIGNED_IN_PAGE;
-
-  test("reads the crumb off the stand-in Release's page on a bandcamp.com host", async (t) => {
-    const wire = bandcamp(t, byHost);
-    const outcome = await new BandcampSession().collectItem({ ...CUSTOM_ITEM, standInUrl: STAND_IN_URL });
-
-    assert.equal(failureOf(outcome), null);
-    assert.deepEqual(wire.trace(), [`GET ${STAND_IN_URL}`, `POST ${COLLECT} ${COLLECT_CRUMB}`]);
-  });
-
-  test('with no stand-in held, reads its own page, which carries no crumb, and is refused without a write', async (t) => {
-    const wire = bandcamp(t, byHost);
-    const outcome = await new BandcampSession().collectItem(CUSTOM_ITEM);
-
-    assert.equal(failureOf(outcome), 'bandcamp_rejected');
-    assert.deepEqual(wire.trace(), [`GET ${CUSTOM_URL}`, `GET ${PROBE}`]);
-  });
-
   describe("its page's map neither drops nor replaces a held crumb", () => {
-    const cases: readonly (readonly [string, Answer])[] = [
+    for (const [name, custom] of [
       ['an empty map', page({})],
       ['a map with a crumb of its own', page({ uncollect_item_cb: CUSTOM_CRUMB })],
-    ];
-    for (const [name, custom] of cases) {
+    ] as const) {
       test(name, async (t) => {
-        const wire = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, CRUMB_CRASH, custom, SIGNED_IN_PROBE, WRITTEN]);
-        const session = new BandcampSession();
+        const { session, ...wire } = bandcamp(t, [SIGNED_IN_PAGE, WRITTEN, CRUMB_CRASH, custom, SIGNED_IN_PROBE, WRITTEN]);
         await session.collectItem(ITEM);
         await session.collectItem(CUSTOM_ITEM);
-        const outcome = await session.uncollectItem(CUSTOM_ITEM);
-
-        assert.equal(failureOf(outcome), null);
+        assert.equal(failureOf(await session.uncollectItem(CUSTOM_ITEM)), null);
         assert.deepEqual(wire.trace().slice(2), [
           `POST ${COLLECT} ${COLLECT_CRUMB}`,
           `GET ${CUSTOM_URL}`,
@@ -392,7 +342,7 @@ describe('what a press returns', () => {
   });
 
   describe('no crumb value, off the page or out of an answer', () => {
-    const cases: readonly (readonly [string, readonly Answer[]])[] = [
+    for (const [name, script] of [
       ['a written press', [SIGNED_IN_PAGE, WRITTEN]],
       ['a press refused for want of its crumb', [page({ follow_band_cb: FOLLOW_CRUMB }), SIGNED_IN_PROBE]],
       [
@@ -404,8 +354,7 @@ describe('what a press returns', () => {
         'a crash envelope quoting the crumb it refused',
         [SIGNED_IN_PAGE, json({ error: true, ok: false, exception: `old crumb ${COLLECT_CRUMB} for /collect_item` }, 500)],
       ],
-    ];
-    for (const [name, script] of cases) {
+    ] as const) {
       test(name, async (t) => {
         bandcamp(t, script);
         assertRedacted(await new BandcampSession().collectItem(ITEM));

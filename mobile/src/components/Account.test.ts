@@ -7,7 +7,7 @@ import { load as run } from '../../test/compile';
 import { copy } from '../copy';
 
 type Button = { text: string; style?: string; onPress?: () => void };
-type Props = { title: string; disabled: boolean; onPress: () => void; children: string; colors: { contentColor: string }; onClick: () => void; onDismissRequest?: () => void };
+type Props = { title: string; disabled: boolean; onPress: () => void; children: string; accessibilityLiveRegion?: string; colors: { contentColor: string }; onClick: () => void; onDismissRequest?: () => void };
 const s = copy.settings;
 
 for (const OS of ['ios', 'android']) {
@@ -15,14 +15,16 @@ for (const OS of ['ios', 'android']) {
     let dialog: unknown;
     const navigation = { blocked: false };
     const calls: string[] = [];
-    const actions = { busy: null as string | null, error: null, run: (action: string) => calls.push(action) };
+    const actions = { busy: null as string | null, error: null as string | null, run: (action: string) => calls.push(action) };
     const rows = new Map<string, Props>();
     let buttons: Button[] = [];
     let dismiss: (() => void) | undefined;
     let stack = '';
+    let failure = '';
     const jsx = (type: unknown, props: Props) => {
       if (typeof type === 'function') return (type as (props: Props) => unknown)(props);
       if (props.onDismissRequest) dismiss = props.onDismissRequest;
+      if (props.accessibilityLiveRegion) failure = props.children;
       if (type === 'column') stack = [props.children].flat(2).join(' | ');
       if (type === 'row') rows.set(props.title, props);
       if (type === 'button') buttons.push({ text: props.children, style: props.colors.contentColor, onPress: props.onClick });
@@ -60,6 +62,12 @@ for (const OS of ['ios', 'android']) {
       }
       button.onPress?.();
       assert.deepEqual(calls.splice(0), action ? [action] : []);
+    }
+    // Each line shows as it is even while the Fan still reads as signed in, as after a logout that was not saved.
+    for (const [error, line] of Object.entries(s.actionFailed)) {
+      actions.error = error;
+      render();
+      assert.equal(failure, line);
     }
     actions.busy = 'both';
     render();

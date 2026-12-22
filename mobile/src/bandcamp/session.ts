@@ -86,6 +86,8 @@ import {
 export const PACING_MIN_MS = 500;
 export const PACING_MAX_MS = 1000;
 const REQUEST_TIMEOUT_MS = 30_000;
+/** A sign-out's whole wait: the queue ahead of it, the logout and the check after it. */
+const SIGN_OUT_TIMEOUT_MS = 30_000;
 
 /** The sign-in WebView's own browser identity; Bandcamp refuses the wishlist write from React Native's. */
 const USER_AGENT = Platform.select({
@@ -198,9 +200,13 @@ function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** Bandcamp's own words for a request with no session. */
+function saysSignedOut(body: Record<string, unknown> | undefined): boolean {
+  return typeof body?.error_message === 'string' && body.error_message.toLowerCase().includes('must be logged in');
+}
+
 function looksSignedOut(body: Record<string, unknown> | undefined, text: string): boolean {
-  const message = typeof body?.error_message === 'string' ? body.error_message : '';
-  if (message.toLowerCase().includes('must be logged in')) return true;
+  if (saysSignedOut(body)) return true;
   return body === undefined && /<html|<!doctype/i.test(text.slice(0, 500));
 }
 
@@ -608,17 +614,27 @@ export class BandcampSession {
   }
 
   /**
-   * The iOS WebView copies cookies it gains into the app's jar, never ones it loses: this clears the app's. Only a 2xx
-   * or an unfollowed 3xx is the logout page answering; no answer, a 4xx such as an edge's 403 or 429, or a 5xx leaves
-   * the session in the jar, which is `unreachable`, and Settings keeps the phone signed in (review REL-3). The rig's
-   * sample Fan holds no session, so its sign-out is `ok`.
+   * The iOS WebView copies cookies it gains into the app's jar, never ones it loses: this clears the app's. The logout
+   * page can answer 200 with the session alive, so only the identity endpoint's "must be logged in" is `ok`, stricter
+   * than `readProbe`, which reads any page as signed out. All else is `unreachable` and Settings keeps the phone
+   * signed in (review REL-3). The rig's sample Fan holds no session, so its sign-out is `ok`.
    */
   async signOut(): Promise<'ok' | 'unreachable'> {
     this.crumbs.clear();
     if (SAMPLE_MODE) return 'ok';
-    const wire = await this.ask(`${this.baseUrl}${LOGOUT_PATH}`, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, { press: true });
-    const answered = wire !== null && (wire.ok || (wire.status >= 300 && wire.status < 400));
-    return answered ? 'ok' : 'unreachable';
+    const deadline = new AbortController();
+    const timer = setTimeout(() => deadline.abort(), SIGN_OUT_TIMEOUT_MS);
+    const request = { press: { started: false }, signal: deadline.signal };
+    try {
+      await this.ask(`${this.baseUrl}${LOGOUT_PATH}`, { headers: { Accept: HTML_ACCEPT }, credentials: 'include' }, request);
+      const wire = await this.ask(`${this.baseUrl}${COLLECTION_SUMMARY_PATH}`, {
+        headers: { Accept: JSON_ACCEPT },
+        credentials: 'include',
+      }, request);
+      return wire !== null && saysSignedOut(asRecord(parseJson(wire.text))) ? 'ok' : 'unreachable';
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   collectItem(item: WishlistItem, press: WishlistPress = { started: false }): Promise<WishlistWriteOutcome> {

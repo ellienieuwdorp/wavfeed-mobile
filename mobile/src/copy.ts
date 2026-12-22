@@ -489,7 +489,9 @@ export const copy = {
     keepHistory: 'Sign out and keep history',
     deleteHistory: 'Sign out and delete history',
     actionFailed: {
-      signOut: `Couldn’t sign out, so your history is still on ${thisDevice}. Check your connection and try again.`,
+      signOut: 'Couldn’t confirm you signed out of Bandcamp. Check your connection and try again.',
+      signOutBoth: 'Couldn’t confirm you signed out of Bandcamp, so nothing was deleted. Check your connection and try again.',
+      unsaved: 'You signed out of Bandcamp, but wavfeed couldn’t save the change. Try again in a moment.',
       both: 'You signed out, but wavfeed couldn’t delete your history. Tap Delete local data to try again.',
       remove: 'Couldn’t delete your local data. Tap Delete local data to try again.',
     },

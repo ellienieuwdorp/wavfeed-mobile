@@ -2,7 +2,8 @@
 /**
  * The session's one-at-a-time queue against a Bandcamp standing in for the global `fetch`, on a mocked clock with the
  * gap fixed at its minimum (ADR-0001): a withdrawn request never goes out, one on the wire is cut through `fetch`'s
- * signal, a press goes ahead of the waiting requests without the gap, and the request after a press is paced again.
+ * signal, a press goes ahead of the waiting requests without the gap, and the request after a press is paced again. A
+ * sign-out is a press and its check: only the identity endpoint saying nobody is signed in ends the session (REL-3).
  */
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
@@ -21,7 +22,7 @@ function bandcamp(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   t.mock.method(Math, 'random', () => 0);
   const sent: string[] = [];
-  const answers = new Map<string, (response: Response) => void>();
+  const answers = new Map<string, (response: Response | Promise<Response>) => void>();
   t.mock.method(globalThis, 'fetch', (input: string | URL, init: RequestInit = {}) =>
     new Promise<Response>((resolve, reject) => {
       const name = String(input).split('/').at(-1) ?? '';
@@ -30,7 +31,7 @@ function bandcamp(t: TestContext) {
       answers.set(name, resolve);
     }),
   );
-  const answer = async (name: string, response = new Response('', { status: 404 })) => {
+  const answer = async (name: string, response: Response | Promise<Response> = new Response('', { status: 404 })) => {
     answers.get(name)?.(response);
     await settle();
   };
@@ -173,7 +174,6 @@ test('one heart skips one gap and its paced write and retry stay ahead of the ga
   await settle();
   assert.equal(at.sent.at(-1), 'logout');
   await at.answer('logout');
-  await logout;
   await at.tick(PACING_MIN_MS - 1);
   assert.equal(at.sent.length, 4);
   await at.tick(1);
@@ -181,7 +181,48 @@ test('one heart skips one gap and its paced write and retry stay ahead of the ga
   await at.answer('collect_item_cb', Response.json({ ok: true }));
   assert.ok((await heart).ok);
   await at.tick(PACING_MIN_MS);
+  assert.equal(at.sent.at(-1), 'collection_summary');
+  await at.answer('collection_summary');
+  await logout;
+  await at.tick(PACING_MIN_MS);
   assert.equal(at.sent.at(-1), 'waiting');
   await at.answer('waiting');
   await waiting;
+});
+
+const page = (status = 200) => new Response('<!DOCTYPE html><html></html>', { status, headers: { 'content-type': 'text/html' } });
+const ended = () => Response.json({ error: true, error_message: 'must be logged in' });
+const offline = () => Promise.reject(new TypeError('Network request failed'));
+
+for (const [name, logout, check, expected] of [
+  ['the page answers and the session has ended', page, ended, 'ok'],
+  ['the page is refused but the WebView had ended the session', () => page(403), ended, 'ok'],
+  ['the page answers 200 and a Fan is still signed in', page, () => Response.json({ fan_id: 7 }), 'unreachable'],
+  ['the check answers with a page', page, page, 'unreachable'],
+  ['the check answers with JSON that names no reason', page, () => Response.json({}), 'unreachable'],
+  ['the check gets no answer', page, offline, 'unreachable'],
+  ['there is no network', offline, offline, 'unreachable'],
+] as const) {
+  test(`sign-out is ${expected} when ${name}`, async (t) => {
+    const at = bandcamp(t);
+    const result = at.session.signOut();
+    await at.answer('logout', logout());
+    await at.tick(PACING_MIN_MS);
+    await at.answer('collection_summary', check());
+    assert.equal(await result, expected);
+    assert.deepEqual(at.sent, ['logout', 'collection_summary']);
+  });
+}
+
+test('a sign-out nobody answers gives up 30 seconds after the press, its wait in the queue included', async (t) => {
+  const at = bandcamp(t);
+  void at.session.fetchReleasePage(url('turn'), KEY);
+  await settle();
+  await at.tick(10_000);
+  const logout = at.session.signOut();
+  await at.tick(20_000);
+  assert.deepEqual(at.sent, ['turn', 'logout']);
+  await at.tick(10_000);
+  assert.equal(await logout, 'unreachable');
+  assert.deepEqual(at.sent, ['turn', 'logout'], 'the check is not sent once the time is up');
 });

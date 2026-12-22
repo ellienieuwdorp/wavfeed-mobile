@@ -27,7 +27,7 @@ export default function Account() {
   const disabled = busy !== null;
   usePreventRemove(disabled);
   const signingOut = busy === 'signOut' || busy === 'both';
-  const failure = error ? s.actionFailed[error === 'both' && connected ? 'remove' : error] : null;
+  const failure = error ? s.actionFailed[error] : null;
   useEffect(() => {
     if (ios && failure) AccessibilityInfo.announceForAccessibility(failure);
   }, [failure]);
