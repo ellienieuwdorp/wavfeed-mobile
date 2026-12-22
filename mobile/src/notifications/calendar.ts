@@ -58,6 +58,11 @@ export function suggestedMinute(range: FridayWindow) {
 function events(prefs: Preferences, since: number) {
   return fridays.flatMap(({ start, day }) => {
     const ranges = windows(start);
+    // A sent event keeps the time it went out, whatever is chosen later.
+    if (prefs.reminded?.day === day) {
+      const { at } = prefs.reminded;
+      return at > since ? [{ day, at: new Date(at), ranges }] : [];
+    }
     const range = ranges.find((r) => r.day === (prefs.fridayDay ?? 5)) ?? ranges.find((r) => r.day === 5);
     if (!range) return [];
     let minute = prefs.fridayMinute;
@@ -83,35 +88,48 @@ function localDay(date: Date) {
 
 type Cutoff = { id: string; at: number; from: number | null; friday: string | null };
 
-export function roundupTimes(prefs: Preferences, now: Date): readonly Cutoff[] {
-  const cutoffs: Cutoff[] = [];
+function optedEvents(prefs: Preferences) {
+  return prefs.friday ? events(prefs, prefs.fridaySince ?? prefs.since) : [];
+}
+
+/** Digest slots in order from two periods back, so the first has always passed. `at` is the combined time where one applies. */
+function digestSlots(prefs: Preferences, now: Date) {
+  if (prefs.frequency === 'off') return [];
+  const step = prefs.frequency === 'daily' ? 1 : 7;
   const since = prefs.fridaySince ?? prefs.since;
-  const dates = prefs.friday ? events(prefs, since) : [];
-  if (prefs.frequency !== 'off') {
-    const step = prefs.frequency === 'daily' ? 1 : 7;
-    // A weekly Friday belongs to the named event even when its local delivery falls on Saturday.
-    // Other digests combine on the local delivery day. Keep past boundaries stable across wakes.
-    const byName = step === 7 && prefs.weekday === 5;
-    const schedule = new Map(dates.map((event) => [byName ? event.day : localDay(event.at), event]));
-    const slot = (date: Date) => {
-      const day = localDay(date);
-      const at = atMinute(date, prefs.minute).getTime();
-      const event = schedule.get(day);
-      if (event && at > since && event.at.getTime() > prefs.since) {
-        return { id: `friday:${event.day}`, at: event.at.getTime(), friday: event.day };
-      }
-      return { id: `roundup:${day}`, at, friday: null };
-    };
-    let offset = (prefs.weekday - now.getDay() + 7) % step - step;
-    let previous = slot(addDays(now, offset - step)).at;
-    while (cutoffs.length < 14 / step) {
-      const current = slot(addDays(now, offset));
-      if (current.at > now.getTime()) cutoffs.push({ ...current, from: Math.max(previous, prefs.since) });
-      previous = current.at;
-      offset += step;
+  // A weekly Friday belongs to the named event even when its local delivery falls on Saturday.
+  // Other digests combine on the local delivery day. Keep past boundaries stable across wakes.
+  const byName = step === 7 && prefs.weekday === 5;
+  const schedule = new Map(optedEvents(prefs).map((event) => [byName ? event.day : localDay(event.at), event]));
+  const settled = prefs.settled && prefs.settled.until <= now.getTime() ? prefs.settled : null;
+  const slot = (date: Date) => {
+    const day = localDay(date);
+    if (settled && day <= settled.day) return { ...settled, friday: null };
+    const at = atMinute(date, prefs.minute).getTime();
+    // This slot was still waiting for its Friday event when the Friday choice changed, so nothing covered it.
+    const waiting = settled !== null && at <= settled.until;
+    const event = schedule.get(day);
+    if (event && (waiting || at > since) && event.at.getTime() > prefs.since) {
+      return { day, at: event.at.getTime(), friday: event.day };
     }
-  }
-  const event = dates.find(({ at }) => at > now);
+    return waiting ? { ...settled, friday: null } : { day, at, friday: null };
+  };
+  const offset = (prefs.weekday - now.getDay() + 7) % step;
+  return Array.from({ length: 14 / step + 3 }, (_, i) => slot(addDays(now, offset + (i - 2) * step)));
+}
+
+/** The last digest cutoff these choices passed. Later Friday choices cannot rebuild it. */
+export function settledDigest(prefs: Preferences, now: number): Preferences['settled'] {
+  const last = digestSlots(prefs, new Date(now)).filter(({ at }) => at <= now).at(-1);
+  return last ? { day: last.day, at: last.at, until: now } : null;
+}
+
+export function roundupTimes(prefs: Preferences, now: Date): readonly Cutoff[] {
+  const slots = digestSlots(prefs, now);
+  const cutoffs: Cutoff[] = slots.flatMap(({ day, at, friday }, i) => at > now.getTime()
+    ? [{ id: friday ? `friday:${friday}` : `roundup:${day}`, at, friday, from: Math.max(slots[i - 1]?.at ?? 0, prefs.since) }]
+    : []).slice(0, prefs.frequency === 'daily' ? 14 : 2);
+  const event = optedEvents(prefs).find(({ at }) => at > now);
   if (event && !cutoffs.some((item) => item.friday === event.day)) {
     cutoffs.push({ id: `friday:${event.day}`, at: event.at.getTime(), friday: event.day, from: null });
   }

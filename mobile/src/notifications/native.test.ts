@@ -11,9 +11,9 @@ import { nativeStore, storeFile, testDb } from '../../test/nodeDb';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
 import { GATHER_KEY, readKv, writeKv } from '../store/kv';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
-import { selection, SETTINGS } from './preferences';
-import { ScheduleError, type Notice } from './types';
 import type { AppState } from '../state/appState';
+import { selection, SETTINGS } from './preferences';
+import { ScheduleError, type Notice, type Preferences } from './types';
 
 const notice: Notice = {
   id: 'release:123', at: 0, title: 'Title', body: 'Artist', artId: '123',
@@ -239,6 +239,28 @@ test('a signed-out answer suspends delivery and the same Fan resumes after the c
   await gather({ pausedReason: 'not_connected' });
   await reconcile(db);
   assert.equal(await readKv(db, SETTINGS), null);
+});
+
+test('a sent Bandcamp Friday reminder and its combined digest never repeat, while an unsent one follows each edit', async (t) => {
+  process.env.TZ = 'UTC';
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 1, 5, 9) });
+  const { db, queue } = await subscribed(t);
+  const again = async (patch: Partial<Preferences>) => {
+    await editChoices(db, 7, () => patch, false);
+    return (await queue())?.entries.find(({ notice: { id, at } }) => id.endsWith(':2027-02-05') && at > Date.now())?.notice.id;
+  };
+  const [off, on, later] = [{ friday: false }, { friday: true }, { fridayMinute: 840 }];
+  assert.deepEqual([await again({ ...on, minute: 1080 }), await again(off), await again(on)],
+    ['friday:2027-02-05', 'roundup:2027-02-05', 'friday:2027-02-05']);
+  t.mock.timers.setTime(Date.UTC(2027, 1, 5, 11));
+  queued.clear();
+  for (const patch of [later, off, on, { paused: true }, { paused: false }]) assert.equal(await again(patch), undefined, JSON.stringify(patch));
+  for (const importance of [2, 5]) {
+    channel = { importance };
+    await reconcile(db);
+  }
+  assert.equal(await again({ fridayMinute: 900 }), undefined);
+  assert.ok((await queue())?.entries.some(({ notice: { id } }) => id === 'friday:2027-03-05'));
 });
 
 test('a failed clear revokes old tap ids and retries before resuming the same Fan', async (t) => {

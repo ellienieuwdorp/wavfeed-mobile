@@ -6,6 +6,7 @@ import { listeners } from '@/lib/listeners';
 import { standingOf } from '@/state/standing';
 import { GATHER_KEY, readKv, writeKv } from '@/store/kv';
 
+import { settledDigest } from './calendar';
 import { NO_REMINDERS, type Preferences } from './types';
 
 export const SETTINGS = 'reminders';
@@ -62,15 +63,18 @@ export function changed(old: Selection, patch: Partial<Preferences>, now: number
   const before = old.prefs;
   const next = { ...before, ...patch };
   const resumed = before.paused && !next.paused;
-  const reset = resumed || next.frequency !== before.frequency || next.minute !== before.minute || next.weekday !== before.weekday;
-  const fridaySince = next.friday && (resumed || !before.friday || next.fridayDay !== before.fridayDay || next.fridayMinute !== before.fridayMinute)
-    ? now : before.fridaySince ?? 0;
-  const since = reset || !before.since ? now : before.since;
+  const rescheduled = next.frequency !== before.frequency || next.minute !== before.minute || next.weekday !== before.weekday;
+  const moved = next.friday !== before.friday || next.fridayDay !== before.fridayDay || next.fridayMinute !== before.fridayMinute;
+  const fridaySince = next.friday && (resumed || moved) ? now : before.fridaySince ?? 0;
+  const since = resumed || rescheduled || !before.since ? now : before.since;
+  // Nothing goes out during a pause, so only the cutoffs before it can have passed.
+  const passed = !before.paused && (moved || next.paused);
+  const settled = rescheduled ? null : passed ? settledDigest(before, now) : before.settled ?? null;
   const watches = patch.wishlist === 'off' ? {} : next.watches;
   return {
     ...old,
     ...(resumed && old.baseline !== undefined ? { baseline: now } : {}),
-    prefs: { ...next, since, fridaySince, watches },
+    prefs: { ...next, since, fridaySince, settled, watches },
     pagesSince: starts(before.pages, next.pages, old.pagesSince, now),
     watchesSince: starts(before.watches, watches, old.watchesSince, now),
     alwaysSince: next.wishlist !== before.wishlist ? now : old.alwaysSince,
