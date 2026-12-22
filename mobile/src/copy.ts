@@ -476,7 +476,6 @@ export const copy = {
     notGathering: `${thisDevice} is not gathering`,
     signIn: 'Sign in to Bandcamp',
     signOut: 'Sign out of Bandcamp',
-    custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
     heldHead: `On ${thisDevice}`,
     /** A count and the words under it. */
     heldPages: (n: number) => ({ count: grouped(n), label: n === 1 ? 'Page you follow' : 'Pages you follow' }),
@@ -497,15 +496,14 @@ export const copy = {
     notificationPreview: 'Preview only in Expo Go.',
     notificationBlocked: 'Blocked',
     notificationSettings: 'Open notification settings',
-    notificationTopics: joinMiddot,
-    keepUp: 'Check for releases in the background',
+    keepUp: 'Background checks',
     /** iOS greys out wavfeed's own switch while the phone's is off or Low Power Mode is on. */
     refreshOff: 'Background App Refresh is off. If its switch for wavfeed is greyed out, check the one under General, and Low Power Mode.',
     openSettings: 'Open the Settings app',
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', follow: 'Follow system theme' },
     removeAll: 'Delete local data',
-    removeDetail: `Removes your feed, reminders and settings from ${thisDevice}. Your Bandcamp collection won’t change.`,
+    removeDetail: `Clears feed, reminders and settings on ${thisDevice}.`,
     removeAllTitle: 'Delete local data?',
     /** The Demo and a signed-out phone have no sign-in to keep. */
     removeAllBody: (signedIn: boolean) =>

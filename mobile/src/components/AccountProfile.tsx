@@ -128,7 +128,7 @@ export function AccountHeading({ profile }: { profile: Profile }) {
         <Type style={{ flexShrink: 1, fontSize: ios ? 15 : 16, color: c.sub, textAlign: 'center' }}>{connected && name === handle ? s.signedIn : status}</Type>
       </View>
       {sub && !held ? <Type style={caption}>{sub}</Type> : null}
-      {connected || demo ? <Type style={{ ...caption, marginTop: 12 }}>{demo ? copy.demo.foot : s.custody}</Type> : null}
+      {demo ? <Type style={{ ...caption, marginTop: 12 }}>{copy.demo.foot}</Type> : null}
     </View>
   );
 }
