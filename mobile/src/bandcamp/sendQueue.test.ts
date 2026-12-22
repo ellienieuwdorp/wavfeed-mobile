@@ -8,34 +8,17 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 
+import { bandcamp as wire, settle } from '../../test/wire';
 import { BandcampSession, PACING_MAX_MS, PACING_MIN_MS } from './session';
 
 const KEY = { itemType: 'a', itemId: 1 } as const;
 const url = (name: string) => `https://page.bandcamp.com/album/${name}`;
 
-async function settle() {
-  for (let i = 0; i < 5; i += 1) await new Promise<void>((done) => setImmediate(done));
-}
-
-/** Every request that reached the wire, by its album name, each answered when the test says so. */
+/** The wire on a mocked clock, the gap at its minimum. */
 function bandcamp(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_000_000 });
   t.mock.method(Math, 'random', () => 0);
-  const sent: string[] = [];
-  const answers = new Map<string, (response: Response | Promise<Response>) => void>();
-  t.mock.method(globalThis, 'fetch', (input: string | URL, init: RequestInit = {}) =>
-    new Promise<Response>((resolve, reject) => {
-      const name = String(input).split('/').at(-1) ?? '';
-      sent.push(name);
-      init.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
-      answers.set(name, resolve);
-    }),
-  );
-  const answer = async (name: string, response: Response | Promise<Response> = new Response('', { status: 404 })) => {
-    answers.get(name)?.(response);
-    await settle();
-  };
-  return { session: new BandcampSession(), sent, answer, tick: async (ms: number) => { t.mock.timers.tick(ms); await settle(); } };
+  return { ...wire(t), tick: async (ms: number) => { t.mock.timers.tick(ms); await settle(); } };
 }
 
 const GONE = { kind: 'ok', value: { kind: 'gone', status: 404 } } as const;

@@ -116,3 +116,11 @@ export async function testDb(t: TestContext): Promise<SQLiteDatabase> {
   t.after(close);
   return db;
 }
+
+/** Holds `db`'s exclusive transactions, a fold's among them, until the returned function is called. */
+export function holdTransactions(t: TestContext, db: SQLiteDatabase): () => void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const exclusive = db.withExclusiveTransactionAsync.bind(db);
+  t.mock.method(db, 'withExclusiveTransactionAsync', (task: Parameters<typeof exclusive>[0]) => promise.then(() => exclusive(task)));
+  return resolve;
+}

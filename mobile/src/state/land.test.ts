@@ -6,10 +6,10 @@
  */
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
-import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { feedPayload, purchaseAt } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { holdTransactions, openTestStore } from '../../test/nodeDb';
+import { settle } from '../../test/wire';
 import { FEED_UPDATES_ENDPOINT } from '../domain/endpoints';
 import { countForProjection } from '../store/rawDocuments';
 import type { ErrorReport } from '../tally/errorReport';
@@ -20,10 +20,6 @@ import { putRaw, putRawFoldLater } from './land';
 const AT = Math.floor(Date.UTC(2026, 8, 29, 12, 0, 0) / 1000);
 const DOC = { endpoint: FEED_UPDATES_ENDPOINT, payload: feedPayload({ entries: [purchaseAt(7000, AT)] }), fetchedAt: new Date(AT * 1000).toISOString() };
 
-async function settle() {
-  for (let i = 0; i < 5; i += 1) await new Promise<void>((done) => setImmediate(done));
-}
-
 /** A store whose fold transactions wait for `open`, reporting into its own outbox, and the invalidations it saw. */
 async function store(t: TestContext) {
   const { db, close } = await openTestStore();
@@ -31,13 +27,7 @@ async function store(t: TestContext) {
   errorReports.setSink(db);
   t.after(() => { errorReports.setSink(null); close(); });
   t.mock.method(console, 'warn', () => undefined);
-  let open: () => void = () => undefined;
-  const gate = new Promise<void>((done) => { open = done; });
-  const exclusive = db.withExclusiveTransactionAsync.bind(db);
-  t.mock.method(db, 'withExclusiveTransactionAsync', async (task: Parameters<SQLiteDatabase['withExclusiveTransactionAsync']>[0]) => {
-    await gate;
-    return exclusive(task);
-  });
+  const open = holdTransactions(t, db);
   let invalidated = 0;
   const deps = { db, invalidate: () => { invalidated += 1; } };
   const reported = async () => (await db.getAllAsync<{ body: string }>("select body from tally_outbox where kind = 'error'"))

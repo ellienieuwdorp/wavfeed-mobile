@@ -13,6 +13,7 @@ import { hooks, load } from '../../test/compile';
 
 import { FAN_ID, OTHER_FAN_ID } from '../../test/fixtures';
 import { PLAYED, playedStore, SECOND } from '../../test/playedStore';
+import { settle } from '../../test/wire';
 import * as resume from './resume';
 import type { PlayerClock, Transport } from './useTransport';
 
@@ -22,10 +23,6 @@ const IDLE: Player = { status: 'idle', release: null, index: null, playing: fals
 
 function playing(on: boolean): Player {
   return { status: 'ready', release: PLAYED, index: 1, playing: on, track: { trackId: SECOND } as Transport['track'] };
-}
-
-async function settle() {
-  for (let i = 0; i < 5; i += 1) await new Promise<void>((done) => setImmediate(done));
 }
 
 /** One launch: the hook mounted once, re-rendered with each `render`, its effects run when their deps change. */

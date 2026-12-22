@@ -6,27 +6,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { newReleaseRow, storyRow } from '../../test/rows';
-import type { FeedTag } from '../domain/views';
+import { released } from '../../test/rows';
 import { newReleasesOf, type NewReleasesView } from '../domain/newReleases';
 import { filterNewReleases, type ReleaseFilter } from '../domain/releaseFilter';
-import type { FeedStoryRow } from '../domain/rows';
 import { buildSectionsFromWeeks, narrowSections } from './weekSections';
 
 const NOW = new Date('2026-10-14T12:00:00.000Z');
-
-function released(itemId: number, day: string, tag: string, buyers: number): FeedStoryRow[] {
-  const tags: FeedTag[] = [{ name: tag, normName: tag }];
-  const release = { itemId, releaseDate: new Date(`${day}T00:00:00.000Z`), tags };
-  return [
-    newReleaseRow({ ...release, storyDate: new Date(`${day}T09:00:00.000Z`) }),
-    ...Array.from({ length: buyers }, (_, fan) => storyRow({ ...release, fanId: 300 + fan, fanUsername: `fan${fan}` })),
-  ];
-}
+const DUB = [{ name: 'dub', normName: 'dub' }];
 
 /** Weeks of 5 Oct, 28 Sep and 14 Sep; the week of 21 Sep held nothing. */
 const VIEW = newReleasesOf({
-  stories: [...released(1, '2026-10-07', 'dub', 3), ...released(2, '2026-09-30', 'ambient', 0), ...released(3, '2026-09-16', 'dub', 2)],
+  stories: [...released(1, '2026-10-07', DUB, 3), ...released(2, '2026-09-30', [{ name: 'ambient', normName: 'ambient' }], 0), ...released(3, '2026-09-16', DUB, 2)],
   upcoming: [],
   drops: [],
   now: NOW,
