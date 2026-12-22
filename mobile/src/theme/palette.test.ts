@@ -2,7 +2,6 @@
  * The contrast DESIGN-UI section 6 promises (VIS-3, VIS-M2, VIS-15, VIS-M5): in both palettes every text token reaches
  * WCAG 1.4.3's 4.5:1 on each background the app draws it on, and every glyph or state mark 1.4.11's 3:1, by WCAG 2.2's
  * relative luminance. Every token is either in a pair or named in UNPAIRED with the reason, so a new one gets a test.
- * A failing pair waiting on the author's colour choice is a `todo` naming its measured ratio.
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -23,13 +22,12 @@ function contrast(a: string, b: string): number {
 }
 
 type Key = keyof Palette;
-type Scheme = 'light' | 'dark';
 const PAGES: readonly Key[] = ['bg', 'surface', 'raised'];
 const TEXT = 4.5;
 const GLYPH = 3;
 
-/** [what it is, foreground, the backgrounds it sits on, the ratio it needs, the schemes still short of it]. */
-const PAIRS: readonly (readonly [string, Key, readonly Key[], number, (readonly Scheme[])?])[] = [
+/** [what it is, foreground, the backgrounds it sits on, the ratio it needs]. */
+const PAIRS: readonly (readonly [string, Key, readonly Key[], number])[] = [
   ['ink text', 'ink', PAGES, TEXT],
   ['sub text', 'sub', PAGES, TEXT],
   ['faint text: the release day, gap rows, the player facts, "+N"', 'faint', PAGES, TEXT],
@@ -39,7 +37,8 @@ const PAIRS: readonly (readonly [string, Key, readonly Key[], number, (readonly 
   ["a week head's date range on its band", 'sub', ['weekBand'], TEXT],
   ['words on a filled button', 'onAccent', ['accentText'], TEXT],
   ['words on a tonal button', 'ink', ['tint'], TEXT],
-  ['the "Filtered by" pill\'s words', 'accentText', ['tint'], TEXT, ['dark']],
+  ['words on the "Filtered by" pill and a chosen time', 'tintText', ['tint'], TEXT],
+  ['a glyph on the tint: the pill, the first screen', 'accentText', ['tint'], GLYPH],
   ['initials on an avatar', 'avatarInk', ['avatarBg'], TEXT],
   // The snackbar reverses ink on bg, which has the same contrast.
   ['the snackbar action on the inverse surface', 'inverseAccent', ['ink'], TEXT],
@@ -68,11 +67,10 @@ const UNPAIRED: Partial<Record<Key, string>> = {
 };
 
 for (const [name, palette] of [['light', light], ['dark', dark]] as const) {
-  for (const [what, fg, backgrounds, needs, short = []] of name === 'dark' ? [...PAIRS, ...DARK_PAIRS] : PAIRS) {
+  for (const [what, fg, backgrounds, needs] of name === 'dark' ? [...PAIRS, ...DARK_PAIRS] : PAIRS) {
     for (const bgKey of backgrounds) {
       const ratio = contrast(palette[fg], palette[bgKey]);
-      const todo = short.includes(name) ? `${ratio.toFixed(2)}:1, waiting on the author's colour choice` : undefined;
-      test(`${name}: ${what} on ${bgKey} reaches ${needs}:1`, { todo }, () => {
+      test(`${name}: ${what} on ${bgKey} reaches ${needs}:1`, () => {
         assert.ok(ratio >= needs, `${fg} ${palette[fg]} on ${bgKey} ${palette[bgKey]} is ${ratio.toFixed(2)}:1`);
       });
     }

@@ -21,6 +21,8 @@ export type Palette = {
   /** The action's colour on the inverse surface (`ink`), Material's inverse primary: the Android snackbar. */
   inverseAccent: string;
   tint: string;
+  /** The accent's words on `tint`. The dark accent is 3.64:1 there, so dark takes ink. */
+  tintText: string;
   wishlist: string;
   /** The filled heart's rim in the wishlist hue, so the shape clears 3:1 on the page. */
   wishlistEdge: string;
@@ -52,6 +54,7 @@ export const light: Palette = {
   accentText: '#0668c4',
   inverseAccent: '#66a8f4',
   tint: '#e2ecfb',
+  tintText: '#0668c4',
   wishlist: '#ff9c00',
   wishlistEdge: '#b86e00',
   danger: '#c8352a',
@@ -77,6 +80,7 @@ export const dark: Palette = {
   accentText: '#66a8f4',
   inverseAccent: '#0663b8',
   tint: '#2b4a73',
+  tintText: '#e6e7ea',
   wishlist: '#ffab33',
   wishlistEdge: '#ffab33',
   danger: '#f07a6a',

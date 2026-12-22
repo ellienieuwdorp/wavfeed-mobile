@@ -35,7 +35,7 @@ function Time({ label, minute, choose }: { label: string; minute: number; choose
           android_ripple={ripple(c.track)} onPress={() => setOpen(true)}
           hitSlop={{ top: 6, bottom: 6 }}
           style={{ minHeight: 36, justifyContent: 'center', paddingVertical: 6, paddingHorizontal: 14, borderRadius: 14, backgroundColor: c.tint, overflow: 'hidden' }}>
-          <Type style={{ color: c.accentText, fontWeight: '500', fontSize: 16 }}>{timeLabel(minute)}</Type>
+          <Type style={{ color: c.tintText, fontWeight: '500', fontSize: 16 }}>{timeLabel(minute)}</Type>
         </Pressable>
       )}
       {open ? (
