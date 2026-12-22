@@ -1,4 +1,4 @@
-/** Settings groups the Bandcamp account, appearance, updates, sharing and app links (ADR-0029, ADR-0031). */
+/** Settings groups the Bandcamp account, new music, appearance, sharing and app links (ADR-0029, ADR-0031). */
 import { openURL } from 'expo-linking';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { useCallback, useState } from 'react';
@@ -140,11 +140,11 @@ export default function Settings() {
     >
       <ScreenHeader settings />
       <AccountSummary profile={profile} />
+      {profile.connected ? <UpdatesGroup /> : null}
       <GroupHead label={s.appearanceHead} />
       <Group>
         <AppearanceControl />
       </Group>
-      {profile.connected ? <UpdatesGroup /> : null}
       {usageGroup}
       <GroupHead label={s.aboutHead} />
       <Group>

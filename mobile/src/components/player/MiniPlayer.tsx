@@ -146,23 +146,13 @@ function Contents({ release, inline = false }: { release: PlayableRelease; inlin
   );
 }
 
-/** Laid out as `Contents` lays out the accessory, so the restore or a first play swaps only what the slots hold. */
 function NothingPlaying({ inline }: { inline: boolean }) {
   const { c } = useTokens();
-  const art = inline ? 26 : 34;
   return (
-    <View
-      accessible
-      accessibilityLabel={copy.player.nothingPlaying}
-      style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 10, paddingRight: 4 }}
-    >
-      <View style={{ width: art, height: art, borderRadius: inline ? 5 : 6, backgroundColor: c.track }} />
-      <Type numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: inline ? 13 : 15, lineHeight: inline ? 17 : 20, color: ON_GLASS?.sub ?? c.sub }}>
+    <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+      <Type numberOfLines={1} style={{ fontSize: inline ? 13 : 15, color: ON_GLASS?.sub ?? c.sub }}>
         {copy.player.nothingPlaying}
       </Type>
-      <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', opacity: 0.4 }}>
-        <Glyph name="play" size={inline ? 18 : 21} colour={ON_GLASS?.ink ?? c.ink} />
-      </View>
     </View>
   );
 }

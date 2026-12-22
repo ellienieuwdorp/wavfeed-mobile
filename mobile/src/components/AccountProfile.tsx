@@ -63,13 +63,13 @@ export function useAccountProfile() {
 
 function Avatar({ profile, large = false }: { profile: Profile; large?: boolean }) {
   const { c } = useTokens();
-  const size = large ? 72 : ios ? 28 : 32;
+  const size = large ? 72 : 36;
   const face = { width: size, height: size, borderRadius: size / 2 };
   const { name, handle, url, colour } = profile;
   return (
     <View aria-hidden style={{ ...face, backgroundColor: c.avatarBg, alignItems: 'center', justifyContent: 'center' }}>
       {url === null ? (
-        <Type scale="fixed" style={{ fontSize: large ? 24 : ios ? 11 : 12, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>
+        <Type scale="fixed" style={{ fontSize: large ? 24 : 14, fontWeight: '600', color: c.avatarInk, textTransform: 'uppercase' }}>
           {fanAvatarInitials({ name, username: handle })}
         </Type>
       ) : (
@@ -88,14 +88,14 @@ export function AccountSummary({ profile }: { profile: Profile }) {
   const { c } = useTokens();
   const navigation = useNavigation<{ navigate: (screen: 'account') => void }>();
   const { name, handle, status, sub, connected, demo } = profile;
-  const strong = !!name && (!connected || name !== handle);
-  const title = strong ? name : status;
-  const lines = [!connected && name !== handle && s.bandcampLabel + handle, strong && status, sub].filter(Boolean);
+  const strong = !!name;
+  const title = connected ? handle : name || status;
+  const lines = connected ? [s.signedIn] : [name !== handle && s.bandcampLabel + handle, strong && status, sub].filter(Boolean);
   const row = {
     title, strong, sub: lines.join('\n') || undefined,
     accessibilityLabel: [s.accountLabel, title, ...lines].join(', '),
     onPress: () => navigation.navigate('account'),
-    leading: <SettingsLeading>{name ? <Avatar profile={profile} /> : <Dot colour={profile.colour} />}</SettingsLeading>,
+    leading: name ? <Avatar profile={profile} /> : <SettingsLeading><Dot colour={profile.colour} /></SettingsLeading>,
     trailing: <Glyph name="chevron" size={ios ? 14 : 22} colour={ios ? c.faint : c.sub} />,
   };
   return (

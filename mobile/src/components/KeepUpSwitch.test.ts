@@ -122,7 +122,7 @@ for (const [when, on, opened] of [['on', true, 1], ['off', false, 0]] as const) 
     const { seen, cell } = await phone('ios', on, { isAllowed: async () => false });
     cell('Cell')?.onPress?.();
     assert.equal(seen.settingsOpened, opened);
-    assert.equal(cell('SwitchCell')?.sub, opened ? copy.settings.refreshOff : copy.settings.keepUpFoot);
+    assert.equal(cell('SwitchCell')?.sub, opened ? copy.settings.refreshOff : undefined);
     cell('SwitchCell')?.onChange?.(!on);
     assert.equal(seen.on, !on);
   });
