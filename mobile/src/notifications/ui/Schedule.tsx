@@ -10,7 +10,7 @@ import { pressedOpacity, ripple, useTokens } from '@/theme/tokens';
 
 import type { Preferences } from '../types';
 import { useCalendar } from './format';
-import { timeValue, weekday, words } from './copy';
+import { timeValue, weekday, weekdayMarks, words } from './copy';
 
 const ios = Platform.OS === 'ios';
 type Schedule = { p: Preferences; change: (patch: Partial<Preferences>) => void };
@@ -53,6 +53,7 @@ export function Roundup({ p, frequency, change }: Schedule & { frequency: 'weekl
   const { c } = useTokens();
   const { first } = useCalendar();
   const daily = frequency === 'daily';
+  const marks = weekdayMarks();
   return (
     <>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -62,13 +63,13 @@ export function Roundup({ p, frequency, change }: Schedule & { frequency: 'weekl
             value={frequency} onChange={(value) => change({ frequency: value })} />
         </View>
       </View>
-      <View style={{ flexDirection: 'row', marginHorizontal: -6 }}>
+      {!daily ? <View style={{ flexDirection: 'row', marginHorizontal: -6 }}>
         {Array.from({ length: 7 }, (_, index) => {
           const day = (first + index) % 7;
-          const chosen = daily || p.weekday === day;
+          const chosen = p.weekday === day;
           return (
             <Pressable key={day} accessibilityRole="button" accessibilityLabel={words.every(weekday(day))}
-              accessibilityState={{ selected: chosen }} onPress={() => change({ frequency: 'weekly', weekday: day })}
+              accessibilityState={{ selected: chosen }} onPress={() => change({ weekday: day })}
               style={({ pressed }) => ({
                 flex: 1, minHeight: ios ? 44 : 48, justifyContent: 'center', alignItems: 'center', opacity: pressedOpacity(pressed),
               })}>
@@ -76,12 +77,12 @@ export function Roundup({ p, frequency, change }: Schedule & { frequency: 'weekl
                 width: '82%', aspectRatio: 1, maxWidth: 38, maxHeight: 38, borderRadius: 40, alignItems: 'center', justifyContent: 'center',
                 backgroundColor: chosen ? c.accentText : c.track,
               }}>
-                <Type scale="head" style={{ fontWeight: '600', fontSize: 16, color: chosen ? c.onAccent : c.ink }}>{weekday(day, 'narrow')}</Type>
+                <Type scale="fixed" numberOfLines={1} style={{ fontWeight: '600', fontSize: 15, color: chosen ? c.onAccent : c.ink }}>{marks[day]}</Type>
               </View>
             </Pressable>
           );
         })}
-      </View>
+      </View> : null}
       <Time label={daily ? words.everyDay : words.every(weekday(p.weekday))} minute={p.minute} choose={(minute) => change({ minute })} />
     </>
   );

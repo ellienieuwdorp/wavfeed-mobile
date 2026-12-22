@@ -20,7 +20,7 @@ import {
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '@/lib/time';
 
 const ios = Platform.OS === 'ios';
-const thisDevice = ios ? 'this iPhone' : 'this phone';
+export const thisDevice = ios ? 'this iPhone' : 'this phone';
 const ThisDevice = ios ? 'This iPhone' : 'This phone';
 const store = ios ? 'TestFlight' : 'Google Play';
 
@@ -301,9 +301,13 @@ export function raised(line: string): string {
 
 // New releases' filter.
 
+function grouped(n: number): string {
+  return new Intl.NumberFormat('en-GB').format(n);
+}
+
 /** "310 releases", "1 release": a count of Releases, in the header and the sheet's title. */
 export function releasesCount(n: number): string {
-  return `${new Intl.NumberFormat('en-GB').format(n)} ${n === 1 ? 'release' : 'releases'}`;
+  return `${grouped(n)} ${n === 1 ? 'release' : 'releases'}`;
 }
 
 /** "a", "a or b", "a, b or c". */
@@ -334,7 +338,7 @@ export const PRIVACY_COUNTS_URL = `${PRIVACY_URL}#counts`;
 /** What a feedback mail carries under the tester's words: the build, the OS and, while sharing is on, the code. */
 export type FeedbackFacts = { readonly version: string; readonly build: string; readonly os: string; readonly code: string | null };
 
-const versionLine = (version: string, build: string) => `Version ${version} (${build})`;
+const versionLine = (version: string, build: string) => build === version || build === '?' ? `Version ${version}` : `Version ${version} (${build})`;
 
 export const copy = {
   views: {
@@ -362,7 +366,7 @@ export const copy = {
     estimatedStart: (floor: number) => `Estimated start ${monthYear(floor, false)}`,
     unreachable: 'No response',
     stalled: 'Update paused',
-    pending: 'More to load',
+    pending: 'Feed incomplete',
     signedOut: 'Signed out',
     pages: (done: number, total: number) => `${done}/${total} pages`,
     checking: (done: number, total: number) => `Checking pages you follow, ${done} of ${total}`,
@@ -473,15 +477,21 @@ export const copy = {
     signIn: 'Sign in to Bandcamp',
     signOut: 'Sign out of Bandcamp',
     custody: `Your Bandcamp sign-in stays on ${thisDevice}.`,
-    signOutDetail: 'Choose whether to keep your history when you sign out. Updates stop until you sign in again.',
+    heldHead: `On ${thisDevice}`,
+    /** A count and the words under it. */
+    heldPages: (n: number) => ({ count: grouped(n), label: n === 1 ? 'Page you follow' : 'Pages you follow' }),
+    heldReleases: (n: number) => ({ count: grouped(n), label: n === 1 ? 'Release' : 'Releases' }),
+    lastChecked: 'Last checked',
+    checkedAgo: (at: number, now: Date) => raised(agoPhrase(at, now)),
+    signOutDetail: 'Updates stop until you sign in again.',
     signOutTitle: 'Sign out of Bandcamp?',
-    signOutBody: `Keep your history on ${thisDevice} after you sign out? Your Bandcamp collection won’t change.`,
-    keepHistory: 'Keep history',
-    deleteHistory: 'Delete history',
+    signOutBody: 'Signing out clears your notification choices, and deleting history also removes your settings. Your Bandcamp collection won’t change.',
+    keepHistory: 'Sign out and keep history',
+    deleteHistory: 'Sign out and delete history',
     actionFailed: {
       signOut: `Couldn’t sign out, so your history is still on ${thisDevice}. Check your connection and try again.`,
-      both: 'You signed out, but wavfeed couldn’t delete your history. Tap Delete local history to try again.',
-      remove: 'Couldn’t delete your history. Tap Delete local history to try again.',
+      both: 'You signed out, but wavfeed couldn’t delete your history. Tap Delete local data to try again.',
+      remove: 'Couldn’t delete your local data. Tap Delete local data to try again.',
     },
     updatesHead: 'New music',
     notificationPreview: 'Preview only in Expo Go.',
@@ -494,13 +504,13 @@ export const copy = {
     openSettings: 'Open the Settings app',
     appearanceHead: 'Appearance',
     appearance: { light: 'Light', dark: 'Dark', follow: 'Follow system theme' },
-    removeAll: 'Delete local history',
-    removeDetail: `Clear your feed on ${thisDevice} and stay signed in to Bandcamp.`,
-    removeAllTitle: 'Delete local history?',
+    removeAll: 'Delete local data',
+    removeDetail: `Removes your feed, reminders and settings from ${thisDevice}. Your Bandcamp collection won’t change.`,
+    removeAllTitle: 'Delete local data?',
     /** The Demo and a signed-out phone have no sign-in to keep. */
     removeAllBody: (signedIn: boolean) =>
-      `This deletes your feed and its history from ${thisDevice}. Your Bandcamp collection won’t change${signedIn ? ', and you stay signed in' : ''}.`,
-    removeAllConfirm: 'Delete',
+      `Your feed, reminders and settings will be removed from ${thisDevice}. ${signedIn ? 'You’ll stay signed in to Bandcamp.' : 'Your Bandcamp collection won’t change.'}`,
+    removeAllConfirm: 'Delete local data',
     cancel: 'Cancel',
     usageHead: 'Usage',
     aboutHead: 'About wavfeed',

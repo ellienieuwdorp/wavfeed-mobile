@@ -25,11 +25,11 @@ const s = copy.settings;
 function topics(p: Preferences) {
   const pages = Object.keys(p.pages).length;
   return s.notificationTopics([
-    p.frequency === 'daily' ? words.dailyRoundup : p.frequency === 'weekly' ? words.roundup : null,
-    p.friday ? words.friday : null,
-    p.wishlist !== 'off' || Object.values(p.watches).some(Boolean) ? words.wishlist : null,
+    p.frequency !== 'off' ? words.roundup : null,
     pages ? words.releaseAlerts : null,
     pages ? words.pageCount(pages) : null,
+    p.wishlist !== 'off' || Object.values(p.watches).some(Boolean) ? words.wishlist : null,
+    p.friday ? words.friday : null,
   ]);
 }
 
@@ -44,7 +44,7 @@ export function UpdatesGroup() {
   const foot = loaded && permission === 'granted' ? backgroundDetail(preferences, background) : undefined;
   const onPress = () => {
     if (gather.identity) void finishInvitation(db, gather.identity.fanId).catch(() => undefined);
-    router.push('/notifications');
+    router.push('/settings/notifications');
   };
   const recover = () => void notificationSettings(permission === 'channel').catch(() => undefined);
   // Move the status into the wrapping caption when the trailing label would crowd the title.

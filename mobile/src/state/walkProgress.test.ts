@@ -122,3 +122,18 @@ test('finding the start advances on empty answers, then the repair shows its dat
   assert.equal(stage(walk({ floor: null }))?.compact, 'Sep 2026');
   assert.ok(loaded.fraction && loaded.fraction > 0.2 && loaded.fraction < 0.8);
 });
+
+test('history is loading before its first page only while a gather runs, and at rest the feed is incomplete', () => {
+  const at = (running: boolean, first: WalkState | null, patch: Partial<typeof EMPTY_GATHER_STATE> = {}) =>
+    gatherStatus({ ...EMPTY_GATHER_STATE, identity: { fanId: 1, username: null }, stopped: false, phase: running ? 'walking' : 'idle', ...patch }, running, first, null, new Date());
+  const fresh = walk({ pagesDone: 0, probed: false, floor: null, samples: [] });
+  const repair = { initialWalkDone: true, repair: fresh };
+  for (const status of [at(true, null), at(true, fresh), at(true, null, repair)]) assert.equal(status?.label, 'Loading history');
+  for (const status of [at(false, null), at(false, fresh), at(false, null, repair)]) {
+    assert.deepEqual([status?.label, status?.kind, status?.fraction], ['Feed incomplete', 'pending', null]);
+  }
+  assert.equal(at(false, fresh, { lastError: 'bandcamp_error' })?.label, 'Update paused');
+  assert.equal(at(false, fresh, { pausedReason: 'logged_out' })?.label, 'Signed out');
+  assert.equal(at(true, walk({ pagesDone: 1, probed: false, floor: null }))?.label, 'Finding start 1/8');
+  assert.equal(at(false, walk({}))?.compact, 'Sep 2026');
+});

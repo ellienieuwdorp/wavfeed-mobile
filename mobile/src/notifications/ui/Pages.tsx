@@ -3,7 +3,7 @@ import { Image } from 'expo-image';
 import { type ComponentRef, useRef, useState } from 'react';
 import { ActivityIndicator, type FlatList, Platform, Pressable, TextInput, View } from 'react-native';
 
-import { useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller';
+import { useKeyboardHandler } from 'react-native-keyboard-controller';
 import Animated, { useAnimatedScrollHandler, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { discoveryCopy } from '@/components/discovery/copy';
@@ -60,9 +60,13 @@ function Mark({ selected, open }: { selected: boolean; open: boolean }) {
   );
 }
 
-export function Pages({ list, bottom, pages, setPage }: {
+/**
+ * `top`: the height of a transparent navigation bar over the list. `bottom`: what the search field clears at rest.
+ * `reach`: this view's height if it ran to the window's edge, or null where it does.
+ */
+export function Pages({ list, top: bar, bottom, reach, pages, setPage }: {
   list: ReturnType<typeof usePageList>;
-  bottom: number; pages: NotificationState['preferences']['pages']; setPage: NotificationState['setPage'];
+  top: number; bottom: number; reach: number | null; pages: NotificationState['preferences']['pages']; setPage: NotificationState['setPage'];
 }) {
   const { c, dark } = useTokens();
   const bg = dark ? c.bg : c.raised;
@@ -72,11 +76,9 @@ export function Pages({ list, bottom, pages, setPage }: {
   const incomplete = !complete(app.gather.followsStatus);
   const results = useRef<FlatList<Parameters<typeof pageDetail>[0]>>(null);
   const viewport = useRef<ComponentRef<typeof View>>(null);
-  // The keyboard height is negative and already covers the home indicator.
-  const { height } = useReanimatedKeyboardAnimation();
-  const clearance = useAnimatedStyle(() => ({ paddingBottom: Math.max(10, bottom, 6 - height.get()) }));
   // A list can overflow before its first scroll and shrink to a single match while stationary.
-  const offset = useSharedValue(0);
+  // Under a transparent bar the list rests at a negative offset.
+  const offset = useSharedValue(-bar);
   const content = useSharedValue(0);
   const visible = useSharedValue(0);
   const scroll = useAnimatedScrollHandler((event) => {
@@ -86,10 +88,25 @@ export function Pages({ list, bottom, pages, setPage }: {
   const end = useAnimatedStyle(() => ({ opacity: Math.min(1, Math.max(0, (content.get() - visible.get() - offset.get()) / 6)) }));
   function show(edge: number, animated: boolean) {
     viewport.current?.measureInWindow((_, y, __, h) => {
-      const by = edge + 30 - y - h;
+      const by = edge - y - h;
       if (by > 0) results.current?.scrollToOffset({ offset: offset.get() + by, animated });
     });
   }
+  // The keyboard's height starts at the window's edge. Android's tab bar holds this view short of it.
+  const [height, setHeight] = useState(0);
+  const short = reach !== null && height ? Math.max(0, reach - height) : 0;
+  const opened = useSharedValue(0);
+  const progress = useSharedValue(0);
+  useKeyboardHandler({
+    onStart: (e) => { 'worklet'; if (e.height > 0) opened.set(e.height); },
+    onMove: (e) => { 'worklet'; progress.set(e.progress); },
+    onInteractive: (e) => { 'worklet'; progress.set(e.progress); },
+    onEnd: (e) => { 'worklet'; progress.set(e.progress); },
+  }, []);
+  // The field travels from its resting clearance to 6 points above the keyboard, arriving with it.
+  const clearance = useAnimatedStyle(() => ({
+    paddingBottom: bottom + progress.get() * Math.max(0, opened.get() - short + 6 - bottom),
+  }));
   const canRetry = !busy && app.gather.lastError !== 'other_fan';
   const retry = () => {
     if (rows === false) retryQuery();
@@ -112,18 +129,21 @@ export function Pages({ list, bottom, pages, setPage }: {
     void setPage(id, mode).then(() => setOpen((current) => current === id ? null : current), () => setFailed(id));
   };
   return (
-    <Animated.View style={[{ flex: 1 }, clearance]}>
+    <Animated.View style={[{ flex: 1 }, clearance]} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
       <View ref={viewport} style={{ flex: 1 }}>
         <Animated.FlatList
           onScroll={scroll} scrollEventThrottle={16}
           onContentSizeChange={(_, h) => content.set(h)} onLayout={(e) => visible.set(e.nativeEvent.layout.height)}
-          ref={results} style={{ flex: 1 }} initialNumToRender={count} windowSize={3}
+          ref={results} style={{ flex: 1 }} contentInsetAdjustmentBehavior={bar ? 'automatic' : 'never'}
+          // iOS otherwise clamps a scroll to the resting offset at 0, with the first row under the bar.
+          scrollToOverflowEnabled
+          initialNumToRender={count} windowSize={3}
           onScrollBeginDrag={holdOrder} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
           contentContainerStyle={{ paddingTop: 10, paddingBottom: 6, gap: 4 }}
           data={matches} keyExtractor={(item) => item.id}
           ListEmptyComponent={rows === null ? <ActivityIndicator /> : rows && rows.length ? <GroupFoot text={words.noResults} /> : (
             <>
-              <GroupFoot text={rows === false ? words.failedPages : busy ? discoveryCopy.checking : words.empty} />
+              <GroupFoot text={rows === false ? words.failedPages : busy ? discoveryCopy.checking : words.emptyPages} />
               {canRetry ? (
                 <View style={{ padding: 16 }}>
                   <WideButton kind="tonal" label={rows === false ? discoveryCopy.retry : discoveryCopy.recheck} onPress={retry} />
@@ -131,15 +151,17 @@ export function Pages({ list, bottom, pages, setPage }: {
               ) : null}
             </>
           )}
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             const { id, name, imageId } = item;
             const { key: value, label: mode } = modes.find(({ key }) => key === pages[id]) ?? modes[2];
             const detail = pageDetail(item, value === 'off' ? undefined : mode);
+            // The last row has only the list's own padding below it, and an unclamped scroll would rest past the end.
+            const below = index === matches.length - 1 ? 6 : 30;
             return (
               <Group>
                 <Row leading={<PageImage name={name} imageId={imageId} finish={ready ? undefined : () => finish(id)} />} title={name} detail={detail} onPress={() => { holdOrder(); setOpen(open === id ? null : id); }}
                   trailing={<Mark open={open === id} selected={value !== 'off'} />} />
-                <Reveal on={open === id} show={show} lazy>
+                <Reveal on={open === id} show={(edge, animated) => show(edge + below, animated)} lazy>
                   <Options title={name} items={modes} value={value} choose={(mode) => change(id, mode)} />
                 </Reveal>
                 {failed === id ? <Type accessibilityRole="alert" style={{ padding: 16, color: c.danger }}>{words.failed}</Type> : null}
@@ -147,7 +169,8 @@ export function Pages({ list, bottom, pages, setPage }: {
             );
           }}
         />
-        {(['top', 'bottom'] as const).map((edge) => (
+        {/* A transparent bar brings the system's own fade. */}
+        {(bar ? ['bottom'] as const : ['top', 'bottom'] as const).map((edge) => (
           <Animated.View key={edge} pointerEvents="none" style={[{
             position: 'absolute', [edge]: -1, left: 0, right: 0, height: 34,
             backgroundImage: `linear-gradient(to ${edge}, ${bg}00, ${bg}66 35%, ${bg}eb 75%, ${bg} 88%, ${bg})`,
@@ -164,7 +187,7 @@ export function Pages({ list, bottom, pages, setPage }: {
             returnKeyType="search" value={query} onFocus={holdOrder}
             onChangeText={(text) => {
               setQuery(text);
-              results.current?.scrollToOffset({ offset: 0, animated: false });
+              results.current?.scrollToOffset({ offset: -bar, animated: false });
             }}
           />
           {rows && rows.length > 0 && incomplete && canRetry ? (

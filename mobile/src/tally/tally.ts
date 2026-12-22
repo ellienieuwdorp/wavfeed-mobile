@@ -54,6 +54,8 @@ const SCREEN_PATHS: Readonly<Record<string, Screen>> = {
   '/releases/upcoming': 'releases_upcoming',
   '/settings': 'settings',
   '/settings/account': 'settings',
+  '/settings/notifications': 'settings',
+  '/settings/notifications/pages': 'settings',
   '/player': 'player',
   '/connect': 'connect',
   // The first screen is Connect's first door, so both count as one screen.

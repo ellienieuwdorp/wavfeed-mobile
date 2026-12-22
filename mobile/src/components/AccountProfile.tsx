@@ -36,6 +36,9 @@ function useProfile() {
   const details = stored?.fanId === fan?.fanId ? stored : null;
   const handle = fan ? fan.username || details?.username || details?.name || String(fan.fanId) : '';
   const name = details?.name || handle;
+  const checked = gather.lastSuccessAt === null ? null : s.checkedAgo(gather.lastSuccessAt, now);
+  // The Demo's numbers would describe sample data, and a phone that never read a feed holds none.
+  const held = connected || (!demo && checked !== null);
   const last = gather.lastSuccessAt === null ? '' : raised(s.lastUpdated(gather.lastSuccessAt, now));
   const states = {
     connected: { colour: c.online, status: s.signedInAs(handle), sub: '' },
@@ -43,7 +46,7 @@ function useProfile() {
     notConnected: { colour: c.faint, status: s.notConnected, sub: last || raised(s.notGathering) },
     demo: { colour: c.faint, status: copy.demo.status, sub: copy.demo.statusSub },
   };
-  return { ...states[standing], connected, demo, name, handle, url: details?.avatarUrl ?? null };
+  return { ...states[standing], connected, demo, held, checked, name, handle, url: details?.avatarUrl ?? null };
 }
 
 type Profile = ReturnType<typeof useProfile>;
@@ -113,7 +116,7 @@ export function AccountSummary({ profile }: { profile: Profile }) {
 
 export function AccountHeading({ profile }: { profile: Profile }) {
   const { c } = useTokens();
-  const { name, handle, colour, status, sub, connected, demo } = profile;
+  const { name, handle, colour, status, sub, connected, demo, held } = profile;
   const caption = { ...TILE_SUB, color: c.sub, textAlign: 'center' } as const;
   return (
     <View style={{ alignItems: 'center', paddingHorizontal: 32, gap: 4 }}>
@@ -124,7 +127,7 @@ export function AccountHeading({ profile }: { profile: Profile }) {
         <Dot colour={colour} />
         <Type style={{ flexShrink: 1, fontSize: ios ? 15 : 16, color: c.sub, textAlign: 'center' }}>{connected && name === handle ? s.signedIn : status}</Type>
       </View>
-      {sub ? <Type style={caption}>{sub}</Type> : null}
+      {sub && !held ? <Type style={caption}>{sub}</Type> : null}
       {connected || demo ? <Type style={{ ...caption, marginTop: 12 }}>{demo ? copy.demo.foot : s.custody}</Type> : null}
     </View>
   );

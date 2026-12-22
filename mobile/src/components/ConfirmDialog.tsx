@@ -1,5 +1,5 @@
-/** Android's Material alert dialog through @expo/ui. Back and outside taps always cancel. */
-import { AlertDialog, Host, Text, TextButton } from '@expo/ui/jetpack-compose';
+/** Android's Material alert dialog through @expo/ui. Back and outside taps always cancel. Several choices stack with Cancel last. */
+import { AlertDialog, Column, Host, Text, TextButton } from '@expo/ui/jetpack-compose';
 import { useRef } from 'react';
 
 import { useTokens } from '@/theme/tokens';
@@ -18,9 +18,12 @@ export function ChoiceDialog({ title, body, cancel, onCancel, choices }: Dialog)
   };
   const button = ({ text, onPress, style }: Choice) => (
     <TextButton key={text} onClick={() => answer(onPress)} colors={{ contentColor: style === 'destructive' ? c.danger : c.accentText }}>
-      <Text style={{ typography: 'labelLarge' }}>{text}</Text>
+      <Text style={{ typography: 'labelLarge', textAlign: 'end' }}>{text}</Text>
     </TextButton>
   );
+  const dismiss = button({ text: cancel, onPress: onCancel });
+  // Material wraps long actions one by one and would put Cancel first.
+  const stacked = choices.length > 1;
   return (
     <Host matchContents colorScheme={dark ? 'dark' : 'light'} seedColor={c.accent} style={{ position: 'absolute' }}>
       <AlertDialog colors={{ containerColor: c.surface, titleContentColor: c.ink, textContentColor: c.sub }} tonalElevation={0} onDismissRequest={() => answer(onCancel)}>
@@ -30,8 +33,10 @@ export function ChoiceDialog({ title, body, cancel, onCancel, choices }: Dialog)
         <AlertDialog.Text>
           <Text style={{ typography: 'bodyMedium' }}>{body}</Text>
         </AlertDialog.Text>
-        <AlertDialog.DismissButton>{button({ text: cancel, onPress: onCancel })}</AlertDialog.DismissButton>
-        <AlertDialog.ConfirmButton>{choices.map(button)}</AlertDialog.ConfirmButton>
+        {stacked ? null : <AlertDialog.DismissButton>{dismiss}</AlertDialog.DismissButton>}
+        <AlertDialog.ConfirmButton>
+          {stacked ? <Column horizontalAlignment="end">{choices.map(button)}{dismiss}</Column> : choices.map(button)}
+        </AlertDialog.ConfirmButton>
       </AlertDialog>
     </Host>
   );

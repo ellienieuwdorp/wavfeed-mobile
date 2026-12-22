@@ -16,9 +16,10 @@ export function portrait(imageId: number | null) {
   return url && sizedImageUrl(url, PixelRatio.getPixelSizeForLayoutSize(PORTRAIT));
 }
 
-export function usePageList(selected: NotificationState['preferences']['pages'], open: boolean) {
+/** `wanted` keeps the query off the launch path, where the Settings stack mounts with the other tabs. */
+export function usePageList(selected: NotificationState['preferences']['pages'], open: boolean, wanted: boolean) {
   const [attempt, setAttempt] = useState(0);
-  const rows = useLiveQuery((db) => followedPages(db).catch(() => false as const), attempt);
+  const rows = useLiveQuery(async (db) => wanted ? followedPages(db).catch(() => false as const) : null, `${wanted}:${attempt}`);
   const { height } = useWindowDimensions();
   const count = Math.min(16, Math.ceil(height / 64));
   const warmed = useRef(new Set<string>());

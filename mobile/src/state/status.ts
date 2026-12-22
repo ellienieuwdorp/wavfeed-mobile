@@ -25,6 +25,8 @@ function history(walk: WalkState, count: number): GatherStatus {
   const lower = walk.probeLower ?? DEPTH_PROBE_LOWER;
   if (!walk.probed) {
     const checked = walk.probeChecks ?? walk.probeOldest.length;
+    // The search for the start waits for the newest page.
+    if (walk.pagesDone === 0 && checked === 0) return progress(s.history, 0.1);
     return progress(s.finding(Math.min(checked + 1, DEPTH_PROBE_MAX), DEPTH_PROBE_MAX), 0.1 + 0.1 * checked / DEPTH_PROBE_MAX);
   }
   const { reachedAt, fraction } = walkProgress(walk, count);
@@ -59,14 +61,15 @@ export function gatherStatus(
     if (unreached(gather) || gather.lastError === 'bandcamp_unreachable') return still(s.unreachable, copy.notice.unreachable);
     if (gather.stopped || gather.lastError !== null) return still(s.stalled, s.stopped);
   }
-  if (!gather.initialWalkDone && walk) return history(walk, gather.storiesSoFar);
+  // Between turns a walk keeps its place. One with no page yet has none, and at rest it isn't loading.
+  if (!gather.initialWalkDone && walk && (running || walk.pagesDone > 0)) return history(walk, gather.storiesSoFar);
   if (running) {
     const repair = gather.repair;
     if (repair && repair.pagesDone > 0) return history(repair, repair.recovered ?? 0);
     if (!gather.initialWalkDone || repair) {
       if (gather.phase === 'lists') return progress(s.lists, 0.06);
       if (gather.phase === 'sweeping') return progress(s.catalog, 0.08);
-      if (gather.phase === 'walking') return progress(s.feed, 0.09);
+      if (gather.phase === 'walking') return progress(s.history, 0.09);
       return progress(s.account, 0.03);
     }
     if (coverage && coverage.remaining > 0) {
