@@ -40,7 +40,9 @@ import { historyDelay } from '../lib/historyIdle';
 import { reportCode } from '../tally/errors';
 import { foldFeedTrackRead, foldPageTrackRead, foldTrackPage } from './drops';
 import { BUSY_TIMEOUT_MS, type FoldConnection, withFoldLock } from './foldLock';
-import { announcementSet, catalogDiscovery, conflictingCatalogAlbums, evidenceSet, pageMatches, publication } from './projectionEvidence';
+import {
+  announcementSet, catalogDiscovery, conflictingCatalogAlbums, evidenceSet, onReleaseDays, pageMatches, publication, published, type Discovery,
+} from './projectionEvidence';
 import { countForProjection, listRawForProjection, toRawDocument, type RawDocument } from './rawDocuments';
 import { completeSnapshot, invalidateSnapshot } from './snapshots';
 
@@ -53,12 +55,14 @@ export const REPLAY_STRETCH_MS = 1000;
 
 /**
  * Bumped with every parser fix so an older store replays every Raw Document (ADR-0004).
- * Version 13 restores Page names and images from the follow list (ADR-0031).
+ * Version 14 dates a direct release by the read that confirmed it and keeps when its sale began (ADR-0031).
  */
-export const PROJECTION_VERSION = 13;
+export const PROJECTION_VERSION = 14;
 export const PROJECTION_VERSION_KEY = 'projectionVersion';
 /** Set in the transaction that empties the derived tables, cleared in the one that writes the version (ARCH-1). */
 export const PROJECTION_REBUILDING_KEY = 'projectionRebuildingTo';
+/** Observations already on the phone at the start of replay cannot create new alerts (ADR-0031). */
+export const REPLAY_THROUGH_KEY = 'replayThrough';
 
 /** How far a replay has come: documents folded and documents held. */
 export type ReplayProgress = (done: number, total: number) => void;
@@ -226,8 +230,8 @@ const RELEASE_INSERT = `insert into releases (
     release_date_read_at, label, label_id, artist_credit, price, currency, featured_track_id, featured_track_title,
     featured_track_duration, num_streamable_tracks, also_collected_count, is_preorder, tags, first_seen_at, last_seen_at,
     observed_preorder, preorder_observed_at, announced_at, released_at,
-    preorder_observation_id, announced_observation_id, released_observation_id, first_catalog_observation_id
-  ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    preorder_observation_id, announced_observation_id, released_observation_id, first_catalog_observation_id, on_sale_at
+  ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   on conflict (item_type, item_id) do update set`;
 
 const RELEASE_CATALOG_SET = `title = excluded.title, band_id = excluded.band_id,
@@ -267,14 +271,14 @@ function releaseUpsertDateSource(release: ReleaseUpsert, source: Source): Releas
 
 /** A source silent on `is_preorder` inserts the column default and never unlearns a stated `true` on update. */
 async function upsertRelease(
-  run: Run, release: ReleaseUpsert, doc: RawDocument, source: Source, announced: string | null, catalogBandId?: number,
+  run: Run, release: ReleaseUpsert, doc: RawDocument, source: Source, { announced, onSale }: Discovery, catalogBandId?: number,
 ): Promise<void> {
   const { fetchedAt: seenAt, observationId } = doc;
   const set = source === 'catalog' ? RELEASE_CATALOG_SET + RELEASE_SHARED_SET : `
     url = ${keepAddress('releases.url', 'excluded.url')}, ${RELEASE_SHARED_SET}`;
   const freshAnnouncement = announced?.slice(0, 10) === seenAt.slice(0, 10);
   const observed = source === 'catalog' ? release.isPreorder : release.isPreorder && freshAnnouncement ? true : null;
-  const released = observed === false && iso(release.releaseDate)?.slice(0, 10) === seenAt.slice(0, 10) ? announced : null;
+  const released = observed === false && onSale !== null && onReleaseDays(release.releaseDate, seenAt) ? seenAt : null;
   const dateSource = releaseUpsertDateSource(release, source);
   const values: SQLiteBindValue[] = [
     release.itemType,
@@ -310,6 +314,7 @@ async function upsertRelease(
     announced === null ? null : observationId,
     released === null ? null : observationId,
     catalogBandId === release.bandId ? observationId : null,
+    onSale,
     flag(release.isPreorder),
   ];
   await run(`${RELEASE_INSERT} ${set}`, values);
@@ -344,6 +349,7 @@ async function enrichReleaseFromPage(
 ): Promise<boolean> {
   const { fetchedAt: seenAt, observationId } = doc;
   const dated = input.releaseDate !== null;
+  const { announced, onSale } = published(publication(input.publishedAt ?? null, seenAt));
   const outcome = await run(
     `update releases set
        ${releaseDateSet('incoming', 'releases')},
@@ -357,7 +363,7 @@ async function enrichReleaseFromPage(
        artist_credit_page_read_at = case when ${PAGE_CREDIT_TAKES} then incoming.seen_at else releases.artist_credit_page_read_at end,
        last_seen_at = max(releases.last_seen_at, incoming.seen_at)
      from (select ? as release_date, ? as release_date_source, ? as release_date_read_at, ? as num_streamable_tracks,
-                  ? as num_tracks, ? as observed_preorder, ? as preorder_observed_at, ? as announced_at,
+                  ? as num_tracks, ? as observed_preorder, ? as preorder_observed_at, ? as announced_at, ? as on_sale_at,
                   ? as preorder_observation_id, ? as announced_observation_id,
                   ? as artist_credit, ? as seen_at, ? as url) as incoming
      where releases.item_type = ? and releases.item_id = ?`,
@@ -369,7 +375,8 @@ async function enrichReleaseFromPage(
       input.numTracks,
       flag(input.isPreorder),
       input.isPreorder === null ? null : seenAt,
-      publication(input.publishedAt ?? null, seenAt),
+      announced,
+      onSale,
       observationId,
       observationId,
       input.artistCredit,
@@ -437,7 +444,7 @@ async function projectFeedUpdates({ db, run }: Folding, doc: RawDocument): Promi
   const announcements = new Map(parsed.stories.filter((story) => story.storyType === 'new_release')
     .map((story) => [`${story.itemType}:${story.itemId}`, publication(story.storyDate, doc.fetchedAt)]));
   for (const release of parsed.releases) {
-    await upsertRelease(run, release, doc, 'per-user', announcements.get(`${release.itemType}:${release.itemId}`) ?? null);
+    await upsertRelease(run, release, doc, 'per-user', published(announcements.get(`${release.itemType}:${release.itemId}`) ?? null));
   }
   for (const fan of parsed.fans) await upsertFan(run, fan, doc.fetchedAt);
   for (const story of parsed.stories) await upsertStory(run, story, doc.id);
@@ -606,7 +613,7 @@ async function projectBandDetails({ db, run }: Folding, doc: RawDocument): Promi
         },
         doc,
         'catalog',
-        release.bandId === parsed.bandId ? catalogDiscovery(release, baseline?.catalog_read_at ?? null, seenAt) : null,
+        release.bandId === parsed.bandId ? catalogDiscovery(release, baseline?.catalog_read_at ?? null, seenAt) : published(null),
         parsed.bandId,
       );
       upserted += 1;
@@ -915,6 +922,12 @@ export async function rebuild(db: SQLiteDatabase, onProgress?: ReplayProgress): 
   await withFoldLock(
     db,
     async (txn) => {
+      // Capture the boundary before clearing the Projection. A resumed replay keeps the same boundary.
+      await txn.runAsync(
+        `insert or replace into kv (key, value)
+         select ?, cast(coalesce(max(id), 0) as text) from raw_document_observations`,
+        [REPLAY_THROUGH_KEY],
+      );
       await txn.execAsync(`
         delete from stories;
         delete from drops;

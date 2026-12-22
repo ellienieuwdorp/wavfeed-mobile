@@ -30,7 +30,7 @@ import {
   preorderTralbumBlob,
   releasePagePayload,
 } from '../../test/fixtures';
-import { openTestStore, storeFile, testDb } from '../../test/nodeDb';
+import { storeFile, testDb } from '../../test/nodeDb';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, RELEASE_PAGE_ENDPOINT, WISHLIST_ITEMS_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
 import { readFacts } from '../notifications/facts';
 import type { ErrorReport } from '../tally/errorReport';
@@ -44,6 +44,7 @@ import { countForProjection, insertRawDocument, listForProjection, type RawDocum
 
 /** Undoes the migrations after `version`, so a test starts from the store a device held then. */
 async function heldAt(db: SQLiteDatabase, version: number): Promise<void> {
+  if (version < 15) await db.execAsync('alter table releases drop column on_sale_at;');
   if (version < 14) await db.execAsync('alter table releases drop column first_catalog_observation_id;');
   if (version < 13) await db.execAsync(`
     drop index releases_announced;
@@ -101,6 +102,12 @@ async function bookAtVersion6(db: SQLiteDatabase, key: ReleaseKey, outcome: 'dat
   );
 }
 
+/** One gather's read, folded as it lands. */
+async function gathered(db: SQLiteDatabase, endpoint: string, payload: unknown, fetchedAt: string): Promise<void> {
+  await insertRawDocument(db, { endpoint, payload, fetchedAt });
+  await fold(db);
+}
+
 const CRUMB = '|collect_item_cb|1727531042|q8Zc+Lm/2vXe0sPd9RkYbQ==';
 const FETCHED_AT = '2026-09-28T14:00:00.000Z';
 
@@ -122,20 +129,20 @@ test('migration 3 deletes the feed pokes stored as HTML and leaves no crumb in t
   assert.ok(!readFileSync(file).includes(CRUMB));
 });
 
-test('migration 4 adds the Tally outbox to a store at version 3, whose rows are a Tally or an Error Report', async () => {
-  const { db } = await openTestStore();
+test('migration 4 adds the Tally outbox to a store at version 3, whose rows are a Tally or an Error Report', async (t) => {
+  const db = await testDb(t);
   await heldAt(db, 3);
   await insertLegacyRaw(db, { endpoint: 'fan_dash_feed_updates', payload: feedPayload({ entries: [] }), fetchedAt: FETCHED_AT });
 
-  assert.equal(await migrate(db), 14);
+  assert.equal(await migrate(db), 15);
 
   await db.runAsync("insert into tally_outbox (kind, body, created_at) values ('tally', '[]', 1)");
   await assert.rejects(db.runAsync("insert into tally_outbox (kind, body, created_at) values ('note', '[]', 1)"), /CHECK/);
   assert.equal((await db.getFirstAsync<{ n: number }>('select count(*) as n from raw_documents'))?.n, 1);
 });
 
-test('migration 5 and the replay it comes with put a pre-order the feed dated back on the Upcoming shelf', async () => {
-  const { db, close } = await openTestStore();
+test('migration 5 and the replay it comes with put a pre-order the feed dated back on the Upcoming shelf', async (t) => {
+  const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 8, 29, 12, 0, 0));
   const other = PREORDER_ITEM_ID + 1;
   const otherUrl = 'https://nightgraft.bandcamp.com/album/lantern-weeks';
@@ -184,18 +191,16 @@ test('migration 5 and the replay it comes with put a pre-order the feed dated ba
   // The next gather reads the other page, as it reads any undated Release's.
   const otherPage = preorderTralbumBlob({ id: other, current: { id: other, type: 'album', release_date: '20 Oct 2026 00:00:00 GMT' } });
   const otherRead = releasePagePayload({ itemId: other, itemUrl: otherUrl, tralbum: otherPage });
-  await insertRawDocument(db, { endpoint: RELEASE_PAGE_ENDPOINT, payload: otherRead, fetchedAt: '2026-09-29T12:00:00.000Z' });
-  await fold(db);
+  await gathered(db, RELEASE_PAGE_ENDPOINT, otherRead, '2026-09-29T12:00:00.000Z');
   assert.deepEqual(await shelf(), [
     [PREORDER_ITEM_ID, '2026-10-13T00:00:00.000Z', 4],
     [other, '2026-10-20T00:00:00.000Z', 4],
   ]);
   assert.deepEqual(await inWeeks(), []);
-  close();
 });
 
-test("migration 7 makes an Upcoming page and a Drop's Track page read as a phone due once more", async () => {
-  const { db, close } = await openTestStore();
+test("migration 7 makes an Upcoming page and a Drop's Track page read as a phone due once more", async (t) => {
+  const db = await testDb(t);
   const album: ReleaseKey = { itemType: 'a', itemId: PREORDER_ITEM_ID };
   const track: ReleaseKey = { itemType: 't', itemId: preorderTrackId(3) };
   const albumRead = (tralbum: unknown): unknown => releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum });
@@ -203,11 +208,9 @@ test("migration 7 makes an Upcoming page and a Drop's Track page read as a phone
     releasePagePayload({ itemType: 't', itemId: track.itemId, itemUrl: 'https://nightgraft.bandcamp.com/track/wing-dust', tralbum });
   let migrated = false;
   const read = async (payload: unknown, fetchedAt: string, key: ReleaseKey, outcome: 'dated' | 'undated') => {
-    const doc: RawDocumentInput = { endpoint: RELEASE_PAGE_ENDPOINT, payload, fetchedAt };
-    await insertRawDocument(db, doc);
+    await gathered(db, RELEASE_PAGE_ENDPOINT, payload, fetchedAt);
     const at = new Date(Date.parse(fetchedAt) + 1000);
     await (migrated ? markReleasePageAttempt(db, key, outcome, at) : bookAtVersion6(db, key, outcome, at));
-    await fold(db);
   };
   // A Track page as a phone is served it: `current` has no `mod_date`.
   const { mod_date: _dropped, ...phoneCurrent } = preorderTrackPageBlob(3, '').current as Record<string, unknown>;
@@ -215,12 +218,7 @@ test("migration 7 makes an Upcoming page and a Drop's Track page read as a phone
 
   // The store as the phone held it at migration 6: the pre-order announced with one Track out, then read on 5 October
   // with a second out, a Drop dated by that read, and the Track page that could not date it.
-  await insertRawDocument(db, {
-    endpoint: FEED_UPDATES_ENDPOINT,
-    payload: feedPayload({ entries: [preorderNrEntry()] }),
-    fetchedAt: '2026-09-29T10:00:00.000Z',
-  });
-  await fold(db);
+  await gathered(db, FEED_UPDATES_ENDPOINT, feedPayload({ entries: [preorderNrEntry()] }), '2026-09-29T10:00:00.000Z');
   await read(albumRead(phonePreorderTralbumBlob([2])), '2026-09-29T10:05:00.000Z', album, 'dated');
   await read(albumRead(phonePreorderTralbumBlob([2, 3])), '2026-10-05T09:10:00.000Z', album, 'dated');
   await read(trackRead(phoneTrackPage), '2026-10-05T09:11:00.000Z', track, 'undated');
@@ -242,29 +240,22 @@ test("migration 7 makes an Upcoming page and a Drop's Track page read as a phone
   assert.deepEqual(await days(), ['2026-10-03', '2026-09-29']);
   assert.deepEqual(await due('2026-10-05T10:03:00.000Z'), { upcoming: [], owed: [] });
   assert.deepEqual(await due('2026-10-06T10:02:01.000Z'), { upcoming: [PREORDER_ITEM_ID], owed: [] }, 'then a day old, as any');
-  close();
 });
 
-test('migration 7 on a store whose clock ran ahead makes a page due once, not until the clock catches up', async () => {
-  const { db, close } = await openTestStore();
+test('migration 7 on a store whose clock ran ahead makes a page due once, not until the clock catches up', async (t) => {
+  const db = await testDb(t);
   const album: ReleaseKey = { itemType: 'a', itemId: PREORDER_ITEM_ID };
   let migrated = false;
   const read = async (tralbum: unknown, fetchedAt: string) => {
     const payload = releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum });
-    await insertRawDocument(db, { endpoint: RELEASE_PAGE_ENDPOINT, payload, fetchedAt });
+    await gathered(db, RELEASE_PAGE_ENDPOINT, payload, fetchedAt);
     const at = new Date(Date.parse(fetchedAt) + 1000);
     await (migrated ? markReleasePageAttempt(db, album, 'dated', at) : bookAtVersion6(db, album, 'dated', at));
-    await fold(db);
   };
   const due = async (iso: string) => (await readUpcomingDue(db, 10, new Date(iso))).map((r) => r.itemId);
 
   // The phone read the page as a phone on 1 October with its clock a week fast, then the clock was put right.
-  await insertRawDocument(db, {
-    endpoint: FEED_UPDATES_ENDPOINT,
-    payload: feedPayload({ entries: [preorderNrEntry()] }),
-    fetchedAt: '2026-09-29T10:00:00.000Z',
-  });
-  await fold(db);
+  await gathered(db, FEED_UPDATES_ENDPOINT, feedPayload({ entries: [preorderNrEntry()] }), '2026-09-29T10:00:00.000Z');
   await read(phonePreorderTralbumBlob([2]), '2026-10-08T10:05:00.000Z');
 
   await heldAt(db, 6);
@@ -274,24 +265,16 @@ test('migration 7 on a store whose clock ran ahead makes a page due once, not un
   await read(preorderTralbumBlob({}, [2]), '2026-10-01T10:01:00.000Z');
   assert.deepEqual(await due('2026-10-01T10:03:00.000Z'), []);
   assert.deepEqual(await due('2026-10-04T10:03:00.000Z'), []);
-  close();
 });
 
-test('migration 9 and the replay it comes with put the album of a Track bought alone on the shelf in its place', async () => {
-  const { db, close } = await openTestStore();
+test('migration 9 and the replay it comes with put the album of a Track bought alone on the shelf in its place', async (t) => {
+  const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 9, 3, 12));
   const track = preorderTrackId(2);
-  await insertRawDocument(db, {
-    endpoint: FEED_UPDATES_ENDPOINT,
-    payload: feedPayload({ entries: [preorderTrackPurchase(2)] }),
-    fetchedAt: '2026-10-02T21:09:00.000Z',
-  });
-  await insertRawDocument(db, {
-    endpoint: RELEASE_PAGE_ENDPOINT,
-    payload: releasePagePayload({ itemType: 't', itemId: track, itemUrl: 'https://nightgraft.bandcamp.com/track/lamp-glass', tralbum: preorderTrackPageBlob(2, '29 Sep 2026 09:12:40 GMT') }),
-    fetchedAt: '2026-10-02T23:21:00.000Z',
-  });
-  await fold(db);
+  await gathered(db, FEED_UPDATES_ENDPOINT, feedPayload({ entries: [preorderTrackPurchase(2)] }), '2026-10-02T21:09:00.000Z');
+  const tralbum = preorderTrackPageBlob(2, '29 Sep 2026 09:12:40 GMT');
+  const page = releasePagePayload({ itemType: 't', itemId: track, itemUrl: 'https://nightgraft.bandcamp.com/track/lamp-glass', tralbum });
+  await gathered(db, RELEASE_PAGE_ENDPOINT, page, '2026-10-02T23:21:00.000Z');
   // The store as a device held it at migration 8 and Projection version 5, whose fold opened no album.
   await db.execAsync(`delete from releases where item_type = 'a'; insert or replace into kv (key, value) values ('${PROJECTION_VERSION_KEY}', '5');`);
   await heldAt(db, 8);
@@ -303,18 +286,12 @@ test('migration 9 and the replay it comes with put the album of a Track bought a
   assert.equal(await ensureProjectionVersion(db), true);
 
   assert.deepEqual(await shelf(), [['a', PREORDER_ITEM_ID]]);
-  close();
 });
 
 test('migration 11 and the replay it comes with credit the artist a held feed page names, apart from its Page', async (t) => {
   const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 7, 20, 12));
-  await insertRawDocument(db, {
-    endpoint: FEED_UPDATES_ENDPOINT,
-    payload: feedPayload({ entries: [nrEntry({ band_name: 'Jay Mitta' })] }),
-    fetchedAt: '2026-08-18T08:00:00.000Z',
-  });
-  await fold(db);
+  await gathered(db, FEED_UPDATES_ENDPOINT, feedPayload({ entries: [nrEntry({ band_name: 'Jay Mitta' })] }), '2026-08-18T08:00:00.000Z');
   // The store as a device held it at migration 10 and Projection version 7, which kept no credit.
   await heldAt(db, 10);
   await db.runAsync('insert or replace into kv (key, value) values (?, ?)', [PROJECTION_VERSION_KEY, '7']);
@@ -362,7 +339,7 @@ test('migration 14 recovers first catalog membership from a store at Projection 
     endpoint: RELEASE_PAGE_ENDPOINT, fetchedAt, payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, tralbum }),
   });
   await db.runAsync('insert or replace into kv (key, value) values (?, ?)', [PROJECTION_VERSION_KEY, '11']);
-  assert.equal(await migrate(db), 14);
+  assert.equal(await migrate(db), 15);
   assert.equal(await ensureProjectionVersion(db), true);
   const [fact] = await readFacts(db, Date.parse(fetchedAt));
   assert.deepEqual([fact?.preorder, fact?.announcedAt, fact?.releasedAt], [false, null, null]);
@@ -373,19 +350,18 @@ test('migration 14 recovers first catalog membership from a store at Projection 
   assert.equal(await ensureProjectionVersion(db), false);
 });
 
-test('a store a newer bundle migrated past the code opens as it is, reported as schema_newer', async () => {
-  const { db, close } = await openTestStore();
+test('a store a newer bundle migrated past the code opens as it is, reported as schema_newer', async (t) => {
+  const db = await testDb(t);
   await turnSharingOn(db, '3b9f0c52-8a0e-4c2f-9a41-6f1d2b7e9c10', Date.now());
   errorReports.setSink(db);
   await db.execAsync("create table later (x); insert into schema_migrations (version, applied_at) values (99, '2026-10-01')");
 
-  assert.equal(await migrate(db), 14);
+  assert.equal(await migrate(db), 15);
 
   assert.ok(await db.getFirstAsync("select name from sqlite_master where name = 'later'"));
   const rows = await db.getAllAsync<{ body: string }>("select body from tally_outbox where kind = 'error'");
   assert.deepEqual(rows.map((row) => (JSON.parse(row.body) as ErrorReport).code), ['schema_newer']);
   errorReports.setSink(null);
-  close();
 });
 
 test('migration 10 preserves gapped raw provenance and cursors, and admits older-bundle inserts after rollback', async (t) => {

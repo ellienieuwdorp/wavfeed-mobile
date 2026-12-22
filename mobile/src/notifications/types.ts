@@ -2,7 +2,7 @@
 export class ScheduleError extends Error {}
 
 export const CHANNEL = 'reminders';
-export type Permission = 'granted' | 'denied' | 'undetermined' | 'unavailable' | 'retryable' | 'channel';
+export type Permission = 'granted' | 'denied' | 'undetermined' | 'unavailable' | 'retryable' | 'channel' | 'unknown';
 
 export type PageMode = 'all' | 'full' | 'off';
 
@@ -41,7 +41,12 @@ export type ReleaseFact = {
   readonly artId: string | null;
   readonly day: string | null;
   readonly announcedAt: number | null;
+  /** The read that first confirmed the release. Cutoffs and the age limit use it. */
   readonly releasedAt: number | null;
+  /** The earliest the confirmed release can have gone on sale. Only opt-in times use it. */
+  readonly onSaleAt: number | null;
+  /** Delivery can refresh an existing request for this event, but cannot create one from replay. */
+  readonly replayed?: true;
   readonly followed: boolean;
   readonly wishlisted: boolean;
   readonly preorder: boolean | null;

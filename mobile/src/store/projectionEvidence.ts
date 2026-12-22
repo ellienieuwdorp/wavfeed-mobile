@@ -2,6 +2,7 @@
 import { storedTralbum } from '../domain/releasePage';
 import type { ParsedCatalogRelease, ParsedReleasePage } from '../domain/types';
 import { asRecord, asTralbumType, readId, readText } from '../domain/wire';
+import { DAY_MS } from '../lib/time';
 
 export function publication(date: Date | null, seenAt: string): string | null {
   const at = date?.toISOString();
@@ -42,45 +43,73 @@ export function conflictingCatalogAlbums(payload: unknown): ReadonlySet<number> 
   return conflicts;
 }
 
-/** Only a subsequent complete read of the same Page can supply a catalog discovery. */
-export function catalogDiscovery(release: ParsedCatalogRelease, previous: string | null, seenAt: string): string | null {
-  if (!previous || previous >= seenAt || !release.releaseDate) return null;
-  return release.releaseDate.toISOString().slice(0, 10) >= seenAt.slice(0, 10) ? seenAt : null;
+/** When a source announced a Release, and the earliest it can have gone on sale. */
+export type Discovery = { readonly announced: string | null; readonly onSale: string | null };
+
+export function published(at: string | null): Discovery {
+  return { announced: at, onSale: at };
+}
+
+/** A direct sale is confirmed on its GMT release day or the day after. Anything later is catalog history. */
+export function onReleaseDays(releaseDate: Date | null, at: string): boolean {
+  const late = releaseDate ? Date.parse(at.slice(0, 10)) - Date.parse(releaseDate.toISOString().slice(0, 10)) : NaN;
+  return late === 0 || late === DAY_MS;
+}
+
+/**
+ * Only a subsequent complete read of the same Page can supply a catalog discovery. The sale began after the
+ * last read without the Release and no earlier than its release day. A day already past announces nothing.
+ */
+export function catalogDiscovery(release: ParsedCatalogRelease, previous: string | null, seenAt: string): Discovery {
+  const day = release.releaseDate?.toISOString().slice(0, 10);
+  if (!previous || previous >= seenAt || !day) return published(null);
+  const ahead = day >= seenAt.slice(0, 10);
+  if (!ahead && !onReleaseDays(release.releaseDate, seenAt)) return published(null);
+  const midnight = `${day}T00:00:00.000Z`;
+  return { announced: ahead ? seenAt : null, onSale: previous > midnight ? previous : midnight };
 }
 
 type Row = 'excluded' | 'incoming';
 
-/** Enrichment and repeat reads cannot announce an existing catalog entry. SQLite sees the pre-update row. */
-function announcement(row: Row): string {
-  return `(case when releases.first_catalog_observation_id is null then ${row}.announced_at end)`;
+/** Enrichment and repeat reads cannot announce or date an existing catalog entry. SQLite sees the pre-update row. */
+function unlessListed(row: Row, column: 'announced_at' | 'on_sale_at'): string {
+  return `(case when releases.first_catalog_observation_id is null then ${row}.${column} end)`;
 }
 
 export function announcementSet(row: Row): string {
-  const takes = `${announcement(row)} is not null and (releases.announced_at is null or ${row}.announced_at < releases.announced_at)`;
+  const takes = `${unlessListed(row, 'announced_at')} is not null and (releases.announced_at is null or ${row}.announced_at < releases.announced_at)`;
   return `announced_at = case when ${takes} then ${row}.announced_at else releases.announced_at end,
     announced_observation_id = case when ${takes} then ${row}.announced_observation_id else releases.announced_observation_id end`;
 }
 
 /**
  * A later explicit false confirms a held pre-order, even before its advertised day. A Release that went
- * straight on sale needs a publication on its release day and explicit confirmation. Silent reads never
- * freshen a flag. Conflicting reads at the same instant leave availability unknown.
+ * straight on sale needs a known start of sale and a first explicit confirmation, each on its release day or the
+ * next. `released_at` is the confirming read. `on_sale_at` keeps the start of sale, which can precede an opt-in.
+ * Silent reads never freshen a flag. Conflicting reads at the same instant leave availability unknown.
  */
 export function evidenceSet(row: Row): string {
   const at = `${row}.preorder_observed_at`;
   const preorder = `${row}.observed_preorder`;
   const newer = `${at} > coalesce(releases.preorder_observed_at, '')`;
   const conflict = `(${at} = releases.preorder_observed_at and ${preorder} is not releases.observed_preorder)`;
-  const announced = `coalesce(releases.announced_at, ${announcement(row)})`;
+  // A Page can date publication earlier than the feed Story. A catalog's lower bound
+  // cannot override a known publication, or turn the start of a pre-order into its end.
+  const onSale = `(case when releases.on_sale_at is null then ${unlessListed(row, 'on_sale_at')}
+    when ${row}.announced_at = ${row}.on_sale_at and ${row}.on_sale_at < releases.on_sale_at
+      and (releases.preorder_observed_at is null or releases.on_sale_at < releases.released_at)
+    then ${row}.on_sale_at else releases.on_sale_at end)`;
+  const within = (time: string) => `date(${time}) between date(${row}.release_date) and date(${row}.release_date, '+1 day')`;
   const retract = `(${conflict} or (${newer} and ${preorder} = 1))`;
   const ended = `(${newer} and ${preorder} = 0 and releases.observed_preorder = 1)`;
   const direct = `(${newer} and ${preorder} = 0 and releases.preorder_observed_at is null
-    and date(${announced}) = date(${row}.release_date) and date(${announced}) = date(${at}))`;
+    and ${within(onSale)} and ${within(at)})`;
   return `
     observed_preorder = case when ${conflict} then null when ${newer} then ${preorder} else releases.observed_preorder end,
     preorder_observed_at = case when ${newer} then ${at} else releases.preorder_observed_at end,
     preorder_observation_id = case when ${newer} then ${row}.preorder_observation_id else releases.preorder_observation_id end,
-    released_at = case when ${retract} then null when ${ended} then ${at} when ${direct} then ${announced} else releases.released_at end,
+    released_at = case when ${retract} then null when ${ended} or ${direct} then ${at} else releases.released_at end,
+    on_sale_at = case when ${ended} then ${at} else ${onSale} end,
     released_observation_id = case when ${retract} then null when ${ended} or ${direct} then ${row}.preorder_observation_id
       else releases.released_observation_id end`;
 }

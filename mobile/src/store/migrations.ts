@@ -306,6 +306,12 @@ const MIGRATIONS: readonly Migration[] = [
     version: 14,
     sql: 'alter table releases add column first_catalog_observation_id integer;',
   },
+  {
+    // The earliest a confirmed Release can have gone on sale, apart from the read that confirmed it.
+    // Projection 14 replays the held Raw Documents to fill it (ADR-0031).
+    version: 15,
+    sql: 'alter table releases add column on_sale_at text;',
+  },
 ];
 
 export async function migrate(db: SQLiteDatabase): Promise<number> {

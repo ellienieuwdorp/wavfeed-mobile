@@ -5,6 +5,7 @@ import { selected, type Permission, type Preferences } from '../types';
 import { words } from './copy';
 
 export function summary(p: Preferences, permission: Permission) {
+  if (permission === 'unknown') return;
   if (permission === 'unavailable') return words.unavailable;
   if (permission === 'channel') return words.channelOff;
   if (permission === 'denied') return words.denied;

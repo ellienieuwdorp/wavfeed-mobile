@@ -2,10 +2,14 @@
 import { DAY_MS, HOUR_MS } from '@/lib/time';
 
 import { roundupTimes } from './calendar';
+import type { Ledger } from './ledger';
 import { roundupCopy } from './roundup/copy';
 import type { Notice, Preferences, ReleaseFact } from './types';
 
-function matches(facts: readonly ReleaseFact[], from: number | null, friday: string | null, at: number, checked: number | null) {
+function matches(
+  facts: readonly ReleaseFact[], since: number, fridaySince: number, from: number | null,
+  friday: string | null, at: number, checked: number | null, pending?: ReadonlySet<string>,
+) {
   const out = new Set<string>();
   const upcoming = new Set<string>();
   const onFriday = new Set<string>();
@@ -13,15 +17,16 @@ function matches(facts: readonly ReleaseFact[], from: number | null, friday: str
   const day = new Date(at).toISOString().slice(0, 10);
   // Allow a late confirmation from the GMT day before the interval, without counting catalog backfill.
   const earliest = from === null ? null : new Date(from - DAY_MS).toISOString().slice(0, 10);
-  for (const { key, followed, day: date, announcedAt, releasedAt, preorder } of facts) {
-    if (!followed || date === null) continue;
+  for (const { key, followed, day: date, announcedAt, releasedAt, onSaleAt, preorder, replayed } of facts) {
+    if (!followed || date === null || (replayed && !pending?.has(key))) continue;
     if (date > day) {
       if (from !== null && announcedAt !== null && announcedAt >= from && announcedAt <= checked) upcoming.add(key);
       continue;
     }
-    if (preorder !== false || releasedAt === null || releasedAt > checked) continue;
-    if (from !== null && earliest !== null && date >= earliest && releasedAt >= from) out.add(key);
-    if (date === friday) onFriday.add(key);
+    if (preorder !== false || releasedAt === null || releasedAt > checked || onSaleAt === null) continue;
+    // Confirmation selects the interval. The sale itself must also postdate opt-in.
+    if (from !== null && earliest !== null && date >= earliest && releasedAt >= from && onSaleAt >= since) out.add(key);
+    if (date === friday && releasedAt >= fridaySince && onSaleAt >= fridaySince) onFriday.add(key);
   }
   for (const key of out) upcoming.delete(key);
   for (const key of onFriday) upcoming.delete(key);
@@ -29,17 +34,28 @@ function matches(facts: readonly ReleaseFact[], from: number | null, friday: str
 }
 
 export function planRoundups(
-  prefs: Preferences, facts: readonly ReleaseFact[], now: Date, freshAt: number | null, observedAt = freshAt,
+  prefs: Preferences, facts: readonly ReleaseFact[], now: Date, oldest: number | null, newest = oldest,
+  { baseline = 0, ledger }: { baseline?: number; ledger?: Ledger } = {},
 ): readonly Notice[] {
   const notices: Notice[] = [];
+  // Recovery limits the music included in a Friday reminder without moving its scheduled time.
+  const fridaySince = Math.max(prefs.fridaySince ?? prefs.since, baseline);
+  const since = Math.max(prefs.since, baseline);
   for (const { id, at, from, friday } of roundupTimes(prefs, now)) {
-    const checked = freshAt !== null && observedAt !== null && observedAt <= now.getTime() &&
-      freshAt <= observedAt && at - freshAt <= 3 * HOUR_MS ? observedAt : null;
-    const { out, upcoming, onFriday } = matches(facts, from, friday, at, checked);
+    // A recent observation can establish a lower bound while a slower Page is still due.
+    // Only a complete check of every source can establish that the interval was empty.
+    const threshold = at - 3 * HOUR_MS;
+    const checked = newest !== null && newest >= threshold && newest <= now.getTime() &&
+      (oldest === null || oldest <= newest) ? newest : null;
+    const complete = checked !== null && oldest !== null && oldest >= threshold;
+    const pending = checked === null ? null : ledger?.entries.find((entry) => entry.notice.id === id)?.notice.target;
+    const start = from === null ? null : Math.max(from, since);
+    const { out, upcoming, onFriday } = matches(facts, since, fridaySince, start, friday, at, checked,
+      pending?.kind === 'releases' ? new Set(pending.keys) : undefined);
     const keys = [...new Set([...out, ...onFriday, ...upcoming])].sort();
-    if (checked !== null && !keys.length && friday === null) continue;
+    if (complete && !keys.length && friday === null) continue;
     const { title, body, label } = roundupCopy({
-      weekly: prefs.frequency === 'weekly', friday, at, checked,
+      weekly: prefs.frequency === 'weekly', friday, at, checked, complete,
       out: out.size, upcoming: upcoming.size, onFriday: onFriday.size,
       subset: [...onFriday].every((key) => out.has(key)),
     });

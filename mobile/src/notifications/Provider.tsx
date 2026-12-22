@@ -20,6 +20,7 @@ import { editChoices, reconcile, takeTap } from './runtime';
 import { NO_REMINDERS, pageChoices, type Preferences, type ReleaseFact } from './types';
 
 const initial = { loaded: false, preferences: NO_REMINDERS, permission: 'unavailable' as NotificationState['permission'] };
+const RECHECK_MS = 5_000;
 const empty = new Map<string, ReleaseFact>();
 
 function useTaps(owner: number | null) {
@@ -56,7 +57,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     if (owner === null) return;
     const id = ++latest.current;
     const [{ prefs }, status] = await Promise.all([selection(db, owner), permission()]);
-    if (id === latest.current) setSnapshot({ owner, preferences: prefs, permission: status, loaded: true });
+    // A failed check says nothing new, so keep the last answer for this Fan.
+    if (id === latest.current) setSnapshot((old) => ({ owner, preferences: prefs, loaded: true,
+      permission: status === 'unknown' && old.loaded && old.owner === owner ? old.permission : status }));
     return status;
   }, [db, owner]);
 
@@ -67,6 +70,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     const sub = AppState.addEventListener('change', (state) => { if (state === 'active') refresh(); });
     return () => { unsubscribe(); sub.remove(); };
   }, [read, day, offset]);
+
+  useEffect(() => {
+    if (snapshot.permission !== 'unknown') return;
+    const timer = setTimeout(() => { void read().catch(() => undefined); }, RECHECK_MS);
+    return () => clearTimeout(timer);
+  }, [snapshot, read]);
 
   useEffect(() => {
     if (!settled) return;
@@ -106,10 +115,11 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
     update: (patch) => edit(() => patch),
     request: async () => {
       if (owner === null || await activeFan(db) !== owner) return false;
-      await permission(true);
+      const asked = await permission(true);
       if (await activeFan(db) !== owner) return false;
       const status = await read();
       await reconcile(db);
+      if (status !== 'granted' && (asked === 'unknown' || status === 'unknown')) throw new Error('Could not check notification permission');
       return status === 'granted';
     },
     setPage: (id, mode) => edit((p) => ({ pages: pageChoices(p, id, mode) })),

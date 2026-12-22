@@ -8,7 +8,7 @@ import { reminderAlbums } from './reminders';
 test('a fold keeps unrelated music out of the menus and refreshes changed wishlist actions', () => {
   const album = {
     key: 'a:1', title: 'Glacier', artist: 'Haze', bandId: '23', artId: null, day: null,
-    announcedAt: null, releasedAt: null, followed: true, wishlisted: true, preorder: null,
+    announcedAt: null, releasedAt: null, onSaleAt: null, followed: true, wishlisted: true, preorder: null,
     observedAt: null, url: '', playing: 1, total: 4,
   };
   const initial = reminderAlbums({ owner: null, checkedAt: 0, facts: new Map() }, 1, 200, [album]);

@@ -19,31 +19,34 @@ type Summary = {
   friday: string | null;
   at: number;
   checked: number | null;
+  complete: boolean;
   out: number;
   upcoming: number;
   onFriday: number;
   subset: boolean;
 };
 
-export function roundupCopy({ weekly, friday, at, checked, out, upcoming, onFriday, subset }: Summary) {
+export function roundupCopy({ weekly, friday, at, checked, complete, out, upcoming, onFriday, subset }: Summary) {
   const name = friday ? 'Bandcamp Friday' : weekly ? 'Weekly digest' : 'Daily digest';
   const title = friday ? "It's Bandcamp Friday" : name;
   const date = friday ? releaseDay(friday) : new Date(at);
   const label = `${name} · ${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
   const lines: string[] = [];
+  const found = complete ? '' : 'Found ';
   if (onFriday && (!out || (subset && out === onFriday))) {
-    lines.push(`${releases(onFriday)} from pages you follow on Friday so far.`);
+    lines.push(`${found}${releases(onFriday)} from pages you follow on Friday so far.`);
   } else if (out) {
     if (onFriday && !subset) {
-      lines.push(`${releases(out)} in your digest. Pages you follow have ${onFriday} out on Friday so far.`);
+      lines.push(`${releases(out)} in your digest. ${found}${releases(onFriday)} from pages you follow on Friday so far.`);
     } else {
       const including = onFriday ? `, including ${onFriday} on Friday so far` : '';
-      lines.push(`${releases(out)} from pages you follow${including}.`);
+      lines.push(`${found}${releases(out)} from pages you follow${including}.`);
     }
   }
   if (upcoming) {
     const noun = upcoming === 1 ? 'release' : 'releases';
-    lines.push(`Pages you follow announced ${upcoming} upcoming ${noun}.`);
+    lines.push(complete ? `Pages you follow announced ${upcoming} upcoming ${noun}.`
+      : `Found ${upcoming} upcoming ${noun} from pages you follow.`);
   }
   if (lines.length && checked !== null) lines.push(`As of ${asOf(checked, at)}.`);
   if (friday && !onFriday) lines.push('Explore new releases and support your favourite artists.');
