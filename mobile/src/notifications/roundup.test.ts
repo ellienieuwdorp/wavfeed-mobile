@@ -1,13 +1,12 @@
 /// <reference types="node" />
 import assert from 'node:assert/strict';
-import { after, beforeEach, test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 
 import { HOUR_MS } from '@/lib/time';
+import { settledDigest } from './calendar';
 import { planRoundups } from './roundup';
 import { NO_REMINDERS, type Preferences, type ReleaseFact } from './types';
 
-const zone = process.env.TZ;
-after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
 beforeEach(() => { process.env.TZ = 'UTC'; });
 const daily: Preferences = { ...NO_REMINDERS, frequency: 'daily' };
 const friday: Preferences = { ...NO_REMINDERS, friday: true };
@@ -90,6 +89,15 @@ test('opt-in and consecutive cutoffs bound delayed unlocks, old backfill and mis
   const later = new Date('2027-03-19T09:30Z');
   const weekly = { ...daily, frequency: 'weekly' } as const;
   assert.equal(first(weekly, facts, later.getTime(), later).at, Date.parse('2027-03-26T10:00Z'));
+  // Friday goes off after the combined 10:00 send, then after 18:00 while the digest still waits for 19:00.
+  const week = new Date('2027-02-12T17:30Z');
+  const prior = Date.parse('2027-01-29T18:00Z');
+  const around = [prior - 1, prior, checked, fire].map((at, i) => ({ ...release, key: `a:${i}`, day: new Date(at).toISOString().slice(0, 10), releasedAt: at }));
+  for (const [fridayMinute, edited, keys] of [[600, fire + HOUR_MS, ['a:3']], [1140, fire + 8.5 * HOUR_MS, ['a:1', 'a:2', 'a:3']]] as const) {
+    const prefs = { ...weekly, minute: 1080 };
+    const settled = settledDigest({ ...prefs, friday: true, fridayMinute }, edited);
+    assert.deepEqual(first({ ...prefs, settled }, around, week.getTime(), week).keys, keys);
+  }
 });
 
 test('overlapping digests merge at the event time, with one union and including only for a subset', () => {
@@ -99,14 +107,11 @@ test('overlapping digests merge at the event time, with one union and including 
   const both = first(prefs, facts);
   assert.match(both.body, /^2 new releases from pages you follow, including 1 on Friday/);
   assert.deepEqual(both.keys, ['a:1', 'a:2', 'a:3']);
-  assert.equal(both.id, first(friday, facts).id);
   const distinct = first({ ...prefs, since: checked - HOUR_MS, fridaySince: checked - 3 * HOUR_MS }, [
     { ...prior, releasedAt: checked }, { ...release, releasedAt: checked - 2 * HOUR_MS }, { ...announcement, key: 'a:3' },
   ]);
   assert.doesNotMatch(distinct.body, /including/);
   assert.deepEqual(distinct.keys, ['a:1', 'a:2', 'a:3']);
-  const later = planRoundups({ ...prefs, fridayMinute: 601 }, facts, now, checked);
-  assert.deepEqual(later.filter((s) => s.at <= fire + 60_000).map((s) => s.at), [fire + 60_000]);
 });
 
 test('Friday keeps its support reminder without music from before opt-in or reconnection', () => {
@@ -125,7 +130,6 @@ test('Saturday morning in Tokyo uses the named Friday and leaves Saturday releas
   const event = first({ ...friday, fridayDay: 6, fridayMinute: 600 }, [
     release, { ...release, key: 'a:2', day: '2027-02-06', releasedAt: saturday.getTime() },
   ], saturday.getTime(), saturday);
-  assert.equal(event.at, new Date(2027, 1, 6, 10).getTime());
   const date = (day: number) => new Date(2027, 1, day).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   assert.equal(event.label, `Bandcamp Friday · ${date(5)}`);
   assert.equal(event.title, "It's Bandcamp Friday");

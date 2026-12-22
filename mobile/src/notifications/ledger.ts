@@ -23,6 +23,13 @@ export function consume(ledger: Ledger, token: string, now: number) {
   return entry.notice.target;
 }
 
+/** The last Bandcamp Friday the system accepted and whose time has come. */
+export function sentFriday(ledger: Ledger, now: number) {
+  const sent = ledger.entries.filter((e) => e.submitted && e.notice.at <= now && e.notice.id.startsWith('friday:'));
+  const last = sent.sort((a, b) => b.notice.at - a.notice.at)[0]?.notice;
+  return last ? { day: last.id.slice('friday:'.length), at: last.at } : null;
+}
+
 export function stillWanted(n: Notice, prefs: Preferences) {
   if (n.target.kind === 'releases') return n.id.startsWith('friday:') ? prefs.friday : prefs.frequency !== 'off';
   const page = n.pageId && prefs.pages[n.pageId];

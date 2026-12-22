@@ -16,6 +16,10 @@ export type Preferences = {
   readonly fridayMinute: number | null;
   readonly since: number;
   readonly fridaySince?: number;
+  /** The digest day and cutoff already passed at `until`, the last Friday edit or pause. A new digest schedule drops it. */
+  readonly settled?: { readonly day: string; readonly at: number; readonly until: number } | null;
+  /** The last Bandcamp Friday whose reminder went out. Clearing the ledger must not allow a second one. */
+  readonly reminded?: { readonly day: string; readonly at: number };
   readonly wishlist: 'off' | 'ask' | 'always';
   readonly pages: Readonly<Record<string, Exclude<PageMode, 'off'>>>;
   readonly watches: Readonly<Record<string, boolean>>;

@@ -9,7 +9,7 @@ import { rebuildDue, REPLAY_THROUGH_KEY } from '@/store/projection';
 import { coverage } from './coverage';
 import { readFacts } from './facts';
 import { individuals } from './individual';
-import { consume, deliver, stillWanted, type Ledger } from './ledger';
+import { consume, deliver, sentFriday, stillWanted, type Ledger } from './ledger';
 import * as os from './native';
 import { activeFan, changed, changes, choicesOwner, prune, save, selection, serial, SETTINGS, type Selection } from './preferences';
 import { planRoundups } from './roundup';
@@ -20,6 +20,14 @@ const QUEUE = 'reminderQueue';
 function token() {
   const { randomUUID }: typeof import('expo-crypto') = require('expo-crypto');
   return randomUUID();
+}
+
+/** Keep a sent Friday with the choices, because disabling, pausing or suspending delivery drops its ledger entry. */
+async function rememberFriday(db: SQLiteDatabase, held: Ledger | null) {
+  const sent = held && sentFriday(held, Date.now());
+  const saved = sent && await readKv<Selection>(db, SETTINGS);
+  if (!saved || saved.owner !== held.owner || sent.at <= (saved.prefs.reminded?.at ?? 0)) return;
+  await save(db, { ...saved, prefs: { ...saved.prefs, reminded: sent } });
 }
 
 /** Persist revoked routes before crossing the native bridge. Failed cleanup retries before any submission. */
@@ -103,6 +111,7 @@ async function caughtUp(db: SQLiteDatabase, { signedOutAfter }: Selection, state
 }
 
 async function recordRemoval(db: SQLiteDatabase) {
+  await rememberFriday(db, await readKv<Ledger>(db, QUEUE));
   const current = await readKv<Selection>(db, SETTINGS);
   if (current) await dropBaseline(db, current);
   // An empty ledger routes no taps, so its owner matters only until the clear succeeds.
@@ -159,6 +168,7 @@ async function eligible(db: SQLiteDatabase, notice: Notice) {
 
 async function sync(db: SQLiteDatabase, signal?: AbortSignal) {
   let held = await readKv<Ledger>(db, QUEUE);
+  await rememberFriday(db, held);
   const admitted = await admit(db, held);
   if (!admitted || signal?.aborted) return;
   const { current, state, owner } = admitted;
