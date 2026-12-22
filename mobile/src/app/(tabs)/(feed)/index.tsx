@@ -1,7 +1,8 @@
 /**
  * Feed, the Curated Feed on the store (DESIGN-UI section 5): new Releases from pages you follow as a cover strip,
  * Releases several people you follow bought as one-up cards, and their own words. A module with nothing in it is
- * not drawn; all three empty draw the view's empty state.
+ * not drawn; all three empty draw the view's empty state. Until the first read answers its skeleton stands in, unless the
+ * launch cover is still over it.
  */
 import { router, useNavigation } from 'expo-router';
 import { useLayoutEffect } from 'react';
@@ -13,12 +14,13 @@ import { useAppBar } from '@/components/AppBar';
 import { CaptionLevel } from '@/components/CaptionLevel';
 import { Discovery } from '@/components/discovery/Discovery';
 import { EMPTY_PLACE } from '@/components/EmptyState';
+import { FirstLoad } from '@/components/FirstLoad';
 import { FirstLoadLanding } from '@/components/filter/FilterEase';
 import { ModuleSection } from '@/components/ModuleSection';
 import { useDockClearance } from '@/components/player/Dock';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { copy } from '@/copy';
-import { feedRead } from '@/lib/launch';
+import { feedRead, useLaunchFinished } from '@/lib/launch';
 import { useNow } from '@/lib/useNow';
 import { Invitation } from '@/notifications/ui/Invitation';
 import { useLiveQuery } from '@/state/appState';
@@ -42,8 +44,9 @@ export default function Feed() {
   const curated = useLiveQuery((db) => readCurated(db));
   const loaded = curated !== null;
   useLayoutEffect(() => {
-    if (loaded) feedRead();
+    if (loaded) return feedRead();
   }, [loaded]);
+  const uncovered = useLaunchFinished();
   const appBar = useAppBar();
   const openReleases = useOpenReleases();
   const empty =
@@ -89,7 +92,9 @@ export default function Feed() {
           ) : null}
         </FirstLoadLanding>
       ) : null}
-      {curated !== null ? <Discovery tab="feed" empty={empty} /> : null}
+      {curated !== null ? <Discovery tab="feed" empty={empty} /> : uncovered ? (
+        <View style={EMPTY_PLACE}><FirstLoad view="feed" label={copy.empty.fillingCurated} moving /></View>
+      ) : null}
     </Animated.ScrollView>
   );
 }

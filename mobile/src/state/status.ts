@@ -44,12 +44,13 @@ function history(walk: WalkState, count: number): GatherStatus {
 }
 
 /** The first fifth finds the range, history ends at four fifths and the remaining work checks followed Pages.
- * A short refresh skips the range search. The final edge belongs to a successful chain alone. */
+ * A short refresh skips the range search. The final edge belongs to a successful chain alone. Coverage the store has
+ * not answered yet is undefined, and a feed at rest says nothing until it has. */
 export function gatherStatus(
   gather: GatherState & { readonly stopped: boolean },
   running: boolean,
   walk: WalkState | null,
-  coverage: Awaited<ReturnType<typeof catalogCoverage>> | null,
+  coverage: Awaited<ReturnType<typeof catalogCoverage>> | null | undefined,
   now: Date,
   withHistory = false,
   batch: Batch | null = null,
@@ -93,7 +94,7 @@ export function gatherStatus(
     incomplete(gather.followsAskedAt, gather.followsFetchedAt) || incomplete(gather.wishlistAskedAt, gather.wishlistFetchedAt)) {
     return still(s.pending, s.pending, 'pending');
   }
-  if (gather.lastSuccessAt === null) return null;
+  if (gather.lastSuccessAt === null || coverage === undefined) return null;
   const age = updatedAgo(gather.lastSuccessAt, now);
   return still(age, age, 'current');
 }

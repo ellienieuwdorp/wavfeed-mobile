@@ -1,6 +1,6 @@
 /**
- * What Feed and New releases draw while the first walk runs and has brought them nothing yet (DESIGN-UI section 9): the
- * view that will land, as blocks in the track tone. Its lines are real Text holding a space, so they grow with the text
+ * What Feed and New releases draw while the first walk runs and has brought them nothing yet (DESIGN-UI section 9), and
+ * Feed until its first read answers: the view that will land, as blocks in the track tone. Its lines are real Text holding a space, so they grow with the text
  * size as the words will, and its measures are the rows' and cards' own. New releases draws a week and no Upcoming
  * shelf, since the feed dates no Upcoming Release (ADR-0017) and its first pages bring weeks. The blocks breathe as one
  * layer on the UI thread while a turn is in flight and rest between turns and under reduce motion. They fade out as what

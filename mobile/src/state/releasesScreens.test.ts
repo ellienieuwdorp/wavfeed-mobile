@@ -132,7 +132,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
   const nav = { addListener: (type: string, listener: Listener) => { assert.equal(type, 'state'); heard.add(listener); return () => heard.delete(listener); } };
   const layout = load('../app/(tabs)/releases/_layout.tsx', {
     react: hooks, 'react/jsx-runtime': jsx, 'expo-router': { useNavigation: () => nav, usePathname: () => filtersOpen ? '/filters' : route },
-    '@/lib/launch': { useLaunchSettled: () => settled },
+    '@/lib/launch': { useTabsWarm: () => settled },
     '@/components/TabStack': {}, '@/copy': copy, '@/state/appState': state, '@/state/releaseFilter': store,
     '@/components/filter/FilterButton': { FILTERS_ROUTE: '/filters' }, '@/lib/useNow': clock, '@/store/queries': { readNewReleases },
   }).default as () => unknown;

@@ -41,3 +41,15 @@ test('Welcome still needs both layout and its mark, and finishing never re-arms 
   assert.equal(launch.launchFinished(), true);
   assert.equal(launch.useLaunchReady(true, '/'), true);
 });
+
+test('the other tabs wait for Feed each time the tabs open, also long after launch', () => {
+  const launch = coldStart();
+  launch.endLaunch();
+  launch.coverGone();
+  for (const _visit of ['after setup', 'after a new sign-in']) {
+    assert.equal(launch.useTabsWarm(), false);
+    const close = launch.feedRead();
+    assert.equal(launch.useTabsWarm(), true);
+    close();
+  }
+});

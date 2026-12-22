@@ -41,6 +41,8 @@ test('the header follows the whole chain, including work after the feed and paus
   assert.equal(label({ lastError: 'store_error' }), 'Update paused');
   const pages = { total: 130, remaining: 100, failed: 4 };
   assert.equal(gatherStatus(ready, true, null, pages, now)?.fraction, 0.1 + 0.88 * 26 / 130);
+  assert.equal(gatherStatus(ready, false, null, pages, now)?.label, 'Feed incomplete');
+  assert.equal(gatherStatus(ready, false, null, undefined, now), null, 'not up to date before the store says so');
   const batch = { phase: 'sweeping', done: 5, total: 10 } as const;
   assert.equal(gatherStatus({ ...ready, phase: batch.phase }, true, null, null, now, false, batch)?.fraction, 0.89);
 });
