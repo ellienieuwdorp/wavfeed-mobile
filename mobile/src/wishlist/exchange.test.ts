@@ -14,7 +14,7 @@ import { emptyStore } from '../store/schema';
 import { GATHER_KEY, IDENTITY_KEY, writeKv } from '../store/kv';
 import { insertRawDocument } from '../store/rawDocuments';
 import { fold } from '../store/projection';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { exchange, type WishlistTarget } from './exchange';
 import { beginWishlist, retireWishlist, wishlistLifetime } from './membership';
 
@@ -35,8 +35,7 @@ function deferred<T>() {
 }
 
 async function fixture(t: TestContext) {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   await writeKv(db, IDENTITY_KEY, { fanId: 23, username: 'fan', name: null, avatarUrl: null });
   await db.runAsync(
     `insert into releases (item_type, item_id, band_id, title, url, first_seen_at, last_seen_at)

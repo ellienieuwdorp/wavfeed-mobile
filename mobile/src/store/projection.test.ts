@@ -24,7 +24,7 @@ import {
   releasePagePayload,
   tralbumBlob,
 } from '../../test/fixtures';
-import { openTestStore } from '../../test/nodeDb';
+import { openTestStore, testDb } from '../../test/nodeDb';
 import { BandcampSession } from '../bandcamp/session';
 import { BAND_DETAILS_ENDPOINT, FEED_UPDATES_ENDPOINT, FOLLOWING_BANDS_ENDPOINT, RELEASE_PAGE_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../domain/endpoints';
 import { readUndatedReleases } from './enrichment';
@@ -237,7 +237,7 @@ function firstFollowingPage(count: unknown): RawDocumentInput {
 }
 
 for (const endpoint of [WISHLIST_ITEMS_ENDPOINT, FOLLOWING_BANDS_ENDPOINT] as const) {
-  test(`${endpoint}: only a complete readable contiguous snapshot removes old membership, including on replay`, async () => {
+  test(`${endpoint}: only a complete readable contiguous snapshot removes old membership, including on replay`, async (t) => {
     const cases: { name: string; pages: RawDocumentInput[]; held: number[] }[] = [
       { name: 'malformed terminal entry', pages: [snapshotPage(endpoint, NEW_SNAPSHOT, [8002, 'unreadable'])], held: [8001, 8002] },
       { name: 'malformed preceding page', pages: [snapshotPage(endpoint, NEW_SNAPSHOT, ['unreadable'], 1, true, undefined, 'one'), snapshotPage(endpoint, NEW_SNAPSHOT, [8002], 2, false, 'one')], held: [8001, 8002] },
@@ -267,45 +267,37 @@ for (const endpoint of [WISHLIST_ITEMS_ENDPOINT, FOLLOWING_BANDS_ENDPOINT] as co
       }
     }
     for (const scenario of cases) {
-      const { db, close } = await openTestStore();
-      try {
-        await insertRawDocument(db, snapshotPage(endpoint, OLD_SNAPSHOT, [8001, 8002]));
+      const db = await testDb(t);
+      await insertRawDocument(db, snapshotPage(endpoint, OLD_SNAPSHOT, [8001, 8002]));
+      await fold(db);
+      for (const page of scenario.pages) {
+        await insertRawDocument(db, page);
         await fold(db);
-        for (const page of scenario.pages) {
-          await insertRawDocument(db, page);
-          await fold(db);
-        }
-        const table = endpoint === WISHLIST_ITEMS_ENDPOINT ? 'wishlist_items' : 'follows';
-        const column = endpoint === WISHLIST_ITEMS_ENDPOINT ? 'item_id' : 'band_id';
-        const membership = async () => (await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id);
-        assert.deepEqual(await membership(), scenario.held, scenario.name);
-        await rebuild(db);
-        assert.deepEqual(await membership(), scenario.held, `${scenario.name} after replay`);
-      } finally {
-        close();
       }
+      const table = endpoint === WISHLIST_ITEMS_ENDPOINT ? 'wishlist_items' : 'follows';
+      const column = endpoint === WISHLIST_ITEMS_ENDPOINT ? 'item_id' : 'band_id';
+      const membership = async () => (await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id);
+      assert.deepEqual(await membership(), scenario.held, scenario.name);
+      await rebuild(db);
+      assert.deepEqual(await membership(), scenario.held, `${scenario.name} after replay`);
     }
   });
 }
 
-test('a snapshot whose earlier page was quarantined remains additive, and a rebuild retries the proof after repair', async () => {
-  const { db, close } = await openTestStore();
-  try {
-    await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, OLD_SNAPSHOT, [8001, 8002, 8003]));
-    await fold(db);
-    await db.execAsync("create trigger poison_snapshot before insert on wishlist_items when new.item_id = 8001 begin select raise(abort, 'poison snapshot'); end");
-    await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, NEW_SNAPSHOT, [8001], 1, true, undefined, 'one'));
-    assert.equal((await fold(db)).documentsFailed, 1);
-    await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, NEW_SNAPSHOT, [8002], 2, false, 'one'));
-    await fold(db);
-    const membership = async () => (await db.getAllAsync<{ item_id: number }>('select item_id from wishlist_items order by item_id')).map((row) => row.item_id);
-    assert.deepEqual(await membership(), [8001, 8002, 8003]);
-    await db.execAsync('drop trigger poison_snapshot');
-    await rebuild(db);
-    assert.deepEqual(await membership(), [8001, 8002]);
-  } finally {
-    close();
-  }
+test('a snapshot whose earlier page was quarantined remains additive, and a rebuild retries the proof after repair', async (t) => {
+  const db = await testDb(t);
+  await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, OLD_SNAPSHOT, [8001, 8002, 8003]));
+  await fold(db);
+  await db.execAsync("create trigger poison_snapshot before insert on wishlist_items when new.item_id = 8001 begin select raise(abort, 'poison snapshot'); end");
+  await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, NEW_SNAPSHOT, [8001], 1, true, undefined, 'one'));
+  assert.equal((await fold(db)).documentsFailed, 1);
+  await insertRawDocument(db, snapshotPage(WISHLIST_ITEMS_ENDPOINT, NEW_SNAPSHOT, [8002], 2, false, 'one'));
+  await fold(db);
+  const membership = async () => (await db.getAllAsync<{ item_id: number }>('select item_id from wishlist_items order by item_id')).map((row) => row.item_id);
+  assert.deepEqual(await membership(), [8001, 8002, 8003]);
+  await db.execAsync('drop trigger poison_snapshot');
+  await rebuild(db);
+  assert.deepEqual(await membership(), [8001, 8002]);
 });
 
 test('a short, ambiguous or unreadable last page cannot retire a follow or mark the list fresh', async (t) => {
@@ -318,25 +310,21 @@ test('a short, ambiguous or unreadable last page cannot retire a follow or mark 
     { followeers: [{ band_id: 8003 }, {}] },
     { followeers: [], items: [{ band_id: 8003 }] },
   ]) {
-    const { db, close } = await openTestStore();
-    try {
-      await insertRawDocument(db, snapshotPage(FOLLOWING_BANDS_ENDPOINT, OLD_SNAPSHOT, [8002]));
+    const db = await testDb(t);
+    await insertRawDocument(db, snapshotPage(FOLLOWING_BANDS_ENDPOINT, OLD_SNAPSHOT, [8002]));
+    await fold(db);
+    t.mock.method(globalThis, 'fetch', async (url: string) => new Response(url.endsWith('/artists_and_labels')
+      ? `<script id="pagedata" data-blob="${JSON.stringify(first).replaceAll('"', '&quot;')}"></script>`
+      : JSON.stringify({ ...last, more_available: false })));
+    const answer = await new BandcampSession().fetchFollowingBands(1, 'synthetic', async (doc) => {
+      await insertRawDocument(db, doc);
       await fold(db);
-      t.mock.method(globalThis, 'fetch', async (url: string) => new Response(url.endsWith('/artists_and_labels')
-        ? `<script id="pagedata" data-blob="${JSON.stringify(first).replaceAll('"', '&quot;')}"></script>`
-        : JSON.stringify({ ...last, more_available: false })));
-      const answer = await new BandcampSession().fetchFollowingBands(1, 'synthetic', async (doc) => {
-        await insertRawDocument(db, doc);
-        await fold(db);
-      });
-      assert.ok(answer.kind === 'error' || (answer.kind === 'ok' && !answer.value.complete));
-      const held = () => db.getFirstAsync('select band_id from follows where band_id = 8002');
-      assert.ok(await held());
-      await rebuild(db);
-      assert.ok(await held());
-    } finally {
-      close();
-    }
+    });
+    assert.ok(answer.kind === 'error' || (answer.kind === 'ok' && !answer.value.complete));
+    const held = () => db.getFirstAsync('select band_id from follows where band_id = 8002');
+    assert.ok(await held());
+    await rebuild(db);
+    assert.ok(await held());
   }
 });
 
@@ -344,35 +332,31 @@ test('the session produces the receipt chain that admits a complete wishlist or 
   let clock = Date.now();
   t.mock.method(Date, 'now', () => (clock += 1000));
   for (const endpoint of [WISHLIST_ITEMS_ENDPOINT, FOLLOWING_BANDS_ENDPOINT] as const) {
-    const { db, close } = await openTestStore();
-    try {
-      await insertRawDocument(db, snapshotPage(endpoint, OLD_SNAPSHOT, [8001, 8002]));
-      await fold(db);
-      const wishlist = endpoint === WISHLIST_ITEMS_ENDPOINT;
-      let asked = 0;
-      t.mock.method(globalThis, 'fetch', async (_input: unknown, init: RequestInit = {}) => {
-        asked += 1;
-        if (asked === 2) assert.equal((JSON.parse(init.body as string) as { older_than_token: string }).older_than_token, 'one');
-        const body = asked === 1
-          ? wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8002 }], more_available: true, last_token: 'one' }
-            : { item_cache: { following_bands: { '8002': { band_id: 8002 } } }, following_bands: { item_count: 2, last_token: 'one' } }
-          : wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8003 }], more_available: false }
-            : { followeers: [{ band_id: 8003 }], more_available: false };
-        const text = !wishlist && asked === 1 ? `<script id="pagedata" data-blob="${JSON.stringify(body).replaceAll('"', '&quot;')}"></script>` : JSON.stringify(body);
-        return new Response(text, { headers: { 'content-type': !wishlist && asked === 1 ? 'text/html' : 'application/json' } });
-      });
-      const session = new BandcampSession();
-      const onDocument = async (doc: RawDocumentInput) => { await insertRawDocument(db, doc); await fold(db); };
-      const answer = wishlist ? await session.fetchWishlistItems(2214537, onDocument) : await session.fetchFollowingBands(2214537, 'synthetic', onDocument);
-      assert.deepEqual(answer, { kind: 'ok', value: { pages: 2, seen: 2, complete: true } });
-      const table = wishlist ? 'wishlist_items' : 'follows';
-      const column = wishlist ? 'item_id' : 'band_id';
-      const membership = async () => (await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id);
-      assert.deepEqual(await membership(), [8002, 8003]);
-      await rebuild(db);
-      assert.deepEqual(await membership(), [8002, 8003]);
-    } finally {
-      close();
-    }
+    const db = await testDb(t);
+    await insertRawDocument(db, snapshotPage(endpoint, OLD_SNAPSHOT, [8001, 8002]));
+    await fold(db);
+    const wishlist = endpoint === WISHLIST_ITEMS_ENDPOINT;
+    let asked = 0;
+    t.mock.method(globalThis, 'fetch', async (_input: unknown, init: RequestInit = {}) => {
+      asked += 1;
+      if (asked === 2) assert.equal((JSON.parse(init.body as string) as { older_than_token: string }).older_than_token, 'one');
+      const body = asked === 1
+        ? wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8002 }], more_available: true, last_token: 'one' }
+          : { item_cache: { following_bands: { '8002': { band_id: 8002 } } }, following_bands: { item_count: 2, last_token: 'one' } }
+        : wishlist ? { items: [{ tralbum_type: 'a', tralbum_id: 8003 }], more_available: false }
+          : { followeers: [{ band_id: 8003 }], more_available: false };
+      const text = !wishlist && asked === 1 ? `<script id="pagedata" data-blob="${JSON.stringify(body).replaceAll('"', '&quot;')}"></script>` : JSON.stringify(body);
+      return new Response(text, { headers: { 'content-type': !wishlist && asked === 1 ? 'text/html' : 'application/json' } });
+    });
+    const session = new BandcampSession();
+    const onDocument = async (doc: RawDocumentInput) => { await insertRawDocument(db, doc); await fold(db); };
+    const answer = wishlist ? await session.fetchWishlistItems(2214537, onDocument) : await session.fetchFollowingBands(2214537, 'synthetic', onDocument);
+    assert.deepEqual(answer, { kind: 'ok', value: { pages: 2, seen: 2, complete: true } });
+    const table = wishlist ? 'wishlist_items' : 'follows';
+    const column = wishlist ? 'item_id' : 'band_id';
+    const membership = async () => (await db.getAllAsync<{ id: number }>(`select ${column} as id from ${table} order by ${column}`)).map((row) => row.id);
+    assert.deepEqual(await membership(), [8002, 8003]);
+    await rebuild(db);
+    assert.deepEqual(await membership(), [8002, 8003]);
   }
 });

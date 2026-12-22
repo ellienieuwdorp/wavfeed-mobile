@@ -32,7 +32,7 @@ import {
   tralbumBlob,
 } from '../../test/fixtures';
 import { enterHistory, type History } from '../../test/history';
-import { openTestStore } from '../../test/nodeDb';
+import { testDb } from '../../test/nodeDb';
 import { buildCurated } from '../domain/curate';
 import { filterNewReleases, PEOPLE_MIN } from '../domain/releaseFilter';
 import { WALK_KEY, writeKv } from './kv';
@@ -50,15 +50,14 @@ import { insertRawDocument } from './rawDocuments';
 
 const NOW = new Date(Date.UTC(2026, 8, 25, 12, 0, 0));
 
-test('an empty store answers every view as the rules answer no Stories', async () => {
-  const { db, close } = await openTestStore();
+test('an empty store answers every view as the rules answer no Stories', async (t) => {
+  const db = await testDb(t);
   assert.deepEqual(await readCurated(db), buildCurated([]));
   assert.deepEqual(await readNewReleases(db, { now: NOW }), { upcoming: [], weeks: [] });
-  close();
 });
 
-test("the wishlist crumb's stand-in is the newest Story's Release on a bandcamp.com host", async () => {
-  const { db, close } = await openTestStore();
+test("the wishlist crumb's stand-in is the newest Story's Release on a bandcamp.com host", async (t) => {
+  const db = await testDb(t);
   assert.equal(await readNewestBandcampReleaseUrl(db), null);
   const held: readonly (readonly [number, string, string | null])[] = [
     [1, 'https://quietharbor.bandcamp.com/album/tidewater', '2026-09-01T00:00:00.000Z'],
@@ -83,11 +82,10 @@ test("the wishlist crumb's stand-in is the newest Story's Release on a bandcamp.
     );
   }
   assert.equal(await readNewestBandcampReleaseUrl(db), 'https://lowtidesound.bandcamp.com/album/salt-flats');
-  close();
 });
 
-test('the tracklist names every Track of a pre-order, and only the one let out plays', async () => {
-  const { db, close } = await openTestStore();
+test('the tracklist names every Track of a pre-order, and only the one let out plays', async (t) => {
+  const db = await testDb(t);
   const payload = releasePagePayload({ itemId: PREORDER_ITEM_ID, tralbum: preorderTralbumBlob() });
   await insertRawDocument(db, { endpoint: 'release_page', payload, fetchedAt: '2026-09-29T10:05:00.000Z' });
   const tracklist = await readTracklist(db, 'a', PREORDER_ITEM_ID);
@@ -98,11 +96,10 @@ test('the tracklist names every Track of a pre-order, and only the one let out p
     [3, '66602203', false, false],
     [4, '66602204', false, false],
   ]);
-  close();
 });
 
-test('the tracklist names the Tracks not out that a phone\'s page gives no id', async () => {
-  const { db, close } = await openTestStore();
+test('the tracklist names the Tracks not out that a phone\'s page gives no id', async (t) => {
+  const db = await testDb(t);
   const payload = releasePagePayload({ itemId: PREORDER_ITEM_ID, tralbum: phonePreorderTralbumBlob() });
   await insertRawDocument(db, { endpoint: 'release_page', payload, fetchedAt: '2026-09-29T10:05:00.000Z' });
   const tracklist = await readTracklist(db, 'a', PREORDER_ITEM_ID);
@@ -113,11 +110,10 @@ test('the tracklist names the Tracks not out that a phone\'s page gives no id', 
     [3, 'Wing Dust', null, false, false],
     [4, 'Moth Season', null, false, false],
   ]);
-  close();
 });
 
-test('in New releases a Feed Item sits on its release day, not on the day its one Story came', async () => {
-  const { db, close } = await openTestStore();
+test('in New releases a Feed Item sits on its release day, not on the day its one Story came', async (t) => {
+  const db = await testDb(t);
   // Out 14 August, its Story dated 18 August.
   const payload = feedPayload({ entries: [nrEntry()] });
   await insertRawDocument(db, { endpoint: 'fan_dash_feed_updates', payload, fetchedAt: '2026-08-18T08:00:00.000Z' });
@@ -127,11 +123,10 @@ test('in New releases a Feed Item sits on its release day, not on the day its on
     weeks.flatMap((week) => week.releases.map((placed) => [placed.key, placed.date])),
     [[`item:a:${ITEM_ID}`, new Date(2026, 7, 14)]],
   );
-  close();
 });
 
-test('a pre-order the feed names stays out of the released weeks until its page dates it onto the shelf', async () => {
-  const { db, close } = await openTestStore();
+test('a pre-order the feed names stays out of the released weeks until its page dates it onto the shelf', async (t) => {
+  const db = await testDb(t);
   const now = new Date(Date.UTC(2026, 8, 30, 12));
   const payload = feedPayload({ entries: [preorderNrEntry()] });
   await insertRawDocument(db, { endpoint: 'fan_dash_feed_updates', payload, fetchedAt: '2026-09-29T10:00:00.000Z' });
@@ -146,11 +141,10 @@ test('a pre-order the feed names stays out of the released weeks until its page 
   await insertRawDocument(db, { endpoint: 'release_page', payload: page, fetchedAt: '2026-09-29T10:05:00.000Z' });
   await fold(db);
   assert.deepEqual(await placed(), [[String(PREORDER_ITEM_ID)], [`drop:a:${PREORDER_ITEM_ID}:2026-09-29`]]);
-  close();
 });
 
-test("a reissue whose page states a day before its Story stays on the Story's day in New releases", async () => {
-  const { db, close } = await openTestStore();
+test("a reissue whose page states a day before its Story stays on the Story's day in New releases", async (t) => {
+  const db = await testDb(t);
   // A new_release with no new_date, dated by its Story on 18 August; the player reads its page, which says 1994.
   const feedRead = (fetchedAt: string, collected: number) => ({
     endpoint: 'fan_dash_feed_updates',
@@ -169,11 +163,10 @@ test("a reissue whose page states a day before its Story stays on the Story's da
     weeks.flatMap((week) => week.releases.map((placed) => [placed.key, placed.date])),
     [[`item:a:${ITEM_ID}`, new Date('2026-08-18T07:28:27.000Z')]],
   );
-  close();
 });
 
-test('a Track with no file on a Release that is out is out, with no preview', async () => {
-  const { db, close } = await openTestStore();
+test('a Track with no file on a Release that is out is out, with no preview', async (t) => {
+  const db = await testDb(t);
   await insertRawDocument(db, { endpoint: 'release_page', payload: releasePagePayload(), fetchedAt: '2026-09-29T10:05:00.000Z' });
   const tracks = (await readTracklist(db, 'a', ITEM_ID))?.tracks;
   assert.deepEqual(tracks?.map((track) => [track.title, track.out, track.streamUrl !== null]), [
@@ -181,11 +174,10 @@ test('a Track with no file on a Release that is out is out, with no preview', as
     ['Slow Harbour', true, true],
     ['Silt', true, false],
   ]);
-  close();
 });
 
-test("on New releases a Track bought before its album came out is a buyer on the album's released row", async () => {
-  const { db, close } = await openTestStore();
+test("on New releases a Track bought before its album came out is a buyer on the album's released row", async (t) => {
+  const db = await testDb(t);
   const trackBought = fpEntry({
     item_type: 't', item_id: 77001, album_id: ITEM_ID, item_title: 'Low Tide', item_url: 'https://nightgraft.bandcamp.com/track/low-tide',
     story_date: '10 Aug 2026 09:00:00 GMT', purchased: '10 Aug 2026 09:00:00 GMT',
@@ -197,11 +189,10 @@ test("on New releases a Track bought before its album came out is a buyer on the
     weeks.flatMap((week) => week.releases.map((entry) => [entry.key, 'buyers' in entry.release ? entry.release.buyers.map((fan) => fan.username) : []])),
     [[`item:a:${ITEM_ID}`, ['diggerfan']]],
   );
-  close();
 });
 
-test('on New releases an album only an early Track purchase reached carries its own wishlisters too', async () => {
-  const { db, close } = await openTestStore();
+test('on New releases an album only an early Track purchase reached carries its own wishlisters too', async (t) => {
+  const db = await testDb(t);
   const trackBought = fpEntry({
     item_type: 't', item_id: 77001, album_id: ITEM_ID, item_title: 'Low Tide', item_url: 'https://nightgraft.bandcamp.com/track/low-tide',
     story_date: '01 Aug 2026 09:00:00 GMT', purchased: '01 Aug 2026 09:00:00 GMT',
@@ -219,90 +210,84 @@ test('on New releases an album only an early Track purchase reached carries its 
     weeks.flatMap((week) => week.releases.map(({ key, release }) => [key, release.buyers.map((fan) => fan.username), release.wishlisters.map((fan) => fan.username)])),
     [[`bought:a:${ITEM_ID}`, ['diggerfan'], ['otherfan']]],
   );
-  close();
 });
 
-test('selected Releases retain older buyers and reviews beyond 50,000 newer Stories', async () => {
-  const { db, close } = await openTestStore();
-  try {
-    const now = new Date('2026-10-12T12:00:00.000Z');
-    const recent = new Date('2026-10-12T10:00:00.000Z').getTime();
-    const releases: History['releases'] = Array.from({ length: 100 }, (_, index) => ({
-      type: 'a', id: 10000 + index, band: 1000 + index,
-      at: Date.parse('2026-10-13T00:00:00.000Z'), shown: 'story',
-    }));
-    // Fold one set of buyers, then copy their purchases across the other 99 Releases in SQLite.
-    // The query needs 50,000 newer purchases. Only the older buyers and review below are under test.
-    const stories: History['stories'] = releases.flatMap((release, index) => [
-      { kind: 'nr' as const, fan: null, release, at: recent, why: null },
-      ...Array.from({ length: index === 0 ? 500 : 0 }, (_, fan) => ({
-        kind: 'fp' as const, fan: 100000 + fan, release, at: recent, why: null,
-      })),
-    ]);
-    await enterHistory(db, { releases, stories }, now);
-    await fold(db);
-    await db.execAsync(`
-      insert into stories (story_type, fan_id, fan_key, item_type, item_id, story_date, raw_document_id)
-      select b.story_type, b.fan_id, b.fan_key, n.item_type, n.item_id, b.story_date, b.raw_document_id
-      from stories b cross join stories n
-      where b.story_type = 'purchase' and n.story_type = 'new_release' and b.item_id <> n.item_id
-    `);
+test('selected Releases retain older buyers and reviews beyond 50,000 newer Stories', async (t) => {
+  const db = await testDb(t);
+  const now = new Date('2026-10-12T12:00:00.000Z');
+  const recent = new Date('2026-10-12T10:00:00.000Z').getTime();
+  const releases: History['releases'] = Array.from({ length: 100 }, (_, index) => ({
+    type: 'a', id: 10000 + index, band: 1000 + index,
+    at: Date.parse('2026-10-13T00:00:00.000Z'), shown: 'story',
+  }));
+  // Fold one set of buyers, then copy their purchases across the other 99 Releases in SQLite.
+  // The query needs 50,000 newer purchases. Only the older buyers and review below are under test.
+  const stories: History['stories'] = releases.flatMap((release, index) => [
+    { kind: 'nr' as const, fan: null, release, at: recent, why: null },
+    ...Array.from({ length: index === 0 ? 500 : 0 }, (_, fan) => ({
+      kind: 'fp' as const, fan: 100000 + fan, release, at: recent, why: null,
+    })),
+  ]);
+  await enterHistory(db, { releases, stories }, now);
+  await fold(db);
+  await db.execAsync(`
+    insert into stories (story_type, fan_id, fan_key, item_type, item_id, story_date, raw_document_id)
+    select b.story_type, b.fan_id, b.fan_key, n.item_type, n.item_id, b.story_date, b.raw_document_id
+    from stories b cross join stories n
+    where b.story_type = 'purchase' and n.story_type = 'new_release' and b.item_id <> n.item_id
+  `);
 
-    const thirdFanId = FAN_ID + 1;
-    const albumPurchase = (fanId: number, date: string) => fpEntry({
-      fan_id: fanId, story_date: date, purchased: date,
-      item_id: PREORDER_ITEM_ID, album_id: PREORDER_ITEM_ID,
-      item_title: 'Moth Season', album_title: 'Moth Season', item_url: PREORDER_URL, is_preorder: true,
-    });
-    await insertRawDocument(db, {
-      endpoint: 'fan_dash_feed_updates', fetchedAt: now.toISOString(),
-      payload: feedPayload({
-        entries: [
-          preorderTrackPurchase(2, { story_date: '01 Oct 2026 10:00:00 GMT', purchased: '01 Oct 2026 10:00:00 GMT', why: 'The older Track review' }),
-          albumPurchase(OTHER_FAN_ID, '02 Oct 2026 10:00:00 GMT'),
-          albumPurchase(thirdFanId, '12 Oct 2026 11:00:00 GMT'),
-          preorderNrEntry({ story_date: '12 Oct 2026 11:00:00 GMT' }),
-        ],
-        fanInfo: {
-          [String(FAN_ID)]: fanInfo(),
-          [String(OTHER_FAN_ID)]: fanInfo({ fan_id: OTHER_FAN_ID, username: 'secondfan' }),
-          [String(thirdFanId)]: fanInfo({ fan_id: thirdFanId, username: 'thirdfan' }),
-        },
-      }),
-    });
-    await insertRawDocument(db, {
-      endpoint: 'release_page', fetchedAt: now.toISOString(),
-      payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }),
-    });
-    await fold(db);
-    assert.equal((await db.getFirstAsync<{ n: number }>('select count(*) as n from stories'))?.n, 50104);
+  const thirdFanId = FAN_ID + 1;
+  const albumPurchase = (fanId: number, date: string) => fpEntry({
+    fan_id: fanId, story_date: date, purchased: date,
+    item_id: PREORDER_ITEM_ID, album_id: PREORDER_ITEM_ID,
+    item_title: 'Moth Season', album_title: 'Moth Season', item_url: PREORDER_URL, is_preorder: true,
+  });
+  await insertRawDocument(db, {
+    endpoint: 'fan_dash_feed_updates', fetchedAt: now.toISOString(),
+    payload: feedPayload({
+      entries: [
+        preorderTrackPurchase(2, { story_date: '01 Oct 2026 10:00:00 GMT', purchased: '01 Oct 2026 10:00:00 GMT', why: 'The older Track review' }),
+        albumPurchase(OTHER_FAN_ID, '02 Oct 2026 10:00:00 GMT'),
+        albumPurchase(thirdFanId, '12 Oct 2026 11:00:00 GMT'),
+        preorderNrEntry({ story_date: '12 Oct 2026 11:00:00 GMT' }),
+      ],
+      fanInfo: {
+        [String(FAN_ID)]: fanInfo(),
+        [String(OTHER_FAN_ID)]: fanInfo({ fan_id: OTHER_FAN_ID, username: 'secondfan' }),
+        [String(thirdFanId)]: fanInfo({ fan_id: thirdFanId, username: 'thirdfan' }),
+      },
+    }),
+  });
+  await insertRawDocument(db, {
+    endpoint: 'release_page', fetchedAt: now.toISOString(),
+    payload: releasePagePayload({ itemId: PREORDER_ITEM_ID, itemUrl: PREORDER_URL, tralbum: preorderTralbumBlob() }),
+  });
+  await fold(db);
+  assert.equal((await db.getFirstAsync<{ n: number }>('select count(*) as n from stories'))?.n, 50104);
 
-    const curated = (await readCurated(db)).newFromPages.find((item) => item.itemId === String(PREORDER_ITEM_ID));
-    assert.ok(curated);
-    const view = await readNewReleases(db, { now });
-    const upcoming = view.upcoming.find((item) => item.itemId === String(PREORDER_ITEM_ID));
-    assert.ok(upcoming);
-    const drawn = [...view.upcoming, ...view.weeks.flatMap((week) => week.releases.map((entry) => entry.release))];
-    assert.deepEqual({
-      trackDrawn: drawn.some((release) => release.itemType === 't' && release.itemId === String(preorderTrackId(2))),
-      curatedBuyers: curated.buyers.map((fan) => fan.fanId),
-      upcomingBuyers: upcoming.buyers.map((fan) => fan.fanId),
-      upcomingReviews: upcoming.reviews.map(({ text }) => text),
-    }, {
-      trackDrawn: false,
-      // Curated keeps the Track's own Story; the album's older purchase still belongs to its full read.
-      curatedBuyers: [thirdFanId, OTHER_FAN_ID].map(String),
-      upcomingBuyers: [thirdFanId, OTHER_FAN_ID, FAN_ID].map(String),
-      upcomingReviews: ['The older Track review'],
-    });
-  } finally {
-    close();
-  }
+  const curated = (await readCurated(db)).newFromPages.find((item) => item.itemId === String(PREORDER_ITEM_ID));
+  assert.ok(curated);
+  const view = await readNewReleases(db, { now });
+  const upcoming = view.upcoming.find((item) => item.itemId === String(PREORDER_ITEM_ID));
+  assert.ok(upcoming);
+  const drawn = [...view.upcoming, ...view.weeks.flatMap((week) => week.releases.map((entry) => entry.release))];
+  assert.deepEqual({
+    trackDrawn: drawn.some((release) => release.itemType === 't' && release.itemId === String(preorderTrackId(2))),
+    curatedBuyers: curated.buyers.map((fan) => fan.fanId),
+    upcomingBuyers: upcoming.buyers.map((fan) => fan.fanId),
+    upcomingReviews: upcoming.reviews.map(({ text }) => text),
+  }, {
+    trackDrawn: false,
+    // Curated keeps the Track's own Story; the album's older purchase still belongs to its full read.
+    curatedBuyers: [thirdFanId, OTHER_FAN_ID].map(String),
+    upcomingBuyers: [thirdFanId, OTHER_FAN_ID, FAN_ID].map(String),
+    upcomingReviews: ['The older Track review'],
+  });
 });
 
 test('released weeks keep the whole catalog while Upcoming retains its nearest 500', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const now = new Date('2026-10-12T23:59:59.999Z');
   const item = (id: number, date: string, type = 'album') => discographyItem({
     item_id: id, item_type: type, title: `Release ${id}`, release_date: date,
@@ -337,8 +322,7 @@ test('released weeks keep the whole catalog while Upcoming retains its nearest 5
 });
 
 test('an Upcoming Release a followed Fan bought stays on the shelf past 500 nearer ones', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const now = new Date('2026-10-12T23:59:59.999Z');
   const item = (id: number, date: string) => discographyItem({ item_id: id, item_type: 'album', title: `Release ${id}`, release_date: date });
   await insertRawDocument(db, {
@@ -370,8 +354,7 @@ test('an Upcoming Release a followed Fan bought stays on the shelf past 500 near
 });
 
 test('both Upcoming query halves preserve the GMT window, prior holding and follow-or-Story reach', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const item = (id: number, date: string | null, type = 'album', band = BAND_ID) => discographyItem({
     item_id: id, item_type: type, band_id: band, title: `Release ${id}`, release_date: date,
   });
@@ -414,8 +397,8 @@ test('both Upcoming query halves preserve the GMT window, prior holding and foll
   assert.deepEqual((await readNewReleases(db, { now: new Date('2026-10-13T00:00:00.000Z') })).upcoming.map((release) => release.itemId), ['4']);
 });
 
-test("a gather chain's counts: every feed page held, and only the release pages booked failed since the chain began", async () => {
-  const { db } = await openTestStore();
+test("a gather chain's counts: every feed page held, and only the release pages booked failed since the chain began", async (t) => {
+  const db = await testDb(t);
   const start = new Date(Date.UTC(2026, 8, 29, 12, 0, 0));
   const later = new Date(start.getTime() + 60_000);
   for (const itemId of [1, 2, 3]) {
@@ -429,8 +412,8 @@ test("a gather chain's counts: every feed page held, and only the release pages 
   assert.deepEqual(await readChainCounts(db, start), { feedPages: 3, releasePagesFailed: 1 });
 });
 
-test('while the first walk runs, a purchase older than its place in the feed shows once the walk has passed its answer', async () => {
-  const { db, close } = await openTestStore();
+test('while the first walk runs, a purchase older than its place in the feed shows once the walk has passed its answer', async (t) => {
+  const db = await testDb(t);
   const at = Date.parse('2026-09-25T10:00:00.000Z');
   const oldestStoryDate = at / 1000 - 3600;
   // Bought in August, in the feed an hour before the walk started.
@@ -443,12 +426,10 @@ test('while the first walk runs, a purchase older than its place in the feed sho
   };
   assert.deepEqual(await quotes(at / 1000), []);
   assert.deepEqual(await quotes(oldestStoryDate), ['Every track holds up.']);
-  close();
 });
 
 test('a replay recovers older discography entries without making up activity or replacing real links', async (t) => {
-  const { db, close } = await openTestStore();
-  t.after(close);
+  const db = await testDb(t);
   const fetchedAt = '2026-10-12T10:00:00.000Z';
   await insertRawDocument(db, { endpoint: 'following_bands', payload: followingBandsFirstPage(), fetchedAt });
   const item = discographyItem({ item_url: undefined, release_date: '20 Sep 2012 00:00:00 GMT', is_preorder: false, item_id: ITEM_ID });
