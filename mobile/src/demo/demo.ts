@@ -14,9 +14,9 @@ import type { ItemType } from '@/domain/types';
 import { asRecord, asTralbumType, readDate, readId, readText } from '@/domain/wire';
 import { EMPTY_GATHER_STATE, type GatherState } from '@/fetcher/sink';
 import { DAY_MS as DAY, HOUR_MS as HOUR } from '@/lib/time';
-import { GATHER_KEY } from '@/state/gatherSink';
+import { claimStore, GATHER_KEY } from '@/state/gatherSink';
 import { fold } from '@/store/projection';
-import { IDENTITY_KEY, type StoredIdentity, writeKv } from '@/store/kv';
+import { writeKv } from '@/store/kv';
 import { insertRawDocument } from '@/store/rawDocuments';
 
 import { DEMO_FAN_ID } from './fan';
@@ -249,8 +249,8 @@ export async function loadDemo(db: SQLiteDatabase, now: number = Date.now()): Pr
     { endpoint: FOLLOWING_BANDS_ENDPOINT, payload: followingBandsPayload(releases, now) },
   ];
   // First, as a sign-in empties only a store that names the Demo Fan, and a load can be cut short.
-  const identity: StoredIdentity = { fanId: DEMO_FAN_ID, username: '', name: null, avatarUrl: null };
-  await writeKv(db, IDENTITY_KEY, identity);
+  // A turn that found a signed-in Fan meanwhile keeps the store.
+  if ((await claimStore(db, { fanId: DEMO_FAN_ID, username: '' })).kind === 'refused') return;
   for (const [index, doc] of documents.entries()) {
     await insertRawDocument(db, { ...doc, fetchedAt: new Date(gatheredAt - (documents.length - index) * 200).toISOString() });
   }

@@ -9,6 +9,7 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { Identity } from '@/bandcamp/wire';
+import { isDemoFan } from '@/demo/fan';
 import { BAND_DETAILS_ENDPOINT } from '@/domain/endpoints';
 import type { SkippedCounts } from '@/domain/types';
 import { asRecord } from '@/domain/wire';
@@ -17,6 +18,7 @@ import { EMPTY_GATHER_STATE, ForeignFanError, type GatherSink, type GatherState,
 import { DEPTH_PROBE_MAX } from '@/fetcher/turn';
 import { devLog } from '@/lib/devLog';
 import { fanAvatarUrl } from '@/lib/format';
+import { installFan } from '@/notifications/ui/firstRun';
 import { deleteKv, GATHER_KEY, IDENTITY_KEY, readKv, type StoredIdentity, WALK_KEY, writeKv } from '@/store/kv';
 import { feedAnswerSpans, insertRawDocument } from '@/store/rawDocuments';
 import { markSwept, readSweepDue } from '@/store/queries';
@@ -28,8 +30,10 @@ import {
   readUpcomingDue,
 } from '@/store/enrichment';
 import { PROJECTION_REBUILDING_KEY, PROJECTION_VERSION, ensureProjectionVersion, type ReplayProgress } from '@/store/projection';
+import { emptyStore } from '@/store/schema';
 import { readReminderChecks } from '@/store/wishlistChecks';
 import { reportCode } from '@/tally/errors';
+import { APPEARANCE_KEY } from '@/theme/appearance';
 
 import { foldReported } from './land';
 
@@ -145,8 +149,7 @@ export function readStoredIdentity(db: SQLiteDatabase): Promise<StoredIdentity |
 }
 
 /** The probe's answer with the name and face the Projection holds for that Fan, if any; a missing handle keeps the last one. */
-export async function writeIdentity(db: SQLiteDatabase, identity: Identity, held?: StoredIdentity | null): Promise<boolean> {
-  const previous = held === undefined ? await readStoredIdentity(db) : held;
+async function writeIdentity(db: SQLiteDatabase, identity: Identity, previous: StoredIdentity | null): Promise<boolean> {
   const same = previous !== null && previous.fanId === identity.fanId;
   const fan = await db.getFirstAsync<{ name: string | null; image_id: number | null }>(
     'select name, image_id from fans where fan_id = ?',
@@ -159,8 +162,28 @@ export async function writeIdentity(db: SQLiteDatabase, identity: Identity, held
     avatarUrl: fan?.image_id != null ? fanAvatarUrl(fan.image_id) : same ? previous.avatarUrl : null,
   };
   if (same && previous.username === stored.username && previous.name === stored.name && previous.avatarUrl === stored.avatarUrl) return false;
-  await writeKv(db, IDENTITY_KEY, stored);
+  if (previous === null && !isDemoFan(identity.fanId)) await installFan(db, stored);
+  else await writeKv(db, IDENTITY_KEY, stored);
   return true;
+}
+
+type Claim = { readonly kind: 'held'; readonly changed: boolean } | { readonly kind: 'refused'; readonly owner: StoredIdentity };
+
+/**
+ * The one way a Fan or the Demo takes the store: Connect, a turn that finds a session and the first screen all queue
+ * here, so two of them never both see it empty. It belongs to the first Fan it held; only Connect may replace the Demo,
+ * whose theme choice stays. A failure leaves no Fan, for the next claim to install with setup still to come (ADR-0031).
+ */
+export function claimStore(db: SQLiteDatabase, identity: Identity, replaceDemo = false): Promise<Claim> {
+  return serial(async () => {
+    let held = await readStoredIdentity(db);
+    if (replaceDemo && isDemoFan(held?.fanId)) {
+      await emptyStore(db, [APPEARANCE_KEY]);
+      held = null;
+    }
+    if (held !== null && held.fanId !== identity.fanId) return { kind: 'refused', owner: held };
+    return { kind: 'held', changed: await writeIdentity(db, identity, held) };
+  });
 }
 
 /** The stored walk; one stored before the depth probe lacks its fields and reads as not probed, with no floor. */
@@ -201,16 +224,15 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     readGatherState: () => readStoredGather(db),
     async patchGatherState(patch) {
       if (patch.identity) {
-        const held = await readStoredIdentity(db);
-        // This store's feed belongs to the first Fan it held (the refusal line); another Fan gathers nothing here.
-        if (held !== null && held.fanId !== patch.identity.fanId) {
+        const claim = await claimStore(db, patch.identity);
+        // Another Fan gathers nothing here (the refusal line).
+        if (claim.kind === 'refused') {
           await patchGather(deps, { pausedReason: 'logged_out' });
           throw new ForeignFanError();
         }
         // The first probe also restores the view of a stopped walk. A pull and its
         // continuation recheck the account without rebuilding an unchanged list.
-        const changed = await writeIdentity(db, patch.identity, held);
-        if (firstProbe || changed) invalidate();
+        if (firstProbe || claim.changed) invalidate();
         firstProbe = false;
       }
       await patchGather(deps, patch, 'turn');

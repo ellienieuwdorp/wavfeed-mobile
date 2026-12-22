@@ -2,10 +2,11 @@
  * Root layout: the navigation theme and status bar from our tokens (DESIGN-UI section 6), following the system or
  * Settings > Appearance (`setAppearance`; expo-status-bar's `auto` would learn of a pick a round trip late), the app,
  * player, notice and sharing state, and a stack of the tabs, the player and Bought by sheets and Connect Bandcamp.
- * While the store holds no Fan the stack guards everything but the first screen and Connect. Sharing counts each
- * screen from here because native tab screens mount eagerly. Android's window takes the page tone so no sheet shows
- * a white edge in dark; gesture-handler's root view wraps everything for the row swipe; the splash covers startup
- * through the first layout (`launchCover.tsx`). Error capture installs on load, and `ErrorBoundary` is its last net.
+ * While the store holds no Fan the stack guards everything but the first screen and Connect, and until first-run setup
+ * is done everything but setup and Connect (ADR-0031). Sharing counts each screen from here because native tab screens
+ * mount eagerly. Android's window takes the page tone so no sheet shows a white edge in dark; gesture-handler's root
+ * view wraps everything for the row swipe; the splash covers startup through the first layout (`launchCover.tsx`).
+ * Error capture installs on load, and `ErrorBoundary` is its last net.
  */
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, usePathname, type Theme } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -119,19 +120,24 @@ export default function RootLayout() {
 
 /**
  * The routes a phone with no Fan may not reach sit behind `hasFan`; the first screen only before one. Without
- * `redirectTo` the router picks the first free route itself, which is Connect.
+ * `redirectTo` the router picks the first free route itself, which is Connect: also from the first screen, when a turn
+ * finds the Fan or Connect closes during its save. A pending setup is named as a route, so the router drops the tabs
+ * from the stack; behind a link they would stay mounted.
  */
 function GuardedStack() {
   const { c, dark } = useTokens();
-  const hasFan = useAppState().gather.identity !== null;
+  const { gather, settingUp } = useAppState();
+  const hasFan = gather.identity !== null;
   return (
     <Stack screenOptions={{ headerShown: false }}>
-      <Stack.Protected guard={!hasFan}>
+      <Stack.Protected guard={!hasFan} redirectTo={settingUp ? 'notifications' : undefined}>
         <Stack.Screen name="welcome" options={{ animation: 'fade', gestureEnabled: false }} />
       </Stack.Protected>
       <Stack.Protected guard={hasFan} redirectTo="/welcome">
-        <Stack.Screen name="(tabs)" />
         <Stack.Screen name="notifications" />
+      </Stack.Protected>
+      <Stack.Protected guard={hasFan && !settingUp} redirectTo={hasFan ? 'notifications' : '/welcome'}>
+        <Stack.Screen name="(tabs)" />
         <Stack.Screen
           name="player"
           options={

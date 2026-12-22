@@ -71,7 +71,8 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
   const setOn = useCallback(
     (next: boolean) => {
       setAnswer(next);
-      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(answer));
+      // A first answer that was not saved leaves updates off without asking again over the next question.
+      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(answer ?? false));
     },
     [db, answer],
   );

@@ -536,7 +536,7 @@ export const copy = {
   },
   /** Android's ask, once by itself and again when the switch is turned on (Play's disclosure for data fetched in the background). */
   keepUpAsk: {
-    title: 'Turn on background updates?',
+    title: 'Turn on background checks?',
     intro: 'Even when the app is closed, wavfeed can check Bandcamp for new releases.',
     reads: 'What wavfeed reads',
     feed: 'Your Bandcamp feed',

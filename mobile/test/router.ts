@@ -24,27 +24,29 @@ const linking = { getStateFromPath, config: { screens: { __root: { path: '', ...
 const { completeNavigationState, createSeededRootState } = load('expo-router/build/global-state/createSeededNavigationState');
 const { getNavigateAction } = load('expo-router/build/global-state/getNavigationAction');
 const { indexNavigationTree, reduceNavigationTree, resolveOrigin } = load('expo-router/build/global-state/reduceNavigationTree');
+const { getFocusedReplacement, redirectBlockedNavigation } = load('expo-router/build/layouts/blockedRoutes');
 const { StackRouter, TabRouter } = load('expo-router/build/react-navigation/routers/index');
 
-function reducers(state: State, held = new Map<string, unknown>()) {
+function reducers(state: State, blocked: Map<string, object>, held = new Map<string, unknown>()) {
   const router = (state.routeNames.includes('(feed)') ? TabRouter : StackRouter)({});
   held.set(state.key, { ...router, reduce: (now: State, action: unknown) =>
-    router.getStateForAction(now, action, { routeNames: now.routeNames, routeParamList: {}, routeGetIdList: {} }) });
-  for (const route of state.routes) if (route.state) reducers(route.state, held);
+    router.getStateForAction(now, redirectBlockedNavigation(action, now.routeNames, blocked), { routeNames: now.routeNames, routeParamList: {}, routeGetIdList: {} }) });
+  for (const route of state.routes) if (route.state) reducers(route.state, blocked, held);
   return held;
 }
 
 /** The state a launch from `link` starts in, before any navigation, then each of `pushed` over it. */
 export function navigation(link: string, ...pushed: string[]) {
   let state: State = createSeededRootState(getStateFromPath(link, linking.config), root);
-  const run = (action: { type: string; payload?: object; target?: string }, registry = reducers(state)) => {
+  let blocked = new Map<string, object>();
+  const run = (action: { type: string; payload?: object; target?: string }, registry = reducers(state, blocked)) => {
     const tree = indexNavigationTree(state);
     const { handled, nextState } = reduceNavigationTree(action, registry, { tree, origin: resolveOrigin(tree.rootNode, tree.nodes, registry) });
     assert.ok(handled, `The action '${action.type}' was not handled by any navigator.`);
     state = completeNavigationState(nextState, root);
   };
   const go = (type: string, href: string, withAnchor = false) => {
-    const registry = reducers(state);
+    const registry = reducers(state, blocked);
     run(getNavigateAction(href, {}, { linking, registry, routeNode: root }, type, withAnchor, undefined, undefined, state).action, registry);
   };
   pushed.forEach((href) => go('PUSH', href));
@@ -57,13 +59,16 @@ export function navigation(link: string, ...pushed: string[]) {
   const queue: (() => void)[] = [];
   const later = (type: string) => (href: string, { withAnchor = false } = {}) => { queue.push(() => go(type, href, withAnchor)); };
   const router = {
-    push: later('PUSH'), dismissTo: later('POP_TO'), replace: later('REPLACE'),
+    push: later('PUSH'), navigate: later('NAVIGATE'), dismissTo: later('POP_TO'), replace: later('REPLACE'),
     back: () => { queue.push(() => run({ type: 'GO_BACK' })); }, canGoBack: () => rootStack().index > 0,
   };
-  /** The guard a Fan closes: the root stack drops the first screen. */
-  const holdFan = () => {
-    const { key, routeNames } = rootStack();
-    run({ type: 'ROUTE_NAMES_CHANGED', payload: { routeNames: routeNames.filter((name) => name !== 'welcome') }, target: key });
+  /** The guards a Fan moves (firstScreen.test.ts reads the layout's own): the first screen goes, and a pending setup shuts all but itself and Connect. */
+  const holdFan = (settingUp = false) => {
+    const stack = rootStack();
+    const names: string[] = root.children.map(({ route }: { route: string }) => route).filter((name: string) => name !== 'welcome');
+    const routeNames = settingUp ? ['notifications', 'connect'] : names;
+    blocked = new Map(names.filter((name) => !routeNames.includes(name)).map((name) => [name, { name: 'notifications', redirect: true }]));
+    run({ type: 'ROUTE_NAMES_CHANGED', payload: { routeNames, replacement: getFocusedReplacement(stack, routeNames, blocked) }, target: stack.key });
   };
   /** The focused stack's screens, all mounted, from the one Back ends at to the one in front. */
   const screens = (): Screen[] => {

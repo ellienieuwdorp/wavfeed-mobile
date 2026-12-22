@@ -3,6 +3,7 @@
  * it into the transport before the chrome first draws, saves it on a start, a pause and a Track change, every 10 s
  * while playing and on leaving the foreground, and empties the transport when the store's Fan changes under it, as a
  * sign-in does after the Demo. Saves are kept under the Fan, so neither the Demo nor an account restores the other's.
+ * First-run setup resumed by a sign-in closes every screen with the controls, so it saves and empties too (ADR-0031).
  */
 import type { SQLiteDatabase } from 'expo-sqlite';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -16,10 +17,11 @@ export const SAVE_EVERY_MS = 10_000;
 export const RESTORE_WAIT_MS = 1_500;
 
 /** Whether the restore has settled, so the chrome draws its first frame with what it restored. */
-export function useResume(transport: Transport, clock: PlayerClock, db: SQLiteDatabase, fanId: number | null): boolean {
+export function useResume(transport: Transport, clock: PlayerClock, db: SQLiteDatabase, fanId: number | null, settingUp: boolean): boolean {
   const [ready, setReady] = useState(false);
   const [launchFan] = useState(fanId);
   const clockRef = useRef(clock);
+  const fanSeen = useRef(fanId);
   const { restore, forget } = transport;
 
   useEffect(() => {
@@ -46,8 +48,9 @@ export function useResume(transport: Transport, clock: PlayerClock, db: SQLiteDa
     };
   }, [db, launchFan, restore]);
 
+  // What another Fan left in the transport is theirs until it is emptied below, never the new Fan's to save.
   const save = useEffectEvent(() => {
-    if (!ready || fanId === null || transport.status !== 'ready' || transport.release === null) return;
+    if (!ready || fanId === null || fanId !== fanSeen.current || transport.status !== 'ready' || transport.release === null) return;
     const trackId = transport.track?.trackId ?? null;
     void savePlayback(db, savedPlayback(fanId, transport.release, trackId, clockRef.current.position)).catch(() => undefined);
   });
@@ -69,11 +72,11 @@ export function useResume(transport: Transport, clock: PlayerClock, db: SQLiteDa
     return () => subscription.remove();
   }, []);
 
-  const fanSeen = useRef(fanId);
   useEffect(() => {
-    if (fanSeen.current !== null && fanId !== fanSeen.current) forget();
+    if (settingUp) save();
+    if (settingUp || (fanSeen.current !== null && fanId !== fanSeen.current)) forget();
     fanSeen.current = fanId;
-  }, [fanId, forget]);
+  }, [fanId, settingUp, forget]);
 
   return ready;
 }

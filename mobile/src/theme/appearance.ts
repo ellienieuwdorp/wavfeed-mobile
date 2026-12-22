@@ -5,7 +5,7 @@ import type { Appearance } from 'react-native';
 import { listeners } from '@/lib/listeners';
 import { readKv, writeKv } from '@/store/kv';
 
-const KEY = 'appearance';
+export const APPEARANCE_KEY = 'appearance';
 type Choice = 'light' | 'dark' | 'system';
 
 export function appearancePreference(native: Pick<typeof Appearance, 'getColorScheme' | 'setColorScheme'>) {
@@ -26,7 +26,7 @@ export function appearancePreference(native: Pick<typeof Appearance, 'getColorSc
   }
 
   async function restore(db: SQLiteDatabase) {
-    const stored = await readKv<unknown>(db, KEY).catch(() => null);
+    const stored = await readKv<unknown>(db, APPEARANCE_KEY).catch(() => null);
     saved = stored === 'light' || stored === 'dark' ? stored : 'system';
     apply(saved);
   }
@@ -35,7 +35,7 @@ export function appearancePreference(native: Pick<typeof Appearance, 'getColorSc
   function setAppearance(db: SQLiteDatabase, next: Choice) {
     if (next === choice) return pending;
     apply(next);
-    const write = pending.then(() => writeKv(db, KEY, next)).then(
+    const write = pending.then(() => writeKv(db, APPEARANCE_KEY, next)).then(
       () => { saved = next; },
       () => { if (pending === write) apply(saved); },
     );

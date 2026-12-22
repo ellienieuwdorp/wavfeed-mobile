@@ -13,6 +13,7 @@ import { copy } from '@/copy';
 import { SAMPLE_MODE } from '@/dev/sampleMode';
 import { announce } from '@/lib/a11y';
 import { closeSheet } from '@/lib/sheet';
+import { setupFan } from '@/notifications/ui/firstRun';
 import { useAppState } from '@/state/appState';
 import { readStoredIdentity } from '@/state/gatherSink';
 import { saveSignIn } from '@/state/signIn';
@@ -169,12 +170,14 @@ function SignIn({ visit }: { visit: Visit }) {
     const result = await saveSignIn({
       db,
       invalidate,
-      // The router moves after the Fan is published, when the guard has taken the first screen from under Connect.
+      // The router moves after the Fan is published, when the guard has taken the first screen or the Demo's tabs from
+      // under Connect. Setup takes Connect's place, or is still under it when a link opened Connect.
       setGather(next) {
         if (!signal.aborted) {
           checks.current?.cancel();
           signedIn();
-          if (firstFan) router.replace('/');
+          if (next.identity && setupFan() === next.identity.fanId) router.dismissTo('/notifications');
+          else if (firstFan) router.replace('/');
           else closeSheet();
         }
         setGather(next);

@@ -119,6 +119,7 @@ function mount(file: string, db: SQLiteDatabase, provider = false, filter: Filte
     '@/theme/tokens': { appearance: { restore: async () => undefined } },
     '@/domain/endpoints': endpoints, '@/fetcher/sink': { EMPTY_GATHER_STATE },
     '@/tally/errors': { reportCode: () => assert.fail('query failed') },
+    '@/notifications/ui/firstRun': { loadSetup: async () => undefined, useSetupFan: () => 25 },
     '@/wishlist/membership': {}, './standing': standing, './gatherSink': gatherSink, './historyReads': historyReads, './land': land,
     './mountedScreens': mountedScreens, './storeHandle': { ...storeHandle, openSharedStore: async () => db },
   });
@@ -254,12 +255,12 @@ test('progress updates reach the header without waking screens or rows until sta
   const app = at.app(), rows = at.rows();
   app.setGather({ ...at.detail(), identity: { ...identity }, storiesSoFar: 100, phase: 'walking' });
   await at.read();
-  assert.equal(at.detail().storiesSoFar, 100);
+  assert.deepEqual([at.detail().storiesSoFar, app.settingUp], [100, true]);
   assert.equal(at.app(), app);
   assert.equal(at.rows(), rows);
   app.setGather({ ...at.detail(), pausedReason: 'logged_out' });
   await at.read();
-  assert.equal(at.app().gather.pausedReason, 'logged_out');
+  assert.deepEqual([at.app().gather.pausedReason, at.app().settingUp], ['logged_out', false]);
   assert.notEqual(at.rows(), rows);
 });
 

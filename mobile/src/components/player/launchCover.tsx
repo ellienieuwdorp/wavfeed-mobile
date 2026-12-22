@@ -52,9 +52,10 @@ export function AccessoryLayout({ children }: { children: ReactNode }) {
 export function LaunchCover({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
   const { c } = useTokens();
-  const hasFan = useAppState().gather.identity !== null;
+  const { gather, settingUp } = useAppState();
+  const hasFan = gather.identity !== null;
   const [returning] = useState(hasFan);
-  const waitForPlayer = returning && playerInAccessory();
+  const waitForPlayer = returning && !settingUp && playerInAccessory();
   const [gone, setGone] = useState(launchFinished);
   const [displayed, setDisplayed] = useState(false);
   const [laidOut, setLaidOut] = useState(false);
