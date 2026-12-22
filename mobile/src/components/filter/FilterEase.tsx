@@ -1,15 +1,15 @@
 /**
  * A filter change eased in the lists it narrows (the author's request of 2026-10-15): rows that
  * leave fade out, rows that arrive fade in and the rest slide to their places, about 260 ms on a gentle ease. A cell
- * carries Reanimated layout animations only while it is armed, React state the cells read, raised while the Filters
- * sheet is open and while a list draws a filter change, and lowered once that change's animations have run; at rest a
- * cell is a plain view that follows every relayout (a scroll, a pull to refresh, a text size change). Armed, the
- * worklets ask `landing`, raised on the UI thread once a tap has committed in the sheet and the list's render is still
- * to come and lowered a little after that render lands; any other relayout, and a cell off screen, moves at once. With
- * reduce motion on neither is raised.
+ * carries Reanimated layout animations only while it is armed, React state the cells read, raised while a list draws a
+ * filter change and lowered once that change's animations have run; opening or closing the Filters sheet leaves it
+ * alone. At rest a cell has no animation and follows every relayout (a scroll, a pull to refresh, a text size change).
+ * It is the same component armed or not, so what it holds stays mounted. Armed, the worklets ask `landing`, raised on
+ * the UI thread once a tap has committed in the sheet and the list's render is still to come and lowered a little after
+ * that render lands; any other relayout, and a cell off screen, moves at once. With reduce motion on neither is raised.
  */
 import { useDeferredValue, useEffect, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from 'react';
-import { View, type VirtualizedListProps, type ViewProps } from 'react-native';
+import type { VirtualizedListProps, ViewProps } from 'react-native';
 import Animated, {
   Easing,
   FadeIn,
@@ -49,14 +49,13 @@ const ARMED_MS = MOVE.duration + ARRIVE.duration + 60;
 /**
  * The beat a list waits after the sheet's last change before it renders the new settings: the tapped control's tick and
  * pressed tone (about 200 ms, components/filter/Controls.tsx) finish before the list's new rows are mounted on the same
- * UI thread, and taps closer together than the beat render the list once.
+ * UI thread, and taps closer together than the beat render the list once. The cells are armed as the beat starts, so
+ * their animations are set before the rows they move render.
  */
 const BEAT_MS = 150;
 
 const landing = makeMutable(false);
 
-/** What holds the cells armed: an open Filters sheet, and each list drawing a filter change. */
-const holders = new Set<object>();
 /** The lists drawing a filter change now; New releases and the Upcoming list can both be mounted. */
 const drawing = new Set<object>();
 let armed = false;
@@ -69,19 +68,13 @@ function setArmed(on: boolean) {
   notifyArmed();
 }
 
-function hold(holder: object, on: boolean) {
-  if (on) holders.add(holder);
-  else holders.delete(holder);
-  clearTimeout(disarm);
-  if (holders.size > 0) setArmed(true);
-  else disarm = setTimeout(() => setArmed(false), ARMED_MS);
-}
-
 function draw(list: object, on: boolean) {
   if (on) drawing.add(list);
   else drawing.delete(list);
   landing.set(drawing.size > 0);
-  hold(list, on);
+  clearTimeout(disarm);
+  if (drawing.size > 0) setArmed(true);
+  else disarm = setTimeout(() => setArmed(false), ARMED_MS);
 }
 
 const readArmed = () => armed;
@@ -95,20 +88,6 @@ function useStill(): boolean {
   const live = useReduceMotion();
   const atLaunch = useReducedMotion();
   return live || atLaunch;
-}
-
-/**
- * Arms the cells while the Filters sheet is open, so the work of arming them is done before a tap and never on the
- * frames that answer one. With reduce motion on it arms nothing.
- */
-export function useArmWhileOpen() {
-  const still = useStill();
-  useEffect(() => {
-    if (still) return;
-    const sheet = {};
-    hold(sheet, true);
-    return () => hold(sheet, false);
-  }, [still]);
 }
 
 /**
@@ -263,23 +242,15 @@ type CellRendererProps = ComponentProps<NonNullable<VirtualizedListProps['CellRe
 /**
  * A FlatList's `CellRendererComponent` for a vertical list the filter narrows. It passes on `onFocusCapture`, which
  * moves the list's render window to a cell keyboard focus enters; ViewProps does not type it, so it goes by spread.
+ * Arming only sets props: a second component type here would remount every row on screen and load its artwork again.
  */
-export function FilterEaseCell({ children, style, pooled, shift, onLayout, onFocusCapture, onTouchStart }:
+export function FilterEaseCell({ children, style, shift, onLayout, onFocusCapture, onTouchStart }:
   Partial<CellRendererProps> & Pick<ViewProps, 'onTouchStart'> & {
-    pooled?: boolean;
     // Sticky headers transfer style to their parent. Keep the pull on the animated child.
     shift?: ComponentProps<typeof Animated.View>['style'];
   }) {
   const on = useArmed();
   const landing = useLanding('releases');
-  // Keep the shelf and focusable list mounted when the filter sheet arms animations.
-  if (pooled && !on && !landing && !shift) {
-    return (
-      <View style={style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}>
-        {children}
-      </View>
-    );
-  }
   return (
     <Animated.View style={shift ? [style, shift] : style} onLayout={onLayout} onTouchStart={onTouchStart} {...{ onFocusCapture }}
       entering={on ? arriveDown : landing} exiting={on ? leaveDown : undefined} layout={on ? moveDown : undefined}>
