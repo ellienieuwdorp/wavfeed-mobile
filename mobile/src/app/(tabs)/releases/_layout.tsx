@@ -4,12 +4,12 @@
  * push within the stack or the Filters sheet over it blurs the tab but leaves it selected.
  */
 import { useNavigation, usePathname } from 'expo-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
 import { FILTERS_ROUTE } from '@/components/filter/FilterButton';
 import { TabStack } from '@/components/TabStack';
 import { copy } from '@/copy';
-import { useLaunchSettled } from '@/lib/launch';
+import { useTabsWarm } from '@/lib/launch';
 import { releaseDayKey, useNow } from '@/lib/useNow';
 import { useAppState, useLiveQuery } from '@/state/appState';
 import { endLink, publishView, useReleaseFilter } from '@/state/releaseFilter';
@@ -23,8 +23,11 @@ export default function Layout() {
   // One query serves both lists and stays live behind Filters. Classification changes at GMT midnight (ADR-0017).
   const path = usePathname();
   const filtersOpen = path === FILTERS_ROUTE;
-  // Native tabs mount together. Keep the full history off the launch path unless it is the destination.
-  const ready = useLaunchSettled() || path.startsWith('/releases') || filtersOpen;
+  // The store answers one read at a time. Keep the full history behind Feed's first, at launch and after setup, unless
+  // it is the destination. Once started it stays live.
+  const due = useTabsWarm() || path.startsWith('/releases') || filtersOpen;
+  const [ready, setReady] = useState(due);
+  if (due && !ready) setReady(true);
   const releaseDate = releaseDayKey(useNow());
   const { visit } = useReleaseFilter();
   const answer = useLiveQuery(async (store) => ready ? ({

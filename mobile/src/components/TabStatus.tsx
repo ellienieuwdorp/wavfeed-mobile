@@ -36,7 +36,7 @@ export function TabStatusProvider({ children }: { children: ReactNode }) {
   const now = useNow();
   const next = preview && gather.initialWalkDone && !gather.pausedReason
     ? gatherStatus({ ...gather, phase: preview.phase, lastSuccessAt: preview.finishedAt }, preview.finishedAt === null, null, null, now)
-    : gatherStatus(gather, running, held?.walk ?? null, held?.coverage ?? null, now, withHistory, batch);
+    : gatherStatus(gather, running, held?.walk ?? null, held?.coverage, now, withHistory, batch);
   // Preserve progress between turns and tabs. Only a successful gather gets a final stroke.
   const [peak, setPeak] = useState(0);
   const fraction = recent === null ? next?.fraction ?? 0 : peak;

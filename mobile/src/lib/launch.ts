@@ -25,10 +25,23 @@ export function welcomeMarkDisplayed(): void {
   notify();
 }
 
-export function feedRead(): void {
-  if (finished || feedReady) return;
-  feedReady = true;
-  notify();
+/** Holds while the Feed that read stays mounted: its tabs can close and open again (ADR-0031). */
+export function feedRead(): () => void {
+  const set = (ready: boolean) => {
+    feedReady = ready;
+    notify();
+  };
+  set(true);
+  return () => set(false);
+}
+
+/** Native tabs mount together. The others start their own reads once Feed has its answer and the cover is gone. */
+export function useTabsWarm(): boolean {
+  return useSyncExternalStore(subscribe, () => settled && feedReady);
+}
+
+export function useLaunchFinished(): boolean {
+  return useSyncExternalStore(subscribe, launchFinished);
 }
 
 // A notification or deep link can open another screen without ever mounting Feed.

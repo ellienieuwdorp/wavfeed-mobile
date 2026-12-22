@@ -233,21 +233,22 @@ function moveAcross(v: LayoutAnimationsValues): LayoutAnimation {
  * The views whose skeleton is up (components/FirstLoad.tsx) or still fading: what mounts as one goes fades in, a list's
  * later batches included.
  */
-const awaited = new Set<FirstLoadView>();
+const awaited = new Set<{ readonly view: FirstLoadView }>();
 export type FirstLoadView = 'feed' | 'releases';
 const LAND_MS = 260;
 const LAND = FadeIn.duration(LAND_MS);
 
 /** Marks `view` as awaited until the returned cleanup runs. */
 export function awaitFirstLoad(view: FirstLoadView): () => void {
-  awaited.add(view);
+  const skeleton = { view };
+  awaited.add(skeleton);
   return () => {
-    setTimeout(() => awaited.delete(view), LAND_MS);
+    setTimeout(() => awaited.delete(skeleton), LAND_MS);
   };
 }
 
 function useLanding(view: FirstLoadView) {
-  return useState(() => (awaited.has(view) ? LAND : undefined))[0];
+  return useState(() => ([...awaited].some((skeleton) => skeleton.view === view) ? LAND : undefined))[0];
 }
 
 /** The Feed's modules, fading in where they replace its skeleton and drawn at once on any other read. */
