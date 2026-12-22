@@ -75,6 +75,19 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
 
 const gather = { identity: { fanId: 7 }, pausedReason: null, initialWalkDone: false };
 
+test('release alerts count selected pages without a visible explanation', () => {
+  const render = mount('./Controls.tsx', {
+    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { hairlineWidth: 1 } },
+  });
+  let p = NO_REMINDERS;
+  for (const [id, count] of [['', '0 pages'], ['1', '1 page'], ['2', '2 pages']]) {
+    if (id) p = { ...p, pages: pageChoices(p, id, 'full') };
+    const labels = render({ p }).map(({ props }) => props.children);
+    assert.ok(labels.includes('Release alerts') && labels.includes(count));
+    assert.ok(!labels.includes(words.pageHelp));
+  }
+});
+
 test('wishlist reminders start off, suggest all albums and remember an explicit choice', () => {
   let p = NO_REMINDERS;
   const render = mount('./Controls.tsx', {

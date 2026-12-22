@@ -1,4 +1,4 @@
-/** The Updates group shows effective reminder status alongside Background updates (ADR-0029, ADR-0031). */
+/** The New music group shows effective reminder status alongside Background updates (ADR-0029, ADR-0031). */
 import { isRunningInExpoGo } from 'expo';
 import { router } from 'expo-router';
 import { Platform, useWindowDimensions, View } from 'react-native';
@@ -28,7 +28,8 @@ function topics(p: Preferences) {
     p.frequency === 'daily' ? words.dailyRoundup : p.frequency === 'weekly' ? words.roundup : null,
     p.friday ? words.friday : null,
     p.wishlist !== 'off' || Object.values(p.watches).some(Boolean) ? words.wishlist : null,
-    pages ? s.notificationPages(pages) : null,
+    pages ? words.releaseAlerts : null,
+    pages ? words.pageCount(pages) : null,
   ]);
 }
 

@@ -61,12 +61,12 @@ export function Master({ on, toggle, busy, detail, recover, retry }: {
   );
 }
 
-function TopicLabel({ title, detail }: { title: string; detail: string }) {
+function TopicLabel({ title, detail }: { title: string; detail?: string }) {
   const { c } = useTokens();
   return (
     <View style={{ flex: 1, gap: 3 }}>
       <Type style={{ fontSize: ios ? 17 : 16, lineHeight: 22, fontWeight: ios ? '600' : '500', color: c.ink }}>{title}</Type>
-      <Type style={{ ...detailText, color: c.sub }}>{detail}</Type>
+      {detail ? <Type style={{ ...detailText, color: c.sub }}>{detail}</Type> : null}
     </View>
   );
 }
@@ -135,11 +135,11 @@ export function Controls({ p, change, now, show, choosePages }: {
             segments={[{ key: 'always', label: words.always }, { key: 'ask', label: words.ask }]} />
         </Topic>
         <Tile>
-          <Pressable onPress={choosePages} accessibilityRole="button" accessibilityLabel={words.pages}
+          <Pressable onPress={choosePages} accessibilityRole="button" accessibilityLabel={words.releaseAlerts}
             accessibilityHint={words.pageHelp} accessibilityValue={{ text: words.count(count) }} android_ripple={ripple(c.track)}
             style={({ pressed }) => ({ ...row, gap: 8, opacity: pressedOpacity(pressed) })}>
-            <TopicLabel title={words.pages} detail={words.pageHelp} />
-            <Type style={{ color: c.sub, fontSize: ios ? 17 : 16 }}>{count}</Type>
+            <TopicLabel title={words.releaseAlerts} />
+            <Type style={{ color: c.sub, fontSize: ios ? 17 : 16, maxWidth: '45%', textAlign: 'right' }}>{words.pageCount(count)}</Type>
             <Glyph name="chevron" size={ios ? 14 : 22} colour={c.sub} />
           </Pressable>
         </Tile>

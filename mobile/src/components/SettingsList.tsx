@@ -101,11 +101,11 @@ export function Cell({
       unstable_pressDelay={SCROLL_PRESS_DELAY_MS}
       style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', paddingLeft: INSET, backgroundColor: pressed ? PRESS_FLASH : undefined })}
     >
-      {leading ? <View style={{ marginRight: 12 }}>{leading}</View> : null}
+      {leading ? <View style={{ marginRight: strong ? 16 : 12 }}>{leading}</View> : null}
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingRight: INSET }}>
         {!last ? <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: StyleSheet.hairlineWidth, backgroundColor: c.border }} /> : null}
         <View style={{ flex: 1, gap: 2, paddingVertical: ROW_PAD }}>
-          {title ? <Type style={{ fontSize: TITLE, lineHeight: 22, fontWeight: strong ? '600' : '400', color: inkOf(c, tone) }}>{title}</Type> : null}
+          {title ? <Type style={{ fontSize: strong ? 18 : TITLE, lineHeight: 22, fontWeight: strong ? '600' : '400', color: inkOf(c, tone) }}>{title}</Type> : null}
           {typeof sub === 'string' ? <Type style={{ ...TILE_SUB, color: c.sub }}>{sub}</Type> : sub}
         </View>
         {busy ? <ActivityIndicator size="small" /> : trailing}
@@ -170,7 +170,7 @@ export function TileRow({
       >
         {leading}
         <View style={{ flex: 1, gap: 2 }}>
-          <Type style={{ ...TILE_TITLE, fontWeight: strong ? '500' : '400', color: inkOf(c, tone) }}>{title}</Type>
+          <Type style={{ ...TILE_TITLE, ...(strong ? { fontSize: 18, fontWeight: '600' } as const : {}), color: inkOf(c, tone) }}>{title}</Type>
           {sub ? <Type style={{ ...TILE_SUB, color: c.sub }}>{sub}</Type> : null}
         </View>
         {busy ? <ActivityIndicator size={24} color={c.accent} /> : trailing}

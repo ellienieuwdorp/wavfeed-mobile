@@ -19,7 +19,7 @@ export function KeepUpSwitch() {
   const android = Platform.OS === 'android';
   return (
     <>
-      <SwitchCell icon="refresh" title={s.keepUp} sub={blocked ? s.refreshOff : s.keepUpFoot} value={on}
+      <SwitchCell icon="refresh" title={s.keepUp} sub={blocked ? s.refreshOff : undefined} value={on}
         onChange={(next) => android && next ? setAsking(true) : setOn(next)} />
       {blocked ? <Cell title={s.openSettings} tone="accent" onPress={() => void openSettings().catch(() => undefined)} /> : null}
       {asking ? (
