@@ -116,7 +116,7 @@ export type FeedUpdatesPage = {
   readonly newestStoryDate: number | null;
 };
 
-/** A paginated walk. `complete` is false when a cap or a stuck cursor ended it: additive only. */
+/** A paginated walk. `complete` is false when a cap, a stuck cursor or an unreadable entry left it short: additive only. */
 export type ListWalk = {
   readonly pages: number;
   readonly seen: number;
@@ -494,6 +494,7 @@ export class BandcampSession {
     let token = `${Math.floor(startedAt.getTime() / 1000)}::a::`;
     let seen = 0;
     let pages = 0;
+    let readable = true;
 
     for (let page = 0; page < WISHLIST_ITEMS_MAX_PAGES; page += 1) {
       if (page > 0 && canContinue && !canContinue()) break;
@@ -519,9 +520,10 @@ export class BandcampSession {
       await onDocument({ endpoint: WISHLIST_ITEMS_ENDPOINT, payload, fetchedAt });
       pages += 1;
       seen += body.items.length;
-      if (parseWishlistItems(payload).skipped.unparsable > 0) break;
+      // One unreadable entry keeps the whole walk additive; the pages after it still land (ADR-0017).
+      if (parseWishlistItems(payload).skipped.unparsable > 0) readable = false;
       // An empty page with more_available is not the end: gifts are filtered server-side.
-      if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: body.more_available === false } };
+      if (body.more_available !== true) return { kind: 'ok', value: { pages, seen, complete: readable && body.more_available === false } };
       const next = typeof body.last_token === 'string' ? body.last_token : null;
       if (next === null || next === token) break;
       token = next;
