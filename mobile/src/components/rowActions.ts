@@ -36,7 +36,7 @@ export function spokenActions<Fan>(actions: readonly RowAction[], fans: readonly
 }
 
 /** The heart's state as the iOS row's label says it after the facts; off and not asked yet say nothing. */
-export function heardWishlist(membership: Membership): string | null {
+function heardWishlist(membership: Membership): string | null {
   return membership.known && membership.on ? copy.heart.on : null;
 }
 

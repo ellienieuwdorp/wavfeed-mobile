@@ -418,6 +418,7 @@ export const copy = {
     remove: 'Remove from your Bandcamp wishlist',
     open: 'Open on Bandcamp',
     share: 'Share',
+    more: 'More actions',
     cancel: 'Cancel',
   },
   /** The row's wishlist swipe: the panel's word past the commit point, and Android's snackbar. */
