@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { drawn, hooks, load } from '../../../test/compile';
+import { drawn, hooks, load, native } from '../../../test/compile';
 import * as listeners from '@/lib/listeners';
 import * as filter from '@/domain/releaseFilter';
 import * as filterSettings from '@/state/filterSettings';
@@ -14,8 +14,6 @@ import * as rowWindow from '../rowWindow';
 type Cell = { type: unknown; props: { style?: { position?: string }; entering?: unknown; exiting?: unknown; layout?: unknown } };
 const { NOTHING_CHOSEN, withTag } = filterSettings;
 const dub = withTag(NOTHING_CHOSEN, 'dub', true);
-/** Stands for whatever a module asks of a native one: any member, any call, and nothing once printed or added. */
-const native: unknown = new Proxy(() => undefined, { get: (_, key) => key === Symbol.toPrimitive ? () => '' : native, apply: () => native });
 
 for (const reduce of [false, true]) {
   test(`the sheet remounts no row and only a change ${reduce ? 'is drawn, at once with reduce motion on' : 'eases them'}`, (t) => {

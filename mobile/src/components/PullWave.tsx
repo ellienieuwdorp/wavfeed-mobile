@@ -29,9 +29,13 @@ function clock(): number {
   return Date.now();
 }
 
+// The last points of UIKit's rebound take over half a second. A shorter contraction
+// pulls the far side of the wave across the screen while the rows are still easing.
+const CONTRACT = 900;
+
 function contract() {
   'worklet';
-  return withTiming(0, { duration: 370, easing: Easing.inOut(Easing.quad) });
+  return withTiming(0, { duration: CONTRACT, easing: Easing.inOut(Easing.quad) });
 }
 
 export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh>) {
@@ -41,11 +45,6 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
   const reduce = useReduceMotion();
   // Let UIKit finish the current rebound. Switching off bounces mid-return snaps the rows through the wave.
   const [returning, setReturning] = useState(false);
-  useEffect(() => {
-    if (!returning) return;
-    const timer = setTimeout(() => setReturning(false), 350);
-    return () => clearTimeout(timer);
-  }, [returning]);
   const release = () => {
     if (ios) setReturning(true);
     onRefresh();
@@ -123,6 +122,10 @@ export function usePullWave({ enabled, onRefresh }: ReturnType<typeof useRefresh
       held.set(false);
       drag.set(Math.max(0, -event.contentOffset.y - top));
       finish(true);
+    },
+    onMomentumEnd: (event) => {
+      // Catching the rows again also ends their momentum. Wait until they reach the top.
+      if (ios && event.contentOffset.y >= -top - 0.5) scheduleOnRN(setReturning, false);
     },
   });
   // iOS supplies the vertical travel. Observe the finger without competing with the list's pan.
@@ -206,11 +209,13 @@ export function Separator({ pull }: { pull: Pull }) {
     const distance = drag.get();
     const release = reduce ? 0 : handoff.get();
     if (distance === 0 && release === 0 && signal) return signal.get();
-    const active = !reduce && phase !== undefined && (visible?.get() ?? 0) > 0;
+    const shown = (visible?.get() ?? 0) > 0;
+    const active = !reduce && phase !== undefined && shown;
     const touch = reduce ? 0.5 : Math.max(0, Math.min(1, finger.get() / width));
     return waveform(
       width, distance, touch, armed.get(), release,
-      fill?.get() ?? 0, active ? phase.get() : RELEASE_PHASE,
+      // The last gather leaves its full line behind, which would hold the released wave flat until the next one starts.
+      shown ? fill?.get() ?? 0 : 0, active ? phase.get() : RELEASE_PHASE,
       active ? level?.get() ?? 0 : 0, active ? emphasis?.get() ?? 0 : 0,
     );
   });

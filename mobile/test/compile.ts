@@ -24,6 +24,9 @@ export function load<T>(file: URL, find: (id: string) => unknown, globals: objec
   return exports;
 }
 
+/** Stands for whatever a module asks of a native one: any member, any call, and nothing once printed or added. */
+export const native: unknown = new Proxy(() => undefined, { get: (_, key) => key === Symbol.toPrimitive ? () => '' : native, apply: () => native });
+
 /** State held by call order, as React holds it. Each render begins with `restart`. */
 export function hooks() {
   const slots: unknown[] = [];

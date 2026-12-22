@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { load } from '../../test/compile';
+import { load, native } from '../../test/compile';
 import * as swipe from '../wishlist/swipe';
 
 test('a queued swipe and its Undo still address the release under the finger after recycling', () => {
@@ -24,19 +24,15 @@ test('a queued swipe and its Undo still address the release under the finger aft
       createContext: () => ({}), useCallback: (fn: unknown) => fn, useState: () => [false, () => undefined],
       useLayoutEffect: (run: () => void) => run(), useMemo: (make: () => unknown) => make(),
     },
-    'react/jsx-runtime': { jsx: () => null, jsxs: () => null },
     'react-native': { Platform: { OS: 'android' }, StyleSheet: { create: () => ({}) } },
     'react-native-reanimated': { default: {}, useSharedValue, useAnimatedStyle: () => null },
     'react-native-gesture-handler': { Gesture: { Pan: () => pan } },
     'react-native-worklets': { scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => queued.push(() => run(...args)) },
-    '@/theme/tokens': { useTokens: () => ({ c: {} }) },
-    '@/lib/haptics': { turnedOnHaptic: () => undefined },
-    '@/copy': { copy: { swipe: {} } },
     '@/wishlist/swipe': swipe,
     '@/wishlist/state': { useWishlistPress: () => ({ itemId }: { itemId: string }, verb: string) => !!writes.push(verb + itemId) },
     './noticeState': { useNotice: () => ({ show: ({ action }: { action: { onPress: () => void } }) => { undo = action.onPress; } }) },
   };
-  const exports = load<{ WishlistSwipe: (props: unknown) => void }>(new URL('./WishlistSwipe.tsx', import.meta.url), (name) => imports[name]);
+  const exports = load<{ WishlistSwipe: (props: unknown) => void }>(new URL('./WishlistSwipe.tsx', import.meta.url), (name) => imports[name] ?? native);
   function draw(itemId: string) {
     at = 0;
     exports.WishlistSwipe({ release: { itemType: 'a', itemId }, width: 400, membership: { known: true, on: false } });
