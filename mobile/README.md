@@ -40,7 +40,7 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
 
 | Command | What it does |
 | --- | --- |
-| `boot` | Boots the device (`emu.sh` creates the AVD when missing) |
+| `boot` | Boots the device (`emu.sh` creates the AVD when missing); `sim.sh` refuses while four other simulators are booted, or `WAVFEED_SIM_LIMIT` |
 | `serve` | Starts the rig's Metro, installs Expo Go if missing and opens the app |
 | `open <route>` | Deep links to `/`, `releases`, `settings` (`bought` opens New releases); `releases?walk=1` stores a first walk mid-way, `?walk=0` finishes it |
 | `play` | Opens the sample's showcase Release in the player |
