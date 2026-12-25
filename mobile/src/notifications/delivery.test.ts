@@ -108,6 +108,14 @@ test('retries use the saved token, pending copy is replaceable and a delivered t
   assert.equal(consume(r.ledger, '1', next.at), null);
 });
 
+test('a held alert due at once after travel cancels the request the phone still holds', async () => {
+  const r = rig();
+  for (const at of [now + HOUR_MS, now, now]) await r.run([{ ...notice, at }]);
+  assert.deepEqual(r.calls, ['1', '2']);
+  assert.deepEqual([...r.pending.keys()], ['2']);
+  assert.deepEqual(consume(r.ledger, '2', now), notice.target);
+});
+
 test('requests missing after a reboot are restored and obsolete requests cancelled', async () => {
   const r = rig();
   const many = Array.from({ length: 70 }, (_, i) => ({ ...notice, id: String(i), at: now + HOUR_MS }));
