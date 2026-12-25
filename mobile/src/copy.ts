@@ -539,6 +539,8 @@ export const copy = {
   keepUpAsk: {
     title: 'Turn on background checks?',
     intro: 'Even when the app is closed, wavfeed can check Bandcamp for new releases.',
+    /** In place of `intro` for a no from before release alerts. */
+    introAgain: 'You can now choose release alerts. Turn this on and wavfeed can check Bandcamp for new releases even when the app is closed.',
     reads: 'What wavfeed reads',
     feed: 'Your Bandcamp feed',
     wishlist: 'Your wishlist',

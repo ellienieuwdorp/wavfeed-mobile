@@ -1,7 +1,8 @@
 /**
  * Android asks once after sign-in: setup draws the question as its own first step, and an install past setup gets it in
  * a window over the tabs. A Modal is laid out short of the system bars first and resized once it shows, and setup would
- * show empty as that window closes. Settings repeats the disclosure in a dialog (ADR-0029).
+ * show empty as that window closes. `again` leads with release alerts for a no from before them. Settings repeats the
+ * disclosure in a dialog (ADR-0029).
  */
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect } from 'expo-router';
@@ -30,13 +31,13 @@ function useOneAnswer(onAnswer: Answer): Answer {
   }, [onAnswer]);
 }
 
-export function KeepUpAsk({ onboarding, onAnswer }: { onboarding?: boolean; onAnswer: Answer }) {
+export function KeepUpAsk({ onboarding, again, onAnswer }: { onboarding?: boolean; again?: boolean; onAnswer: Answer }) {
   const answer = useOneAnswer(onAnswer);
   if (!onboarding) return <ConfirmDialog {...copy.keepUpAsk} onAnswer={onAnswer} />;
   return (
     <Modal statusBarTranslucent navigationBarTranslucent onRequestClose={() => answer(false)}>
       <SafeAreaProvider>
-        <Disclosure answer={answer} />
+        <Disclosure again={again} answer={answer} />
       </SafeAreaProvider>
     </Modal>
   );
@@ -55,7 +56,7 @@ export function KeepUpStep({ onAnswer }: { onAnswer: Answer }) {
   return <Disclosure answer={answer} />;
 }
 
-function Disclosure({ answer }: { answer: Answer }) {
+function Disclosure({ again, answer }: { again?: boolean; answer: Answer }) {
   const { c, dark } = useTokens();
   const { top, right, bottom, left } = useSafeAreaInsets();
   const s = copy.keepUpAsk;
@@ -71,7 +72,7 @@ function Disclosure({ answer }: { answer: Answer }) {
   return (
     <View style={{ flex: 1, backgroundColor: dark ? c.bg : c.raised, paddingTop: top, paddingRight: right, paddingBottom: bottom, paddingLeft: left }}>
       <ScrollView contentContainerStyle={{ flexGrow: 1, padding: 24 }}>
-        <WelcomeHeading title={s.title} sub={s.intro} />
+        <WelcomeHeading title={s.title} sub={again ? s.introAgain : s.intro} />
         <View style={{ flexGrow: 1, justifyContent: 'center', paddingVertical: 24 }}>
           <Type accessibilityRole="header" style={{ fontSize: 15, fontWeight: '500', color: c.sub, marginBottom: 8 }}>{s.reads}</Type>
           <View style={{ gap: 2, borderRadius: 20, overflow: 'hidden' }}>

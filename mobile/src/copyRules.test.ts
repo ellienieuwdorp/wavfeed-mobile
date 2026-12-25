@@ -47,7 +47,7 @@ test('every line under a Settings group or on the first screen is two sentences 
     s.notGathering, s.removeAllBody(true), s.removeAllBody(false),
     s.signOutDetail, s.signOutBody, s.removeDetail, ...Object.values(s.actionFailed),
     s.usageFoot, codeSentence(s.turnedOff, CODE), s.turnOffFailed,
-    s.keepUp, s.refreshOff, copy.keepUpAsk.body,
+    s.keepUp, s.refreshOff, copy.keepUpAsk.body, copy.keepUpAsk.introAgain,
     copy.demo.foot, copy.demo.statusSub,
     ...Object.values(copy.welcome), copy.connect.instructions, copy.connect.confirm,
     ...copy.usageAsk.body,

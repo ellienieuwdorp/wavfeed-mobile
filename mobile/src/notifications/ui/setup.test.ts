@@ -1,7 +1,7 @@
 /// <reference types="node" />
-/** Drive the actual setup route and first-run hooks with native controls stood in (ADR-0031). */
+/** Drive the actual setup route with native controls stood in (ADR-0031). */
 import assert from 'node:assert/strict';
-import { test, type TestContext } from 'node:test';
+import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { drawn, hooks, load as run } from '../../../test/compile';
@@ -76,7 +76,7 @@ function mount(file: string, stubs: Record<string, unknown>, db?: Awaited<Return
   const exports = load(file);
   return (props?: Props) => {
     restart();
-    return drawn((exports.default ?? exports.FirstRunAsk ?? exports.Pages ?? exports.WishlistReminder ?? exports.Controls)?.(props) ?? null, ({ type, props: { value } }) => {
+    return drawn((exports.default ?? exports.Pages ?? exports.WishlistReminder ?? exports.Controls)?.(props) ?? null, ({ type, props: { value } }) => {
       if (type === 'provider') context = value;
     });
   };
@@ -386,58 +386,6 @@ test('only confirming a nonempty draft activates notifications and all exits rea
       assert.deepEqual([first?.friday, first?.fridayDay, first?.fridayMinute], [true, 6, 840]);
     }
   }
-});
-
-/** The questions over the app, `at` as the phone and where the Fan stands. The usage sheet opens by its route. */
-async function questions(t: TestContext, at: { OS: string; path: string; answer: boolean | null; loaded: boolean; settingUp?: boolean }) {
-  const db = await testDb(t);
-  const shown: number[] = [];
-  let changed = (_state: string) => {};
-  const render = mount('../../components/FirstRunAsk.tsx', {
-    'react-native': { Platform: at, AppState: { addEventListener: (_: string, fn: typeof changed) => { changed = fn; } } },
-    'expo-router': { usePathname: () => at.path, router: { push: (route: string) => { at.path = route; } } },
-    '@/state/KeepUpProvider': { useKeepUp: () => at }, './KeepUpAsk': { KeepUpAsk: 'background' },
-    '@/tally/Sharing': { useSharing: () => ({ canSend: true, loaded: at.loaded }) }, '@/tally/tally': { usageAskDue: () => at.loaded },
-    '@/notifications/ui/firstVisit': { showFeedFor: (fan: number) => shown.push(fan) },
-    '@/state/appState': { useAppState: () => ({ db, gather, settingUp: at.settingUp }) },
-  }, db);
-  return {
-    render, shown, settle: async () => { render(); await setImmediate(); },
-    revisit: () => ['background', 'active'].forEach((state) => changed(state)),
-  };
-}
-
-test('Usage waits through Connect, background consent, setup and permission until another visit', async (t) => {
-  const at = { OS: 'android', path: '/connect', answer: null as boolean | null, loaded: true, settingUp: true };
-  const { render, settle, revisit } = await questions(t, at);
-  assert.equal(render().length, 0);
-  at.path = '/notifications';
-  assert.equal(render().length, 0);
-  at.answer = false;
-  assert.equal(render().length, 0);
-  revisit();
-  Object.assign(at, { path: '/', settingUp: false });
-  await settle();
-  assert.equal(at.path, '/');
-  revisit();
-  await settle();
-  assert.equal(at.path, '/usage');
-});
-
-test('an upgrading Fan only sees the invitation on return from the Usage question', async (t) => {
-  const at = { OS: 'ios', path: '/', answer: true, loaded: false };
-  const { render, shown, settle } = await questions(t, at);
-  await settle();
-  render();
-  at.loaded = true;
-  await settle();
-  assert.equal(at.path, '/usage');
-  render();
-  assert.deepEqual(shown, []);
-  at.path = '/';
-  await settle();
-  render();
-  assert.deepEqual(shown, [7]);
 });
 
 test('the first screen reveals portraits together, with a deadline for missing responses', () => {

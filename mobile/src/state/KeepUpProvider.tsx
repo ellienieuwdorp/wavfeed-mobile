@@ -3,15 +3,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { AppState } from 'react-native';
 
 import { SAMPLE_MODE } from '@/dev/sampleMode';
-import { writeKv } from '@/store/kv';
 
 import { useAppState } from './appState';
-import { KEEP_UP_KEY, keepsUp, readKeepUp, wakesWanted } from './keepUp';
+import { keepsUp, loadKeepUp, saveKeepUp, wakesWanted } from './keepUp';
 import { startWakes, stopWakes, wakesAllowed } from './wakes';
 
 export type KeepUp = {
   /** Null before an answer, undefined until the store has been read. */
   readonly answer: boolean | null | undefined;
+  /** The unanswered question was turned down before release alerts. */
+  readonly again: boolean;
   readonly on: boolean;
   readonly allowed: boolean;
   readonly setOn: (on: boolean) => void;
@@ -31,12 +32,15 @@ function wakes(wanted: boolean): void {
 export function KeepUpProvider({ children }: { children: ReactNode }) {
   const { db, gather } = useAppState();
   const [answer, setAnswer] = useState<boolean | null | undefined>(undefined);
+  const [again, setAgain] = useState(false);
   useEffect(() => {
     let alive = true;
     // If the preference cannot be read, leave updates off and let the rest of onboarding proceed.
-    readKeepUp(db).then(
+    loadKeepUp(db).then(
       (held) => {
-        if (alive) setAnswer(held);
+        if (!alive) return;
+        setAnswer(held.answer);
+        setAgain(held.again);
       },
       () => {
         if (alive) setAnswer(false);
@@ -72,11 +76,11 @@ export function KeepUpProvider({ children }: { children: ReactNode }) {
     (next: boolean) => {
       setAnswer(next);
       // A first answer that was not saved leaves updates off without asking again over the next question.
-      writeKv(db, KEEP_UP_KEY, next).catch(() => setAnswer(answer ?? false));
+      saveKeepUp(db, next).catch(() => setAnswer(answer ?? false));
     },
     [db, answer],
   );
-  const value = useMemo(() => ({ answer, on, allowed, setOn }), [answer, on, allowed, setOn]);
+  const value = useMemo(() => ({ answer, again, on, allowed, setOn }), [answer, again, on, allowed, setOn]);
   return <KeepUpContext.Provider value={value}>{children}</KeepUpContext.Provider>;
 }
 
