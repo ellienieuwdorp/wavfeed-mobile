@@ -20,7 +20,6 @@ function account(t: TestContext, outcome: 'ok' | 'unreachable' | 'disk' | 'patch
   };
   const modules: Record<string, unknown> = {
     react, 'react-native': { StyleSheet: { create: () => ({}) } },
-    'react/jsx-runtime': { jsx: (type: unknown, props: unknown) => ({ type, props }) },
     'expo-image': { Image: { clearDiskCache: () => calls.push('disk'), clearMemoryCache: () => calls.push('memory') } },
     '@/dev/sampleMode': { SAMPLE_MODE: false },
     '@/notifications/runtime': { reconcile: () => calls.push('reminders') },

@@ -25,10 +25,9 @@ test('a setup marker the launch cannot read never opens the tabs: it is read aga
     await firstRun.loadSetup(await testDb(t));
     const { restart, unmount, ...react } = hooks();
     t.after(unmount);
-    const jsx = (type: unknown, props: object) => ({ type, props });
     const stubs: Record<string, unknown> = {
       react: { ...react, createContext: () => 'app', useMemo: (make: () => unknown) => make(), useCallback: (fn: unknown) => fn },
-      'react/jsx-runtime': { jsx, jsxs: jsx }, '@/components/Failed': { StoreFailed: 'failed' }, '@/fetcher/sink': { EMPTY_GATHER_STATE },
+      '@/components/Failed': { StoreFailed: 'failed' }, '@/fetcher/sink': { EMPTY_GATHER_STATE },
       '@/notifications/ui/firstRun': { ...firstRun, useSetupFan: firstRun.setupFan }, '@/theme/tokens': { appearance: { restore: async () => undefined } },
       './gatherSink': gatherSink, './mountedScreens': { bindScreens: () => undefined }, './standing': standing,
       './storeHandle': { openSharedStore: async () => db, replayOnce: async () => undefined },
