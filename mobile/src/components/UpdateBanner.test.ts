@@ -27,7 +27,6 @@ for (const scenario of cases) {
   test(scenario.name, async () => {
     const { platform, channel, launcher, permission } = scenario;
     const opened: string[] = [], downloaded: string[] = [], intents: unknown[] = [];
-    const jsx = (type: unknown, props: object) => ({ type, props });
     const native: Record<string, unknown> = {
       expo: { requireOptionalNativeModule: (name: string) => {
         assert.ok(['ExpoIntentLauncher', 'ExpoApkInstallPermission'].includes(name), name);
@@ -35,7 +34,6 @@ for (const scenario of cases) {
         return permission === null ? null : { declaresInstallPackages: permission };
       } },
       react: { useEffect: () => {}, useState: (first: unknown) => [first, () => {}], useSyncExternalStore: () => ({ answer: { apk: APK, android: store, ios: store }, hidden: null }) },
-      'react/jsx-runtime': { jsx, jsxs: jsx },
       'react-native': { Platform: { OS: platform }, Pressable: 'Pressable', View: 'View' },
       'expo-application': { nativeBuildVersion: '3' },
       'expo-updates': { runtimeVersion: OLD, isEnabled: true, channel },

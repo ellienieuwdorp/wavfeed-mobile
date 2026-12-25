@@ -17,10 +17,12 @@ export function compile(file: URL): Script {
   return script;
 }
 
-/** A module's exports over stand-ins. An import that `find` does not know is empty. */
+const jsx = (type: unknown, props: object) => ({ type, props });
+
+/** A module's exports over stand-ins. JSX makes plain elements unless `find` says otherwise, and any other import it does not know is empty. */
 export function load<T>(file: URL, find: (id: string) => unknown, globals: object = {}): T {
   const exports = {} as T;
-  compile(file).runInNewContext({ exports, require: (id: string) => find(id) ?? {}, ...globals });
+  compile(file).runInNewContext({ exports, require: (id: string) => find(id) ?? (id === 'react/jsx-runtime' ? { jsx, jsxs: jsx } : {}), ...globals });
   return exports;
 }
 

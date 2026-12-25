@@ -12,9 +12,8 @@ type Element = { type: unknown; props: { children?: unknown } };
 test('Feed draws its skeleton until the first read answers, and nothing under the launch cover', () => {
   let answer: object | null = null;
   let uncovered = false;
-  const jsx = (type: unknown, props: object) => ({ type, props });
   const stubs: Record<string, unknown> = {
-    react: { useLayoutEffect: () => undefined }, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'react-native': { View: 'View' }, 'expo-router': { useNavigation: () => null },
+    react: { useLayoutEffect: () => undefined }, 'react-native': { View: 'View' }, 'expo-router': { useNavigation: () => null },
     'react-native-reanimated': { default: { ScrollView: 'ScrollView' } }, '@/copy': { copy },
     '@/components/AppBar': { useAppBar: () => ({ wrap: (page: unknown) => page }) }, '@/components/player/Dock': { useDockClearance: () => 0 },
     '@/components/FirstLoad': { FirstLoad: 'skeleton' }, '@/components/discovery/Discovery': { Discovery: 'discovery' },
