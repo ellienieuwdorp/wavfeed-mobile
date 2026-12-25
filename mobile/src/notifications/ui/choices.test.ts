@@ -2,40 +2,67 @@
 /** First sign-in, restored choices, followed Pages and independent schedules (ADR-0031). */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { followingBandsFirstPage } from '../../../test/fixtures';
+import { drawn, hooks, load } from '../../../test/compile';
 import { testDb } from '../../../test/nodeDb';
+import * as cadence from '../../fetcher/cadence';
 import { FOLLOWING_BANDS_ENDPOINT, WISHLIST_ITEMS_ENDPOINT } from '../../domain/endpoints';
 import { createGatherSink } from '../../state/gatherSink';
+import { standingOf } from '../../state/standing';
 import { IDENTITY_KEY, writeKv } from '../../store/kv';
 import { ensureProjectionVersion, fold, PROJECTION_VERSION_KEY } from '../../store/projection';
 import { insertRawDocument } from '../../store/rawDocuments';
-import { save, selection } from '../preferences';
 import { selected, NO_REMINDERS as off } from '../types';
 import { backgroundDetail, summary } from './choices';
 import { clock, weekdayMarks, words } from './copy';
-import { finishInvitation, loadSetup, installFan, needsInvitation, setupFan } from './firstRun';
+import * as firstRun from './firstRun';
 import { followedPages, pageDetail, selectedFirst } from './followed';
 
+const { finishInvitation, loadSetup, needsInvitation, setupFan } = firstRun;
 const atLaunch = async (db: Parameters<typeof loadSetup>[0]) => { await loadSetup(db); return setupFan(); };
 
-test('a returning Fan sees one invitation, without creating preferences or overwriting pending setup', async (t) => {
-  const db = await testDb(t);
-  assert.equal(await needsInvitation(db, 7), false);
-  await writeKv(db, IDENTITY_KEY, { fanId: 7 });
-  assert.equal(await needsInvitation(db, 8), false);
-  await finishInvitation(db, 8);
-  assert.equal(await needsInvitation(db, 7), true);
-  await finishInvitation(db, 7);
-  assert.equal(await needsInvitation(db, 7), false);
-  assert.equal(await atLaunch(db), null);
-  await installFan(db, { fanId: 7, username: '', name: null, avatarUrl: null });
-  await finishInvitation(db, 7);
-  assert.equal(await atLaunch(db), 7);
-  const configured = await testDb(t);
-  await writeKv(configured, IDENTITY_KEY, { fanId: 7 });
-  await save(configured, await selection(configured, 7));
-  assert.equal(await needsInvitation(configured, 7), false);
+test('a shown invitation outlives an expired session until a sync confirms one or the Fan answers it', async (t) => {
+  const now = Date.now();
+  const [expired, back, away, feed, synced] = [{ pausedReason: 'logged_out' }, { pausedReason: null }, { focused: false }, { focused: true }, { lastSuccessAt: now }];
+  // Each step and whether Feed then shows the card; first, whether the next launch still would.
+  const visits: [boolean, ...[object | 'open' | 'dismiss', boolean][]][] = [
+    [true, [expired, false], [back, true]],
+    [false, [expired, false], [back, true], [synced, true], [away, false], [feed, false]],
+    [true, [away, false], [expired, false], [{ ...back, ...synced }, false]],
+    [false, [away, false], [synced, false], [feed, false]],
+    [true, [away, false], [feed, true]],
+    [false, ['open', true], [expired, false], [back, false]],
+    [false, ['dismiss', false], [expired, false], [back, false]],
+    [true, [{ identity: { fanId: 8 }, ...synced }, false]],
+  ];
+  // The last sync came before this launch, or during it but too long ago to vouch for the session.
+  for (const [launchedAt, lastSuccessAt] of [[now - 1, now - 6e4], [now - 2e6, now - 1e6]]) for (const [due, ...steps] of visits) {
+    const db = await testDb(t);
+    assert.equal(await needsInvitation(db, 7), false, 'nobody signed in');
+    await writeKv(db, IDENTITY_KEY, { fanId: 7 });
+    await finishInvitation(db, 8);
+    const at = { focused: true, identity: { fanId: 7 }, pausedReason: null, lastSuccessAt };
+    const { restart, ...react } = hooks();
+    const { Invitation } = load<{ Invitation: (props: object) => Parameters<typeof drawn>[0] }>(new URL('./Invitation.tsx', import.meta.url), (id) => ({
+      react, 'react-native': { Pressable: 'press' }, './firstRun': firstRun, './copy': { words }, '@/state/standing': { standingOf },
+      '@/state/appState': { useAppState: () => ({ db, gather: at }) }, '@/theme/tokens': { useTokens: () => ({ c: {}, type: {} }), ripple: () => 0 }, '@/fetcher/cadence': cadence,
+      'expo-router': { useIsFocused: () => at.focused, router: { push: () => 0 } }, '../context': { useNotifications: () => ({ loaded: true }) }, './firstVisit': { launchedAt, useVisibleFan: () => at.identity.fanId },
+    })[id]);
+    const draw = async () => {
+      for (let n = 0; n < 3; n++) { restart(); Invitation({ ready: true }); await setImmediate(); }
+      restart();
+      return drawn(Invitation({ ready: true })).filter(({ type }) => type === 'press') as { props: { onPress?: () => void } }[];
+    };
+    assert.equal((await draw()).length, 2);
+    for (const [step, shown] of steps) {
+      if (typeof step === 'object') Object.assign(at, step);
+      else (await draw())[step === 'open' ? 0 : 1]?.props.onPress?.();
+      assert.equal((await draw()).length > 0, shown, JSON.stringify([steps, step]));
+    }
+    assert.deepEqual([await needsInvitation(db, 7), await atLaunch(db)], [due, null], JSON.stringify(steps));
+  }
 });
 
 test('the first follow batch and continuations populate the picker before a Sweep, including on upgrade', async (t) => {
@@ -84,27 +111,14 @@ test('follow names supersede wishlist credits, preserve catalog names and accept
   ]);
 });
 
-test('pick only followed Pages, retaining two labels with the same name and different IDs', async (t) => {
-  const db = await testDb(t);
-  await db.execAsync(`
-    insert into pages(band_id, name, first_seen_at, last_seen_at) values
-      (3, 'A', '', ''), (4, 'A', '', ''), (5, 'B', '', '');
-    insert into follows values (3, '', ''), (4, '', '');`);
-  assert.deepEqual((await followedPages(db)).map((row) => [row.id, row.duplicates]), [['3', 2], ['4', 2]]);
-});
-
 test('even a single Page is an opt-in, a cancelled watch is not, and permission gates effective delivery', () => {
   const pages = { ...off, pages: { '3': 'full' } } as const;
   assert.equal(selected({ ...off, watches: { 'a:1': false } }), false);
   assert.equal(summary(off, 'granted'), words.off);
   assert.equal(summary({ ...off, paused: false }, 'granted'), 'No alerts selected');
   assert.equal(summary({ ...pages, paused: true }, 'granted'), words.off);
-  assert.equal(summary(pages, 'undetermined'), words.pending);
-  assert.equal(summary(pages, 'granted'), words.on);
-  assert.equal(summary(pages, 'denied'), words.denied);
-  assert.equal(summary(pages, 'unavailable'), words.unavailable);
-  assert.equal(summary(pages, 'channel'), words.channelOff);
-  assert.equal(summary(pages, 'retryable'), words.pending);
+  const states = { undetermined: words.pending, granted: words.on, denied: words.denied, unavailable: words.unavailable, channel: words.channelOff, retryable: words.pending } as const;
+  for (const at of Object.keys(states) as (keyof typeof states)[]) assert.equal(summary(pages, at), states[at], at);
   const background = { answer: true, on: true, allowed: true };
   assert.equal(backgroundDetail(pages, background), undefined);
   assert.equal(backgroundDetail({ ...off, friday: true, frequency: 'daily' }, { ...background, on: false }), undefined);
@@ -122,12 +136,12 @@ test('weekdays shorten to two letters, or to the narrow names where two letters 
   assert.ok(new Set(arabic).size > 1 && arabic.every((mark) => mark.length === 1));
 });
 
-test('Page ranking combines confirmed purchases with wishlist items once, scoped to this Fan', async (t) => {
+test('Page ranking keeps to followed Pages and combines confirmed purchases with wishlist items once, scoped to this Fan', async (t) => {
   const db = await testDb(t);
   await writeKv(db, IDENTITY_KEY, { fanId: 7 });
   const sink = createGatherSink({ db, setGather() {}, invalidate() {} });
   await db.execAsync(`
-    insert into pages(band_id, name, first_seen_at, last_seen_at) values (1,'A','',''),(2,'B','','');
+    insert into pages(band_id, name, first_seen_at, last_seen_at) values (1,'A','',''),(2,'B','',''),(3,'C','','');
     insert into follows values (1,'',''),(2,'','');
     insert into wishlist_items(item_type,item_id,band_id,last_seen_snapshot_at) values ('a',1,2,''), ('a',2,1,''), ('a',3,2,''), ('a',4,1,'');`);
   async function snapshot(purchases: Record<string, number>) {
@@ -141,8 +155,7 @@ test('Page ranking combines confirmed purchases with wishlist items once, scoped
   assert.equal(pageDetail(both[0]), '2 in your collection · 1 on your wishlist');
   assert.equal(pageDetail(both[0], words.full), words.full);
   const cleared = await snapshot({});
-  assert.equal(cleared[0]?.name, 'A');
-  assert.equal(cleared[0].owned, 0);
+  assert.deepEqual([cleared[0]?.name, cleared[0]?.owned], ['A', 0]);
   assert.deepEqual(await snapshot({ a1: 2, t1: 2, t9: 9 }), both);
   await writeKv(db, IDENTITY_KEY, { fanId: 8 });
   assert.deepEqual(await followedPages(db), cleared);
@@ -160,7 +173,7 @@ test('same-name Pages show the Bandcamp address from either follow batch, even i
   }
   await fold(db);
   const pages = await followedPages(db);
-  assert.deepEqual(pages.map((row) => pageDetail(row)), ['echo.bandcamp.com', 'echo-2.bandcamp.com', undefined]);
+  assert.deepEqual(pages.map((row) => [row.id, row.duplicates, pageDetail(row)]), [['3', 3, 'echo.bandcamp.com'], ['4', 3, 'echo-2.bandcamp.com'], ['5', 3, undefined]]);
   await db.execAsync('update pages set url = null');
   assert.deepEqual(await followedPages(db), pages);
 });
