@@ -65,6 +65,9 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
   into `~/Library/Android/sdk`, about 10 GB.
 - Expo Go on Android has no lock screen service, so a play there warns where
   the dev build does not. The emulator lags its input while Gradle builds.
+- `sim.sh build` keeps compiled native code in `~/Library/Caches/wavfeed-xcode`
+  (up to 5 GB), so a build in a second checkout, or after a clean, compiles
+  only what differs. Delete the folder to start afresh.
 
 ## Background updates
 
