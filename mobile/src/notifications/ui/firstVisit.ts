@@ -3,6 +3,9 @@ import { useSyncExternalStore } from 'react';
 
 import { listeners } from '@/lib/listeners';
 
+/** The root layout loads this module, so a sync that answers later used the session this launch began with. */
+export const launchedAt = Date.now();
+
 const { subscribe, notify } = listeners();
 let visibleFan: number | null = null;
 
