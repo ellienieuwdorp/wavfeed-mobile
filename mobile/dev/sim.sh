@@ -80,6 +80,11 @@ quiet_client() {
 case "${1:-}" in
   boot)
     U="$(udid)"
+    # Each booted simulator adds some 170 processes to the Mac, whoever booted it.
+    BOOTED="$(xcrun simctl list devices booted | grep '(Booted)' || true)"
+    if [ "$(state "$U")" != Booted ] && [ "$(printf '%s' "$BOOTED" | grep -c .)" -ge "${WAVFEED_SIM_LIMIT:-4}" ]; then
+      printf 'too many simulators booted; shut down one you started, or raise WAVFEED_SIM_LIMIT:\n%s\n' "$BOOTED"; exit 1
+    fi
     # Expo CLI's own trick: approve the schemes before boot, so openurl raises no "Open in Expo Go?" alert.
     if approve_schemes "$U" && [ "$(state "$U")" = Booted ]; then xcrun simctl shutdown "$U"; fi
     xcrun simctl bootstatus "$U" -b >/dev/null
