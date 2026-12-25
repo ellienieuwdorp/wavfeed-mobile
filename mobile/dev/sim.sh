@@ -77,6 +77,22 @@ quiet_client() {
   xcrun simctl spawn "$1" defaults write "$APP" EXDevMenuShowsAtLaunch -bool NO
 }
 
+# Xcode's compilation cache, shared by every checkout. It is keyed by content, and the prefix maps take the checkout's own
+# path out of the key, so a second checkout reuses what the first one compiled. Xcode trims it to the limit.
+compile_cache() {
+  cat <<END
+COMPILATION_CACHE_ENABLE_CACHING = YES
+COMPILATION_CACHE_CAS_PATH = $HOME/Library/Caches/wavfeed-xcode
+COMPILATION_CACHE_LIMIT_SIZE = 5G
+CLANG_ENABLE_PREFIX_MAPPING = YES
+SWIFT_ENABLE_PREFIX_MAPPING = YES
+CLANG_ENABLE_PROJECT_PREFIX_MAPPING = YES
+SWIFT_ENABLE_PROJECT_PREFIX_MAPPING = YES
+CLANG_OTHER_PREFIX_MAPPINGS = $PWD=/^checkout
+SWIFT_OTHER_PREFIX_MAPPINGS = $PWD=/^checkout
+END
+}
+
 case "${1:-}" in
   boot)
     U="$(udid)"
@@ -126,9 +142,10 @@ case "${1:-}" in
     trap - EXIT INT TERM
     echo "building (about ten minutes the first time, log in /tmp/wavfeed-sim-xcode.log)"
     (cd ios && LANG=en_US.UTF-8 pod install) >>/tmp/wavfeed-sim-xcode.log 2>&1 || { tail -20 /tmp/wavfeed-sim-xcode.log; exit 1; }
+    compile_cache >ios/compile-cache.xcconfig
     # A simulator build needs no signing identity, so no Apple account is involved.
     xcodebuild -workspace ios/wavfeed.xcworkspace -scheme wavfeed -configuration Debug -destination "id=$U" \
-      -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build >>/tmp/wavfeed-sim-xcode.log 2>&1 || { tail -20 /tmp/wavfeed-sim-xcode.log; exit 1; }
+      -xcconfig ios/compile-cache.xcconfig -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build >>/tmp/wavfeed-sim-xcode.log 2>&1 || { tail -20 /tmp/wavfeed-sim-xcode.log; exit 1; }
     xcrun simctl install "$U" ios/build/Build/Products/Debug-iphonesimulator/wavfeed.app
     echo "installed the dev build on $U; WAVFEED_SIM_CLIENT=dev sim.sh serve starts Metro if none runs and opens it"
     ;;
