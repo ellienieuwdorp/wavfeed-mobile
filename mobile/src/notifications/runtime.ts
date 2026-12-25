@@ -15,6 +15,7 @@ import { activeFan, changed, changes, choicesOwner, prune, save, selection, seri
 import { planRoundups } from './roundup';
 import { ScheduleError, selected, type Notice, type Preferences } from './types';
 import { finishInvitation } from './ui/firstRun';
+import { uses24Hours } from './ui/format';
 
 const QUEUE = 'reminderQueue';
 
@@ -150,7 +151,7 @@ async function plan(db: SQLiteDatabase, current: Selection, state: GatherState, 
   const observed = fresh && facts.reduce((last, f) =>
     f.followed ? Math.max(last, f.releasedAt ?? 0, f.announcedAt ?? 0) : last, fresh.newest);
   const roundups = planRoundups(saved.prefs, facts, now, fresh?.oldest ?? null, observed,
-    { baseline: saved.baseline, ledger });
+    { baseline: saved.baseline, ledger, hours24: uses24Hours() });
   const pending = new Set(ledger.entries.map(({ notice }) => notice.id));
   const singles = state.initialWalkDone && !state.repair ? individuals(saved, facts, names, now, pending) : [];
   return { notices: [...roundups, ...singles], prefs: saved.prefs };

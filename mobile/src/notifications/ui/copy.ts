@@ -70,8 +70,13 @@ export const words = {
   collectionCount: (count: number) => `${count} in your collection`,
 };
 
+/** Hours in the phone's 24-hour setting, or the locale's own when it is not known. */
+export function clockHour(hours24?: boolean) {
+  return { hour: hours24 ? '2-digit' : 'numeric', hourCycle: hours24 === undefined ? undefined : hours24 ? 'h23' : 'h12' } as const;
+}
+
 export function clock(minute: number, locale?: string, hours24?: boolean) {
-  return timeValue(minute).toLocaleTimeString(locale, { hour: hours24 ? '2-digit' : 'numeric', minute: '2-digit', hourCycle: hours24 === undefined ? undefined : hours24 ? 'h23' : 'h12' });
+  return timeValue(minute).toLocaleTimeString(locale, { ...clockHour(hours24), minute: '2-digit' });
 }
 
 export function timeValue(minute: number) {

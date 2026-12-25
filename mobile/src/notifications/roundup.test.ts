@@ -33,6 +33,7 @@ test('a complete check can suppress an empty digest and stale evidence stays neu
   assert.deepEqual(single.keys, ['a:1']);
   const time = new Date(checked).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   assert.equal(single.body, `1 new release from pages you follow. As of ${time}.`);
+  assert.match(planRoundups(daily, [release], now, checked, checked, { hours24: true })[0]?.body ?? '', /As of 07:00\.$/);
   assert.equal(first(daily, []).at, Date.parse('2027-02-06T10:00Z'));
   for (const stale of [checked - 1, null, now.getTime() + 1]) {
     const neutral = first(daily, [release], stale);
