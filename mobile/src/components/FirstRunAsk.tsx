@@ -1,7 +1,7 @@
 /**
  * Android's background updates question (ADR-0029) comes over the first tab on an install past setup that has never
- * answered; first-run setup asks it as its own first step (ADR-0031). The optional usage sheet (ADR-0021) waits for
- * another visit after setup.
+ * answered, or last said no before release alerts; first-run setup asks it as its own first step (ADR-0031). The
+ * optional usage sheet (ADR-0021) waits for another visit after setup.
  */
 import { router, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -23,7 +23,7 @@ const TABS = new Set(['/', '/releases', '/settings']);
 
 export function FirstRunAsk() {
   const { gather, settingUp } = useAppState();
-  const { answer, setOn } = useKeepUp();
+  const { answer, again, setOn } = useKeepUp();
   const pathname = usePathname();
 
   const ready = !settingUp && TABS.has(pathname) && standingOf(gather.identity, gather.pausedReason) === 'connected';
@@ -31,7 +31,7 @@ export function FirstRunAsk() {
 
   useUsageAsk(ready && !needsAnswer, pathname);
   if (!ready || !needsAnswer || answer === undefined) return null;
-  return <KeepUpAsk onboarding onAnswer={setOn} />;
+  return <KeepUpAsk onboarding again={again} onAnswer={setOn} />;
 }
 
 function useUsageAsk(ready: boolean, pathname: string) {

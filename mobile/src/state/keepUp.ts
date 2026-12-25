@@ -17,6 +17,8 @@ import { openSharedStore } from './storeHandle';
 import { stopWakes, type WakeRun } from './wakes';
 
 export const KEEP_UP_KEY = 'keepUp';
+/** Saved with every answer since release alerts (ADR-0031). A no without it is older. */
+const ALERTS_ERA_KEY = 'keepUpSinceAlerts';
 
 export function keepsUp(answer: boolean | null): boolean {
   return answer ?? Platform.OS === 'ios';
@@ -24,6 +26,21 @@ export function keepsUp(answer: boolean | null): boolean {
 
 export function readKeepUp(db: SQLiteDatabase): Promise<boolean | null> {
   return readKv<boolean>(db, KEEP_UP_KEY);
+}
+
+/** An Android no from before release alerts loads as no answer, so the question comes once more. Updates stay off until a yes. */
+export async function loadKeepUp(db: SQLiteDatabase): Promise<{ answer: boolean | null; again: boolean }> {
+  const held = await readKeepUp(db);
+  const again = Platform.OS === 'android' && held === false && (await readKv(db, ALERTS_ERA_KEY)) === null;
+  return { answer: again ? null : held, again };
+}
+
+/** One statement, so no new answer can be taken for an old one. */
+export async function saveKeepUp(db: SQLiteDatabase, on: boolean): Promise<void> {
+  await db.runAsync(
+    "insert into kv (key, value) values (?, ?), (?, 'true') on conflict (key) do update set value = excluded.value",
+    [KEEP_UP_KEY, JSON.stringify(on), ALERTS_ERA_KEY],
+  );
 }
 
 /** While the switch is on and a Fan that is not the Demo is signed in. */
