@@ -16,7 +16,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
 const NATIVE = new Map([
   ['expo-sqlite', "export function openDatabaseAsync(name) { if (globalThis.__openDatabaseAsync) return globalThis.__openDatabaseAsync(name); throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }"],
-  ['react-native', 'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {};'],
+  ['react-native', 'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {}; export const Settings = { get() {} };'],
+  ['expo-localization', 'export const getCalendars = () => [], useCalendars = getCalendars;'],
   // Match the async native API without a thread-pool race against the player rig’s event-loop turn.
   ['expo-crypto', `import { hash } from 'node:crypto';
    export const CryptoDigestAlgorithm = { SHA256: 'SHA-256' };

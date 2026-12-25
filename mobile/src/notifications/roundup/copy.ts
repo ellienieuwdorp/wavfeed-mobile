@@ -1,17 +1,17 @@
 /** Reminder text and visit labels for the same set of matched Releases (ADR-0031). */
 import { releaseDay } from '@/domain/newReleases';
 import { isSameDay } from '@/lib/dates';
+import { clockHour } from '../ui/copy';
 
 function releases(count: number) {
   return count === 1 ? '1 new release' : `${count} new releases`;
 }
 
-function asOf(checked: number, at: number) {
+function asOf(checked: number, at: number, hours24?: boolean) {
   const date = new Date(checked);
-  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  return isSameDay(date, new Date(at)) ? time : date.toLocaleString(undefined, {
-    weekday: 'short', hour: 'numeric', minute: '2-digit',
-  });
+  const time = { ...clockHour(hours24), minute: '2-digit' } as const;
+  return isSameDay(date, new Date(at)) ? date.toLocaleTimeString(undefined, time)
+    : date.toLocaleString(undefined, { weekday: 'short', ...time });
 }
 
 type Summary = {
@@ -24,9 +24,10 @@ type Summary = {
   upcoming: number;
   onFriday: number;
   subset: boolean;
+  hours24?: boolean;
 };
 
-export function roundupCopy({ weekly, friday, at, checked, complete, out, upcoming, onFriday, subset }: Summary) {
+export function roundupCopy({ weekly, friday, at, checked, complete, out, upcoming, onFriday, subset, hours24 }: Summary) {
   const name = friday ? 'Bandcamp Friday' : weekly ? 'Weekly digest' : 'Daily digest';
   const title = friday ? "It's Bandcamp Friday" : name;
   const date = friday ? releaseDay(friday) : new Date(at);
@@ -48,7 +49,7 @@ export function roundupCopy({ weekly, friday, at, checked, complete, out, upcomi
     lines.push(complete ? `Pages you follow announced ${upcoming} upcoming ${noun}.`
       : `Found ${upcoming} upcoming ${noun} from pages you follow.`);
   }
-  if (lines.length && checked !== null) lines.push(`As of ${asOf(checked, at)}.`);
+  if (lines.length && checked !== null) lines.push(`As of ${asOf(checked, at, hours24)}.`);
   if (friday && !onFriday) lines.push('Explore new releases and support your favourite artists.');
   if (!lines.length) lines.push('Check New releases for music from pages you follow.');
   return { title, body: lines.join(' '), label };

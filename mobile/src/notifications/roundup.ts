@@ -35,7 +35,7 @@ function matches(
 
 export function planRoundups(
   prefs: Preferences, facts: readonly ReleaseFact[], now: Date, oldest: number | null, newest = oldest,
-  { baseline = 0, ledger }: { baseline?: number; ledger?: Ledger } = {},
+  { baseline = 0, ledger, hours24 }: { baseline?: number; ledger?: Ledger; hours24?: boolean } = {},
 ): readonly Notice[] {
   const notices: Notice[] = [];
   // Recovery limits the music included in a Friday reminder without moving its scheduled time.
@@ -57,7 +57,7 @@ export function planRoundups(
     const { title, body, label } = roundupCopy({
       weekly: prefs.frequency === 'weekly', friday, at, checked, complete,
       out: out.size, upcoming: upcoming.size, onFriday: onFriday.size,
-      subset: [...onFriday].every((key) => out.has(key)),
+      subset: [...onFriday].every((key) => out.has(key)), hours24,
     });
     notices.push({ id, at, title, body, artId: null, target: { kind: 'releases', keys, label } });
   }

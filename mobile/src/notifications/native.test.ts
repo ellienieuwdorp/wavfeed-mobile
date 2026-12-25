@@ -73,7 +73,7 @@ Object.assign(globalThis, {
   __reminders: { platform, bridge, go: () => go, optional: () => installed ? bridge : null },
 });
 const sources = new Map([
-  ['react-native', 'export const Platform = r.platform;'],
+  ['react-native', 'export const Platform = r.platform, Settings = { get() {} };'],
   ['expo', `export const Platform = r.platform, uuid = { v4: () => 'copy' }, requireNativeModule = () => r.bridge,
       isRunningInExpoGo = r.go, requireOptionalNativeModule = r.optional,
       PermissionStatus = { GRANTED: 'granted' }, CodedError = Error, UnavailabilityError = Error;`],
