@@ -51,7 +51,8 @@ export async function deliver(
   const planned = notices.filter((n) => !seen.has(n.id)).slice(0, 48);
   const next = planned.map((notice) => {
     const old = ledger.entries.find((e) => e.notice.id === notice.id);
-    const token = old?.token ?? uuid();
+    // The OS keeps a request held for later when the same token is posted at once. A new token makes the held one obsolete.
+    const token = old && !(notice.at <= now && pending.has(old.token)) ? old.token : uuid();
     const submitted = !!old?.submitted && pending.has(token) && JSON.stringify(old.notice) === JSON.stringify(notice);
     return { token, notice, submitted };
   });
