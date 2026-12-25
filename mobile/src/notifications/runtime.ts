@@ -14,6 +14,7 @@ import * as os from './native';
 import { activeFan, changed, changes, choicesOwner, prune, save, selection, serial, SETTINGS, type Selection } from './preferences';
 import { planRoundups } from './roundup';
 import { ScheduleError, selected, type Notice, type Preferences } from './types';
+import { finishInvitation } from './ui/firstRun';
 
 const QUEUE = 'reminderQueue';
 
@@ -71,7 +72,9 @@ async function cancelDisabled(db: SQLiteDatabase, ledger: Ledger, prefs: Prefere
   await finishCleanup(db, ledger);
 }
 
+/** Saved choices stand in for a finished invitation, so its marker is written before they go. A failed write keeps them for a retry. */
 async function reset(db: SQLiteDatabase, owner: number) {
+  await finishInvitation(db, owner);
   await deleteKv(db, SETTINGS);
   changes.notify();
   await clearQueue(db, owner);

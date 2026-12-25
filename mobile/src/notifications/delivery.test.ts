@@ -6,12 +6,10 @@ import { test } from 'node:test';
 import { testDb } from '../../test/nodeDb';
 import { EMPTY_GATHER_STATE } from '../fetcher/sink';
 import { DAY_MS, HOUR_MS } from '../lib/time';
-import { GATHER_KEY, readKv, writeKv } from '../store/kv';
 import { coverage } from './coverage';
 import { individuals } from './individual';
 import { consume, deliver, stillWanted, type Ledger } from './ledger';
-import { changed, prune, readPreferences, save, SETTINGS, type Selection } from './preferences';
-import { reconcile, takeTap } from './runtime';
+import { changed, prune, type Selection } from './preferences';
 import { NO_REMINDERS, type Notice, type ReleaseFact } from './types';
 
 const noon = new Date(2027, 0, 4, 12);
@@ -63,19 +61,6 @@ test('only authoritative snapshots prune choices and stale catalogs prevent a fr
   await db.runAsync("insert into band_sweeps (band_id,last_swept_at,tier,failures) values (3,?,'cold',0)", [new Date(old).toISOString()]);
   assert.deepEqual(await coverage(db, complete), { oldest: old, newest: now });
   assert.equal(await coverage(db, { ...complete, followsStatus: 'incomplete' }), null);
-});
-
-test('a Fan change clears the ledger and settings, refusing a stale tap before navigation', async (t) => {
-  const db = await testDb(t);
-  await writeKv(db, GATHER_KEY, fan);
-  await save(db, enabled);
-  assert.deepEqual(await readPreferences(db), enabled.prefs);
-  await writeKv(db, 'reminderQueue', { owner: 42, entries: [{ notice: { ...notice, at: Date.now() }, submitted: true, token: 'test' }] });
-  await writeKv(db, GATHER_KEY, { ...fan, identity: { fanId: 7, username: 'new' } });
-  assert.equal(await takeTap(db, 42, 'test'), null);
-  await reconcile(db);
-  assert.equal(await readKv(db, SETTINGS), null);
-  assert.equal(await readKv(db, 'reminderQueue'), null);
 });
 
 function rig() {

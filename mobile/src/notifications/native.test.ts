@@ -9,11 +9,12 @@ import { setImmediate } from 'node:timers/promises';
 import { hooks, load } from '../../test/compile';
 import { nativeStore, storeFile, testDb } from '../../test/nodeDb';
 import { EMPTY_GATHER_STATE, type GatherState } from '../fetcher/sink';
-import { GATHER_KEY, readKv, writeKv } from '../store/kv';
+import { GATHER_KEY, IDENTITY_KEY, readKv, writeKv } from '../store/kv';
 import { PROJECTION_VERSION, PROJECTION_VERSION_KEY } from '../store/projection';
 import type { AppState } from '../state/appState';
-import { selection, serial, SETTINGS } from './preferences';
+import { readPreferences, selection, serial, SETTINGS } from './preferences';
 import { ScheduleError, type Notice, type Preferences } from './types';
+import { needsInvitation } from './ui/firstRun';
 
 const notice: Notice = {
   id: 'release:123', at: 0, title: 'Title', body: 'Artist', artId: '123',
@@ -239,9 +240,33 @@ test('a signed-out answer suspends delivery and the same Fan resumes after the c
   void serial(() => gather({ pausedReason: 'logged_out' }));
   assert.equal(await editChoices(db, 7, () => ({ minute: 30 }), false), false, 'the session expired while the edit was queued');
   await suspended({ ...saved.prefs, minute: 615, since: (await selection(db, 7)).prefs.since });
-  await gather({ pausedReason: 'not_connected' });
-  await reconcile(db);
-  assert.equal(await readKv(db, SETTINGS), null);
+});
+
+test('signing out after saving choices keeps the invitation retired, except for another Fan or a setup still to come', async (t) => {
+  const marker = "insert on kv when new.key = 'notificationSetup'";
+  for (const [fanId, setup, kept, refused] of [
+    [7, null, false, marker], [7, 7, 7, marker], [8, null, null, "delete on kv when old.key = 'reminders'"],
+  ] as const) {
+    const { db, gather, saved, queue } = await subscribed(t);
+    assert.deepEqual(await readPreferences(db), saved.prefs);
+    const visit = async (pausedReason: GatherState['pausedReason']) => {
+      await gather({ identity: { fanId, username: null }, pausedReason });
+      await selection(db, fanId);
+      await reconcile(db);
+    };
+    await writeKv(db, IDENTITY_KEY, { fanId });
+    if (setup) await writeKv(db, 'notificationSetup', setup);
+    await db.execAsync(`create trigger full before ${refused} begin select raise(abort, 'disk full'); end`);
+    await writeKv(db, 'reminderQueue', { owner: 7, entries: [{ token: 'old', submitted: true, notice: { ...notice, at: Date.now() } }] });
+    await visit('not_connected');
+    assert.equal(await takeTap(db, 7, 'old'), null, 'a tap from the Fan who left opens nothing');
+    assert.ok(await readKv(db, SETTINGS), 'a refused write keeps the choices for a retry');
+    await db.execAsync('drop trigger full');
+    await visit('not_connected');
+    assert.deepEqual([await readKv(db, SETTINGS), await queue(), await native.pending()], [null, null, []]);
+    for (const next of [null, 'not_connected'] as const) await visit(next);
+    assert.deepEqual([await readKv(db, 'notificationSetup'), await needsInvitation(db, fanId)], [kept, kept === null]);
+  }
 });
 
 test('a sent Bandcamp Friday reminder and its combined digest never repeat, while an unsent one follows each edit', async (t) => {
