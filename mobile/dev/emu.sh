@@ -112,6 +112,7 @@ case "${1:-}" in
     fi
     ;;
   build)
+    [ -n "${WAVFEED_BUILD_SLOT:-}" ] || exec dev/build-slot.sh "$PWD/dev/emu.sh" build
     # The debug dev build carries the app's own native modules, where Expo Go carries its own build of them.
     S="$(device)"
     [ -d "$JAVA_HOME" ] || { echo "no JDK 17 at $JAVA_HOME; see mobile/README.md"; exit 1; }

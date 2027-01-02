@@ -58,6 +58,10 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
   Remove everything reloads the sample.
 - A running rig Metro keeps the values it started with, so `stop` it first;
   a start with changed values clears its cache.
+- `build` waits while another checkout's build runs and prints whose, since
+  builds that share the cores all slow down. Run a build by hand through the
+  same queue: `dev/build-slot.sh xcodebuild …` or, from `android/`,
+  `../dev/build-slot.sh ./gradlew …`.
 - `emu.sh` needs JDK 17 and the Android SDK once: `brew install openjdk@17`,
   `brew install --cask android-commandlinetools`, accept the licences with
   `sdkmanager --licenses`, then install `platform-tools`, `emulator`,

@@ -116,6 +116,7 @@ case "${1:-}" in
     echo "opened $LAUNCH on $U"
     ;;
   build)
+    [ -n "${WAVFEED_BUILD_SLOT:-}" ] || exec dev/build-slot.sh "$PWD/dev/sim.sh" build
     # The debug dev build carries the app's own native modules, where Expo Go carries its own build of them.
     U="$(udid)"
     # Prebuild rewrites package.json's android and ios scripts; they are put back however it ends.
