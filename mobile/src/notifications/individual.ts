@@ -10,6 +10,7 @@ export function individuals(
   pending?: ReadonlySet<string>,
 ): Notice[] {
   const { prefs, pagesSince, watchesSince, alwaysSince } = saved;
+  const baseline = Math.max(saved.baseline ?? 0, saved.individualSince ?? 0);
   const quietEnd = afterQuietHours(now);
   const notices = new Map<string, Notice>();
   for (const f of facts) {
@@ -17,7 +18,7 @@ export function individuals(
     const when = out ? f.releasedAt : f.announcedAt;
     // A sale that began before the opt-in is history, even if a later read confirmed it.
     const began = out ? f.onSaleAt : when;
-    if (when === null || began === null || began <= (saved.baseline ?? 0) || when > now.getTime() || when < now.getTime() - DAY_MS) continue;
+    if (when === null || began === null || began <= baseline || when > now.getTime() || when < now.getTime() - DAY_MS) continue;
     const page = prefs.pages[f.bandId];
     const byPage = f.followed && began > (pagesSince[f.bandId] ?? Infinity) && (page === 'all' || (page === 'full' && out));
     const watch = prefs.watches[f.key];

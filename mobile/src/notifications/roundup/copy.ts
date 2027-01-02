@@ -11,7 +11,7 @@ function asOf(checked: number, at: number, hours24?: boolean) {
   const date = new Date(checked);
   const time = { ...clockHour(hours24), minute: '2-digit' } as const;
   return isSameDay(date, new Date(at)) ? date.toLocaleTimeString(undefined, time)
-    : date.toLocaleString(undefined, { weekday: 'short', ...time });
+    : date.toLocaleString(undefined, { month: 'short', day: 'numeric', ...time });
 }
 
 type Summary = {
@@ -38,7 +38,7 @@ export function roundupCopy({ weekly, friday, at, checked, complete, out, upcomi
     lines.push(`${found}${releases(onFriday)} from pages you follow on Friday so far.`);
   } else if (out) {
     if (onFriday && !subset) {
-      lines.push(`${releases(out)} in your digest. ${found}${releases(onFriday)} from pages you follow on Friday so far.`);
+      lines.push(`${found}${releases(out)} in your digest. ${found}${releases(onFriday)} from pages you follow on Friday so far.`);
     } else {
       const including = onFriday ? `, including ${onFriday} on Friday so far` : '';
       lines.push(`${found}${releases(out)} from pages you follow${including}.`);
@@ -51,6 +51,5 @@ export function roundupCopy({ weekly, friday, at, checked, complete, out, upcomi
   }
   if (lines.length && checked !== null) lines.push(`As of ${asOf(checked, at, hours24)}.`);
   if (friday && !onFriday) lines.push('Explore new releases and support your favourite artists.');
-  if (!lines.length) lines.push('Check New releases for music from pages you follow.');
   return { title, body: lines.join(' '), label };
 }

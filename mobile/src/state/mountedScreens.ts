@@ -6,6 +6,7 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 
 import type { BandcampSession } from '@/bandcamp/session';
 import type { GatherState } from '@/fetcher/sink';
+import type { GatherOptions } from '@/fetcher/turn';
 import type { Tally } from '@/tally/catalogue';
 
 import { bandcampSession } from './storeHandle';
@@ -19,7 +20,13 @@ type Screens = {
   readonly track: TallyTrack;
 };
 
-export type RunnerDeps = Screens & { readonly db: SQLiteDatabase; readonly session: BandcampSession };
+export type RunnerDeps = Screens & {
+  readonly db: SQLiteDatabase;
+  readonly session: BandcampSession;
+  /** A wake can stop network reads before the system takes back the time for delivery. */
+  readonly networkSignal?: AbortSignal;
+  readonly digestPriority?: GatherOptions['digestPriority'];
+};
 
 let mounted: Screens | null = null;
 

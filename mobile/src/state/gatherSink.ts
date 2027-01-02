@@ -24,6 +24,7 @@ import { feedAnswerSpans, insertRawDocument } from '@/store/rawDocuments';
 import { markSwept, readSweepDue } from '@/store/queries';
 import {
   markReleasePageAttempt,
+  readHeadChecks,
   readOwedTrackPages,
   readReleaseDateCounts,
   readUndatedReleases,
@@ -267,6 +268,7 @@ export function createGatherSink(deps: SinkDeps): GatherSink {
     readOwedTrackPages: (nowMs, limit, albumId, keys) => readOwedTrackPages(db, limit, new Date(nowMs), albumId, keys),
     markReleasePageAttempt: (key, outcome, nowMs) => markReleasePageAttempt(db, key, outcome, new Date(nowMs)),
     readReminderChecks: (nowMs, only) => readReminderChecks(db, nowMs, only),
+    readHeadChecks: (nowMs, limit, keys) => readHeadChecks(db, limit, new Date(nowMs), keys),
     readReleaseDateCounts: () => readReleaseDateCounts(db),
   };
 }

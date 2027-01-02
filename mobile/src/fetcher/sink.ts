@@ -24,6 +24,8 @@ export type WalkState = {
   readonly username: string | null;
   readonly olderThan: number;
   readonly pagesDone: number;
+  /** Count at this cursor so a repeated page counts only when the walk crosses it (ADR-0030). */
+  readonly storiesSoFar?: number;
   readonly dedupedRun: number;
   /** Read only by an older bundle an update can roll back to, which stops there and measures the fill by it. */
   readonly maxPages?: number;
@@ -82,6 +84,8 @@ export type GatherState = {
   readonly lastStatus: number | null;
   readonly lastTurnAt: number | null;
   readonly lastSuccessAt: number | null;
+  /** Latest successful read from the newest end of the Feed, independent of history. */
+  readonly recentHeadAt?: number;
   /** When the last turn ended because Bandcamp never answered; null once one ends any other way. */
   readonly unreachedAt: number | null;
   readonly initialWalkDone: boolean;
@@ -157,5 +161,6 @@ export type GatherSink = {
   readOwedTrackPages(nowMs: number, limit: number, albumId?: number, keys?: readonly ReleaseKey[]): Promise<readonly OwedTrackPage[]>;
   markReleasePageAttempt(key: ReleaseKey, outcome: ReleasePageOutcome, nowMs: number): Promise<void>;
   readReminderChecks(nowMs: number, only?: ReleaseKey): Promise<readonly DueRelease[]>;
+  readHeadChecks(nowMs: number, limit: number, keys: readonly ReleaseKey[]): Promise<readonly DueRelease[]>;
   readReleaseDateCounts(): Promise<ReleaseDateCounts>;
 };

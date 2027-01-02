@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { HOUR_MS } from '@/lib/time';
-import { afterQuietHours, fridayChoices, roundupTimes } from './calendar';
+import { afterQuietHours, digestWindow, fridayChoices, roundupTimes } from './calendar';
 import { changed, type Selection } from './preferences';
 import { NO_REMINDERS, type Preferences } from './types';
 
@@ -165,4 +165,13 @@ test('one event replaces the ordinary time, and a later Friday edit neither repe
     const times = roundupTimes(saved.prefs, new Date(now)).slice(0, expected.length);
     assert.deepEqual(times.map(({ at, from }) => [at, from].map((t) => t && (t - zero) / HOUR_MS)), expected);
   }
+});
+
+test('background priorities follow the next local cutoff and expire at delivery', () => {
+  const daily = { ...NO_REMINDERS, frequency: 'daily' } as const;
+  const at = (minute: number) => new Date(2027, 1, 4, 10, -minute);
+  assert.deepEqual([181, 180, 61, 60, 16, 15, 1, 0].map((m) => digestWindow(daily, at(m))?.priority),
+    [undefined, 'fresh', 'fresh', 'urgent', 'urgent', 'final', 'final', undefined]);
+  assert.equal(digestWindow({ ...daily, paused: true }, at(1)), undefined);
+  assert.equal(digestWindow(NO_REMINDERS, at(1)), undefined);
 });

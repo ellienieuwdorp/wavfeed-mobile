@@ -10,7 +10,7 @@ import type { ReleaseKey } from '../domain/endpoints';
 import { storedTralbum } from '../domain/releasePage';
 import { readTralbumTracks, type TralbumTrack } from '../domain/tralbumTracks';
 import type { ItemType } from '../domain/types';
-import { aheadFrom } from '../domain/upcoming';
+import { aheadFrom, startOfReleaseDay } from '../domain/upcoming';
 import { DAY_MS } from '../lib/time';
 import { TRACK_OF_HELD_ALBUM, REACHED_BY_FOLLOW_OR_STORY } from './queries';
 import { latestReleasePageDocument } from './rawDocuments';
@@ -40,12 +40,33 @@ function asItemType(value: string): ItemType | null {
   return value === 'a' || value === 't' ? value : null;
 }
 
-// A pull during history only spends its page allowance on Releases from the fresh answer.
+// A head check only spends its page allowance on Releases from the fresh answer.
 function within(keys?: readonly ReleaseKey[]) {
   return keys === undefined ? { sql: '', args: [] } : {
     sql: "and (r.item_type, r.item_id) in (select json_extract(value, '$.itemType'), json_extract(value, '$.itemId') from json_each(?))",
     args: [JSON.stringify(keys.map(({ itemType, itemId }) => ({ itemType, itemId })))],
   };
+}
+
+/** A new_release Story can date a Release without confirming a sale. Check followed announcements
+ * while a direct sale can still be confirmed, or when their release day is missing (ADR-0031). */
+export async function readHeadChecks(
+  db: SQLiteDatabase, limit: number, now: Date, keys: readonly ReleaseKey[],
+): Promise<readonly DueRelease[]> {
+  if (!keys.length || limit <= 0) return [];
+  const scope = within(keys);
+  return db.getAllAsync<DueRelease>(
+    `select r.item_type as itemType, r.item_id as itemId, r.url
+     from releases r join follows f on f.band_id = r.band_id
+     left join release_page_attempts a using (item_type, item_id)
+     where r.released_at is null and r.url <> '' and not ${TRACK_OF_HELD_ALBUM}
+       and (r.release_date is null or (r.release_date >= ? and r.release_date < ?))
+       and ${ATTEMPT_OVER} ${scope.sql}
+     order by r.release_date desc, r.item_type, r.item_id limit ?`,
+    [new Date(startOfReleaseDay(now).getTime() - DAY_MS).toISOString(), aheadFrom(now).toISOString(),
+      BACKOFF_AFTER_FAILURES, new Date(now.getTime() - BACKOFF_MS).toISOString(),
+      new Date(now.getTime() - RETRY_AFTER_MS).toISOString(), ...scope.args, limit],
+  );
 }
 
 /**

@@ -135,3 +135,14 @@ export function roundupTimes(prefs: Preferences, now: Date): readonly Cutoff[] {
   }
   return cutoffs.sort((a, b) => a.at - b.at);
 }
+
+/** Treat each wake inside the freshness window as potentially the last before delivery (ADR-0031). */
+export function digestWindow(prefs: Preferences, now: Date) {
+  if (prefs.paused) return;
+  const next = roundupTimes(prefs, now)[0];
+  if (!next) return;
+  const minutes = (next.at - now.getTime()) / MINUTE_MS;
+  if (minutes > 180) return;
+  const priority = minutes <= 15 ? 'final' : minutes <= 60 ? 'urgent' : 'fresh';
+  return { priority, at: next.at } as const;
+}

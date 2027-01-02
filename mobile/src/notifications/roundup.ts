@@ -1,4 +1,4 @@
-/** Plan a rolling fortnight and the next Bandcamp Friday from verified Release events (ADR-0031). */
+/** Plan a digest for the current interval's verified Release events and the next Bandcamp Friday (ADR-0031). */
 import { DAY_MS, HOUR_MS } from '@/lib/time';
 
 import { roundupTimes } from './calendar';
@@ -20,7 +20,9 @@ function matches(
   for (const { key, followed, day: date, announcedAt, releasedAt, onSaleAt, preorder, replayed } of facts) {
     if (!followed || date === null || (replayed && !pending?.has(key))) continue;
     if (date > day) {
-      if (from !== null && announcedAt !== null && announcedAt >= from && announcedAt <= checked) upcoming.add(key);
+      if (releasedAt === null && from !== null && announcedAt !== null && announcedAt >= from && announcedAt <= checked) {
+        upcoming.add(key);
+      }
       continue;
     }
     if (preorder !== false || releasedAt === null || releasedAt > checked || onSaleAt === null) continue;
@@ -41,19 +43,19 @@ export function planRoundups(
   // Recovery limits the music included in a Friday reminder without moving its scheduled time.
   const fridaySince = Math.max(prefs.fridaySince ?? prefs.since, baseline);
   const since = Math.max(prefs.since, baseline);
+  const latest = newest !== null && newest <= now.getTime() && (oldest === null || oldest <= newest) ? newest : null;
   for (const { id, at, from, friday } of roundupTimes(prefs, now)) {
-    // A recent observation can establish a lower bound while a slower Page is still due.
-    // Only a complete check of every source can establish that the interval was empty.
-    const threshold = at - 3 * HOUR_MS;
-    const checked = newest !== null && newest >= threshold && newest <= now.getTime() &&
-      (oldest === null || oldest <= newest) ? newest : null;
-    const complete = checked !== null && oldest !== null && oldest >= threshold;
+    // Future intervals keep only the event reminder. Friday counts start on the named GMT day.
+    const checked = from !== null && from > now.getTime() ? null : latest;
+    if (friday === null && (checked === null || from === null || checked < from)) continue;
+    const event = friday && checked !== null && checked >= Date.parse(friday) ? friday : null;
+    const complete = checked !== null && oldest !== null && oldest >= at - 3 * HOUR_MS;
     const pending = checked === null ? null : ledger?.entries.find((entry) => entry.notice.id === id)?.notice.target;
     const start = from === null ? null : Math.max(from, since);
-    const { out, upcoming, onFriday } = matches(facts, since, fridaySince, start, friday, at, checked,
+    const { out, upcoming, onFriday } = matches(facts, since, fridaySince, start, event, at, checked,
       pending?.kind === 'releases' ? new Set(pending.keys) : undefined);
     const keys = [...new Set([...out, ...onFriday, ...upcoming])].sort();
-    if (complete && !keys.length && friday === null) continue;
+    if (!keys.length && friday === null) continue;
     const { title, body, label } = roundupCopy({
       weekly: prefs.frequency === 'weekly', friday, at, checked, complete,
       out: out.size, upcoming: upcoming.size, onFriday: onFriday.size,

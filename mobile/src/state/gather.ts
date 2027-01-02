@@ -137,7 +137,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
   progress = { ...progress, withHistory: !before.initialWalkDone || before.repair !== null };
   const walkAtStart = await readStoredWalk(app.db);
   const sweepBackoff = await sink.readBackoff('band_details');
-  const end = await runTurns(reason, app, sink, signal);
+  const end = await runTurns(reason, app, sink, app.networkSignal ?? signal);
   if (chain) chain.closing = true;
   if (end === null || removing.has(app.db)) return;
   // One `gather_finished` per chain, after `sync_run_finished` when this chain ended the first walk.
@@ -145,6 +145,7 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
   const after = await sink.readGatherState();
   app.setStopped(chainStopped(end, after.pausedReason));
   await leaveWalk(app);
+  await reconcile(app.db, signal);
   const counts = await readChainCounts(app.db, new Date(startedAt));
   const facts: ChainFacts = {
     reason,
@@ -158,7 +159,6 @@ async function runChain(reason: GatherReason, app: RunnerDeps, signal?: AbortSig
     sweepBreakerOpened: (await sink.readBackoff('band_details')).openUntil !== sweepBackoff.openUntil,
   };
   for (const tally of gatherTallies(before, after, facts)) app.track(tally);
-  await reconcile(app.db, signal);
 }
 
 /** With the app in front and no turn to come, the views stop waiting for the held walk; the next open resumes any other. */
@@ -215,7 +215,8 @@ async function runTurns(reason: GatherReason, app: RunnerDeps, sink: GatherSink,
     const before = await walkSpot(app.db);
     const startedAt = Date.now();
     running = runGatherTurn(app.session, sink, {
-      now: Date.now, reason, signal, budgetMs: BUDGET_MS[pull ? 'refresh' : reason],
+      now: Date.now, reason, signal, digestPriority: app.digestPriority,
+      budgetMs: BUDGET_MS[pull ? 'refresh' : reason],
       mode: pull ? 'recent' : resume ? 'resume' : undefined,
       yieldToPull: pull ? undefined : checkingRecent,
       onBatch(batch) {
@@ -314,7 +315,9 @@ export async function readDue(db: AppState['db'], now: number, wake: 'foreground
   const state = await readKv<Partial<GatherState>>(db, GATHER_KEY);
   // A paused store is not walking; its fifteen-minute probe is how it notices a sign-in.
   const connected = state?.pausedReason == null;
-  const due = dueFrom(walkHeld || (connected && state?.initialWalkDone !== true), state?.lastTurnAt ?? null, at);
+  // A held history cursor is foreground work. Head checks still observe the automatic interval.
+  const resume = wake === 'foreground' && (walkHeld || (connected && state?.initialWalkDone !== true));
+  const due = dueFrom(resume, state?.lastTurnAt ?? null, at);
   if (due !== 'no' || wake === 'background' || !connected) return due;
   // A short trip away from the app must not strand half a catalog until the next timer.
   if (state?.identity?.username && !complete(state.followsStatus ?? 'pending') &&

@@ -43,6 +43,39 @@ describe('the feed walk', () => {
     assert.equal(rig.gather.newestStoryDate, rig.feed[0]?.at);
   });
 
+  test('two background heads before the first walk cannot hide the history below them', async () => {
+    rig.feed = stories(100, 1000);
+    await turn(20_000, 'background');
+    rig.feed = [...stories(PAGE_SIZE, 2000, 60), ...rig.feed];
+    await turn(20_000, 'background');
+    assert.deepEqual(rig.asked, ['follows', 'feed', 'feed']);
+    assert.equal(await storyCount(), 2 * PAGE_SIZE);
+    assert.deepEqual([await rig.sink.readWalk(), rig.gather.newestStoryDate, rig.gather.lastSuccessAt], [null, null, null]);
+    await turn();
+    assert.deepEqual([await storyCount(), rig.gather.storiesSoFar], [rig.feed.length, rig.feed.length]);
+  });
+
+  test('an urgent wake leaves a held poll intact and a fresh wake covers the gap after checking the head', async () => {
+    rig.feed = stories(1, 1000, DAY_S);
+    await turn();
+    rig.feed = [...stories(3 * PAGE_SIZE, 2000, 60), ...rig.feed];
+    await turn(REQUEST_MS);
+    const held = await rig.sink.readWalk();
+    assert.ok(held);
+    const { lastSuccessAt, newestStoryDate } = rig.gather;
+    for (const digestPriority of ['urgent', 'fresh'] as const) {
+      rig.cursors = [];
+      const start = rig.clock;
+      await runGatherTurn(session, rig.sink, { reason: 'background', now: () => rig.clock, budgetMs: 20_000, digestPriority });
+      assert.equal(rig.gather.recentHeadAt, start + REQUEST_MS);
+      if (digestPriority === 'urgent') {
+        assert.deepEqual([await rig.sink.readWalk(), rig.gather.lastSuccessAt, rig.gather.newestStoryDate], [held, lastSuccessAt, newestStoryDate]);
+      } else assert.equal(rig.cursors[1], held.olderThan);
+    }
+    assert.equal(await storyCount(), rig.feed.length);
+    assert.equal(rig.gather.newestStoryDate, rig.feed[0]?.at);
+  });
+
   test('a poll that reaches its page cap before what it holds keeps walking (audit B1)', async () => {
     rig.feed = stories(3, 1000, 86_400);
     await turn();
@@ -145,43 +178,29 @@ describe('the feed walk', () => {
     assert.equal(rig.gather.lastSuccessAt, seen[moved].lastSuccessAt, 'the release pages after the feed do not move it');
   });
 
-  test('a turn whose feed request fails leaves the last success where it was, whatever landed before it', async () => {
-    // A first walk: the follow list and the poke land, then the first feed request fails.
+  test('a failed first page after follows and a poke never stamps a successful read', async () => {
     rig.followed = [1, 2];
-    rig.feed = stories(3, 1000);
     rig.refuseFeed = () => ({ kind: 'error', status: 503 });
     assert.equal((await turn()).outcome, 'failed');
-    assert.equal(rig.gather.lastSuccessAt, null);
-
-    rig.refuseFeed = () => null;
-    await turn();
-    const read = rig.gather.lastSuccessAt;
-    assert.notEqual(read, null);
-
-    // Caught up: the poll's first page lands and its second fails.
-    rig.clock += 15 * 60_000;
-    rig.feed = [...stories(2 * PAGE_SIZE + 2, 2000, 60), ...rig.feed];
-    rig.cursors = [];
-    rig.refuseFeed = (asked) => (asked === 1 ? { kind: 'unreachable' } : null);
-    assert.equal((await turn(600_000, 'refresh')).outcome, 'failed');
-    assert.equal(rig.cursors.length, 2);
-    assert.equal(rig.gather.lastSuccessAt, read);
+    assert.deepEqual([rig.gather.lastSuccessAt, rig.gather.recentHeadAt], [null, undefined]);
   });
 
-  test('a turn signed out after a feed page landed leaves the last success where it was', async () => {
-    rig.feed = stories(3, 1000);
-    await turn();
-    const read = rig.gather.lastSuccessAt;
-    assert.notEqual(read, null);
-
-    rig.clock += 15 * 60_000;
-    rig.feed = [...stories(2 * PAGE_SIZE + 2, 2000, 60), ...rig.feed];
-    rig.cursors = [];
-    rig.refuseFeed = (asked) => (asked === 1 ? signOut() : null);
-    assert.equal((await turn(600_000, 'refresh')).outcome, 'paused');
-    assert.equal(rig.cursors.length, 2);
-    assert.equal(rig.gather.lastSuccessAt, read);
-  });
+  for (const outcome of ['failed', 'paused']) {
+    test(`a poll ${outcome} on page two updates only the head timestamp`, async () => {
+      rig.feed = stories(3, 1000);
+      await turn();
+      const read = rig.gather.lastSuccessAt;
+      assert.ok(read);
+      rig.clock += 15 * 60_000;
+      rig.feed = [...stories(2 * PAGE_SIZE + 2, 2000, 60), ...rig.feed];
+      rig.cursors = [];
+      rig.refuseFeed = (asked) => asked !== 1 ? null : outcome === 'paused' ? signOut() : { kind: 'unreachable' };
+      assert.equal((await turn(600_000, 'refresh')).outcome, outcome);
+      assert.equal(rig.cursors.length, 2);
+      assert.equal(rig.gather.lastSuccessAt, read);
+      assert.ok((rig.gather.recentHeadAt ?? 0) > read);
+    });
+  }
 
   test('a turn the budget ends before its first feed answer leaves the last success where it was', async () => {
     // A first walk: the follow list lands and spends the budget before the poke.

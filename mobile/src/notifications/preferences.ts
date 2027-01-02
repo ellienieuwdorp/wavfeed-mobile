@@ -18,6 +18,8 @@ export type Selection = {
   watchesSince: Record<string, number>;
   alwaysSince: number;
   baseline?: number;
+  /** Null while the first walk is pending. Older completed walks share the digest baseline. */
+  individualSince?: number | null;
   /** `lastSuccessAt` when Bandcamp answered signed out. The next baseline waits for a later complete poll. */
   signedOutAfter?: number | null;
 };

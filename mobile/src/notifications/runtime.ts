@@ -7,7 +7,7 @@ import { deleteKv, readKv, WALK_KEY, writeKv } from '@/store/kv';
 import { rebuildDue, REPLAY_THROUGH_KEY } from '@/store/projection';
 
 import { coverage } from './coverage';
-import { readFacts } from './facts';
+import { deliveryFacts } from './facts';
 import { individuals } from './individual';
 import { consume, deliver, sentFriday, stillWanted, type Ledger } from './ledger';
 import * as os from './native';
@@ -59,6 +59,7 @@ async function clearQueue(db: SQLiteDatabase, owner: number) {
 async function dropBaseline(db: SQLiteDatabase, current: Selection) {
   if (current.baseline === undefined) return;
   delete current.baseline;
+  delete current.individualSince;
   await save(db, current);
 }
 
@@ -146,7 +147,7 @@ async function plan(db: SQLiteDatabase, current: Selection, state: GatherState, 
   const { saved, names } = await prune(db, current, state);
   const now = new Date();
   const boundary = await readKv<number>(db, REPLAY_THROUGH_KEY);
-  const facts = await readFacts(db, now.getTime(), boundary ?? 0);
+  const facts = await deliveryFacts(db, now.getTime(), boundary ?? 0);
   const fresh = await coverage(db, state);
   const observed = fresh && facts.reduce((last, f) =>
     f.followed ? Math.max(last, f.releasedAt ?? 0, f.announcedAt ?? 0) : last, fresh.newest);
@@ -195,10 +196,15 @@ async function sync(db: SQLiteDatabase, signal?: AbortSignal) {
     await prune(db, current, state);
     return;
   }
-  if (current.baseline === undefined && state.initialWalkDone) {
+  if (current.baseline === undefined) {
+    if (current.signedOutAfter !== undefined && !state.initialWalkDone) return;
     if (!(await caughtUp(db, current, state))) return;
     delete current.signedOutAfter;
     current.baseline = Date.now();
+    if (!state.initialWalkDone) current.individualSince = null;
+    await save(db, current);
+  } else if (current.individualSince === null && state.initialWalkDone) {
+    current.individualSince = Date.now();
     await save(db, current);
   }
   const ledger = held ?? { owner, entries: [] };

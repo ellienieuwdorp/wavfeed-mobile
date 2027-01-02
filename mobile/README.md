@@ -70,7 +70,10 @@ empty store from `src/dev/sample.ts` and runs no gather turn. The 8081 Metro
 
 iOS defaults to on. Android asks after sign-in, before the optional usage
 question. The first history walk runs in the foreground on both platforms.
-Background updates can start once it finishes.
+A background wake can check the newest Feed page while history is still
+loading. It leaves the history cursor in place and prioritises confirmed
+finds as a digest approaches. An ordinary digest with no matches stays
+silent. A separate Bandcamp Friday reminder can still arrive.
 
 `src/entry.ts` registers the wake handler before expo-router loads, since a
 wake starts the JavaScript with no screen. On Android WorkManager wakes it
