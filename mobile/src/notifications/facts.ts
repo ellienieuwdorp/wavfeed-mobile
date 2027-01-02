@@ -23,14 +23,27 @@ function instant(value: string | null, now: number): number | null {
   return ms <= now ? ms : null;
 }
 
-export async function readFacts(db: SQLiteDatabase, now: number, replayThrough = 0): Promise<readonly ReleaseFact[]> {
+export function readFacts(db: SQLiteDatabase, now: number, replayThrough = 0) {
+  return candidates(db, now, replayThrough, 'preview');
+}
+
+/** The OS queue needs only recent events, even when the preview covers thousands of wishlist items.
+ * Both event columns are indexed. Membership still comes from the current follow and wishlist tables. */
+export function deliveryFacts(db: SQLiteDatabase, now: number, replayThrough: number) {
+  return candidates(db, now, replayThrough, 'delivery');
+}
+
+async function candidates(
+  db: SQLiteDatabase, now: number, replayThrough: number, purpose: 'delivery' | 'preview',
+): Promise<readonly ReleaseFact[]> {
   const floor = new Date(startOfReleaseDay(new Date(now)).getTime() - 16 * DAY_MS).toISOString();
+  const preview = purpose === 'preview' ? `
+       union select item_type, item_id from releases where release_date >= ?
+       union select item_type, item_id from wishlist_items` : '';
   const rows = await db.getAllAsync<FactRow>(
     `with candidates as (
-       select item_type, item_id from releases where release_date >= ?
-       union select item_type, item_id from releases where announced_at >= ?
-       union select item_type, item_id from releases where released_at >= ?
-       union select item_type, item_id from wishlist_items
+       select item_type, item_id from releases where announced_at >= ?
+       union select item_type, item_id from releases where released_at >= ?${preview}
      )
      select r.item_type || ':' || r.item_id as key, r.title, coalesce(r.artist_credit, p.name, '') as artist,
        cast(r.band_id as text) as bandId, cast(r.art_id as text) as artId, substr(r.release_date, 1, 10) as day,
@@ -44,7 +57,7 @@ export async function readFacts(db: SQLiteDatabase, now: number, replayThrough =
      left join wishlist_items w on w.item_type = r.item_type and w.item_id = r.item_id
      where not ${TRACK_OF_HELD_ALBUM}
      order by r.release_date is null, r.release_date, r.item_type, r.item_id`,
-    [floor, floor, floor],
+    purpose === 'preview' ? [floor, floor, floor] : [floor, floor],
   );
   return rows.map(({ releaseId, announcementId, ...row }) => {
     const observedAt = instant(row.observedAt, now);

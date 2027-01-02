@@ -109,7 +109,9 @@ const storeHandle = await import('../state/storeHandle');
 const { openSharedStore } = storeHandle;
 const membership = await import('../wishlist/membership');
 
-beforeEach(() => {
+beforeEach((t) => {
+  assert.ok('mock' in t);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 0, 2, 9) });
   platform.OS = 'android';
   platform.Version = 35;
   permission = { status: 'granted' };
@@ -172,12 +174,12 @@ async function subscribed(t: TestContext, open = () => testDb(t)) {
   await gather();
   await writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION);
   channel = { importance: 5 };
-  await editChoices(db, 7, () => ({ frequency: 'weekly', wishlist: 'always' }), false);
+  await editChoices(db, 7, () => ({ frequency: 'weekly', friday: true, wishlist: 'always' }), false);
   const saved = await selection(db, 7);
   assert.ok(saved.baseline);
   const queue = () => readKv<{ entries: { notice: Notice }[] }>(db, 'reminderQueue');
-  assert.equal((await queue())?.entries.length, 2);
-  assert.equal((await native.pending()).length, 2);
+  assert.equal((await queue())?.entries.length, 1);
+  assert.equal((await native.pending()).length, 1);
   const release = async () => {
     const at = new Date().toISOString();
     await db.runAsync(`insert into releases(item_type,item_id,band_id,title,url,first_seen_at,last_seen_at,observed_preorder,preorder_observed_at,released_at,on_sale_at)
@@ -194,8 +196,8 @@ async function subscribed(t: TestContext, open = () => testDb(t)) {
     const { prefs, baseline } = await selection(db, 7);
     assert.deepEqual(prefs, saved.prefs);
     assert.ok(baseline && baseline >= at);
-    assert.deepEqual((await queue())?.entries.map((e) => e.notice.target.kind), ['releases', 'releases']);
-    assert.equal((await native.pending()).length, 2);
+    assert.deepEqual((await queue())?.entries.map((e) => e.notice.target.kind), ['releases']);
+    assert.equal((await native.pending()).length, 1);
   };
   return { db, gather, saved, queue, release, suspended, resumedAfter };
 }
@@ -235,11 +237,11 @@ test('a signed-out answer suspends delivery and the same Fan resumes after the c
     queued.add(id);
     await gather({ pausedReason: 'logged_out' });
   });
-  assert.equal(await editChoices(db, 7, () => ({ minute: 615 }), false), true);
+  assert.equal(await editChoices(db, 7, () => ({ minute: 615, fridayMinute: 840 }), false), true);
   await gather();
   void serial(() => gather({ pausedReason: 'logged_out' }));
   assert.equal(await editChoices(db, 7, () => ({ minute: 30 }), false), false, 'the session expired while the edit was queued');
-  await suspended({ ...saved.prefs, minute: 615, since: (await selection(db, 7)).prefs.since });
+  await suspended({ ...saved.prefs, minute: 615, fridayMinute: 840, since: Date.now(), fridaySince: Date.now(), settled: null });
 });
 
 test('signing out after saving choices keeps the invitation retired, except for another Fan or a setup still to come', async (t) => {
@@ -271,7 +273,7 @@ test('signing out after saving choices keeps the invitation retired, except for 
 
 test('a sent Bandcamp Friday reminder and its combined digest never repeat, while an unsent one follows each edit', async (t) => {
   process.env.TZ = 'UTC';
-  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2027, 1, 5, 9) });
+  t.mock.timers.setTime(Date.UTC(2027, 1, 5, 9));
   const { db, queue } = await subscribed(t);
   const again = async (patch: Partial<Preferences>) => {
     await editChoices(db, 7, () => patch, false);
@@ -279,7 +281,7 @@ test('a sent Bandcamp Friday reminder and its combined digest never repeat, whil
   };
   const [off, on, later] = [{ friday: false }, { friday: true }, { fridayMinute: 840 }];
   assert.deepEqual([await again({ ...on, minute: 1080 }), await again(off), await again(on)],
-    ['friday:2027-02-05', 'roundup:2027-02-05', 'friday:2027-02-05']);
+    ['friday:2027-02-05', undefined, 'friday:2027-02-05']);
   t.mock.timers.setTime(Date.UTC(2027, 1, 5, 11));
   queued.clear();
   for (const patch of [later, off, on, { paused: true }, { paused: false }]) assert.equal(await again(patch), undefined, JSON.stringify(patch));
@@ -304,7 +306,7 @@ test('a failed clear revokes old tap ids and retries before resuming the same Fa
   assert.equal((await queue())?.entries.length, 0);
   failure.mock.restore();
   await reconcile(db);
-  assert.equal((await queue())?.entries.length, 2);
+  assert.equal((await queue())?.entries.length, 1);
   assert.ok(calls.includes('cancel all'));
 });
 
@@ -382,6 +384,9 @@ test('deleting history waits for every alert to clear. A refusal leaves the scre
 test('a failed permission check preserves wanted requests but still cancels disabled topics', async (t) => {
   const { db, saved, queue } = await subscribed(t);
   const before = [await queue(), await native.pending()];
+  const legacy = { ...notice, id: 'roundup:2027-01-08', at: Date.now() + 60_000, target: { kind: 'releases', keys: [], label: '' } };
+  queued.add('empty');
+  await writeKv(db, 'reminderQueue', { owner: 7, entries: [...((await queue())?.entries ?? []), { token: 'empty', notice: legacy, submitted: true }] });
   let failure = new Error('busy');
   t.mock.method(bridge, 'getPermissionsAsync', () => { throw failure; });
   calls.length = 0;
@@ -390,8 +395,8 @@ test('a failed permission check preserves wanted requests but still cancels disa
   await reconcile(db);
   const held = await selection(db, 7);
   assert.deepEqual([held.prefs.minute, held.baseline], [615, saved.baseline]);
-  assert.deepEqual([await queue(), await native.pending(), calls], [...before, []]);
-  await assert.rejects(editChoices(db, 7, () => ({ frequency: 'off' }), false), ScheduleError);
+  assert.deepEqual([await queue(), await native.pending(), calls], [...before, [['cancel', 'empty'], ['dismiss', 'empty']]]);
+  await assert.rejects(editChoices(db, 7, () => ({ frequency: 'off', friday: false }), false), ScheduleError);
   assert.deepEqual(await native.pending(), []);
   assert.deepEqual((await queue())?.entries, []);
   assert.equal((await selection(db, 7)).baseline, saved.baseline);

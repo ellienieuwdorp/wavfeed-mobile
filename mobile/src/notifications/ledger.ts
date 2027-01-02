@@ -31,7 +31,11 @@ export function sentFriday(ledger: Ledger, now: number) {
 }
 
 export function stillWanted(n: Notice, prefs: Preferences) {
-  if (n.target.kind === 'releases') return n.id.startsWith('friday:') ? prefs.friday : prefs.frequency !== 'off';
+  if (n.target.kind === 'releases') {
+    // Revoke placeholders from older builds even when the OS permission check fails (ADR-0031).
+    if (n.id.startsWith('friday:')) return prefs.friday;
+    return prefs.frequency !== 'off' && n.target.keys.length > 0;
+  }
   const page = n.pageId && prefs.pages[n.pageId];
   return page === 'all' || (page === 'full' && n.id.startsWith('out:')) ||
     (!!n.wishlistMatch && prefs.wishlist !== 'off' && (prefs.watches[n.target.key] ?? prefs.wishlist === 'always'));

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { testDb } from '../../test/nodeDb';
+import { sampleWalk } from '../dev/sample';
 import { EMPTY_GATHER_STATE } from '../fetcher/sink';
 import { DAY_MS, HOUR_MS } from '../lib/time';
 import { coverage } from './coverage';
@@ -48,7 +49,7 @@ test('quiet hours end at eight, explicit cancellations beat Always and an old ev
   assert.deepEqual(individuals(changed(start, { wishlist: 'always' }, now), [album], names, noon), []);
 });
 
-test('only authoritative snapshots prune choices and stale catalogs prevent a fresh zero', async (t) => {
+test('only authoritative snapshots prune choices and history needs a separate recent Feed check', async (t) => {
   const db = await testDb(t);
   const complete = { ...fan, lastSuccessAt: now, followsFetchedAt: now, wishlistFetchedAt: now,
     followsStatus: 'complete' as const, wishlistStatus: 'complete-empty' as const };
@@ -60,7 +61,20 @@ test('only authoritative snapshots prune choices and stale catalogs prevent a fr
   await db.runAsync("insert into pages(band_id,name,first_seen_at,last_seen_at,catalog_read_at) values (3,'Label','','',?)", [new Date(old).toISOString()]);
   await db.runAsync("insert into band_sweeps (band_id,last_swept_at,tier,failures) values (3,?,'cold',0)", [new Date(old).toISOString()]);
   assert.deepEqual(await coverage(db, complete), { oldest: old, newest: now });
+  for (const lastSuccessAt of [old, null]) {
+    const head = await coverage(db, { ...complete, followsFetchedAt: old, lastSuccessAt, recentHeadAt: now });
+    assert.deepEqual(head, { oldest: lastSuccessAt, newest: now });
+  }
   assert.equal(await coverage(db, { ...complete, followsStatus: 'incomplete' }), null);
+  assert.deepEqual(await coverage(db, { ...complete, lastError: 'bandcamp_unreachable' }), { oldest: null, newest: now });
+  assert.equal(await coverage(db, { ...complete, lastError: 'other_fan' }), null);
+  for (const history of [{ initialWalkDone: false }, { repair: sampleWalk() }]) {
+    const state = { ...complete, ...history, followsFetchedAt: old };
+    assert.equal(await coverage(db, state), null);
+    const recentHeadAt = now - HOUR_MS;
+    assert.deepEqual(await coverage(db, { ...state, recentHeadAt }), { oldest: null, newest: recentHeadAt });
+    assert.equal(await coverage(db, { ...state, recentHeadAt, followsStatus: 'incomplete' }), null);
+  }
 });
 
 function rig() {

@@ -5,10 +5,11 @@
  * due Upcoming Releases and reminders (ADR-0031). A failed list is noted and the turn goes on; a feed or
  * depth answer of 403, 429 or 5xx fails the turn (ADR-0017), and any other non-page asks the probe and, signed in,
  * retries once. The cursor is written after every page and the store folds after every batch, so a killed turn resumes.
- * The older history cursor is independent of the current feed poll (ADR-0030).
+ * A background head check can run independently of both the poll and the older history cursor (ADR-0029, ADR-0030).
  */
 import type { BandcampSession, ListWalk, OnDocument } from '../bandcamp/session';
 import { parseFeedUpdates } from '../domain/parse';
+import type { ParsedFeedUpdates } from '../domain/types';
 import { parseReleasePage } from '../domain/parseReleasePage';
 import { type BandcampAnswer, type BandcampDocument, type Identity, onBandcampHost, originOf, refusedOrDown } from '../bandcamp/wire';
 import { COLLECTION_ITEMS_ENDPOINT, FEED_UPDATES_ENDPOINT, type ReleaseKey } from '../domain/endpoints';
@@ -39,6 +40,7 @@ export type GatherOptions = {
   readonly yieldToPull?: () => boolean;
   /** A manual head check, or the continuation immediately after it. */
   readonly mode?: 'recent' | 'resume';
+  readonly digestPriority?: 'fresh' | 'urgent' | 'final';
   readonly onBatch?: (batch: Batch) => void;
   readonly now: () => number;
   readonly reason: GatherReason;
@@ -70,7 +72,6 @@ export type TurnSummary = {
 
 /** Feed pages between folds. */
 export const PAGES_PER_BATCH = 5;
-export const DEDUP_STOP_RUN = 2;
 /** A poll still short of what the store holds after this many pages goes on as a walk. */
 export const POLL_MAX_PAGES = 10;
 export const LIST_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -93,6 +94,7 @@ export const RATE_PAGES = 5;
 export const FEED_RETRY_AFTER_MS = 5_000;
 
 type Ctx = {
+  readonly digestPriority: GatherOptions['digestPriority'];
   readonly yieldToPull: GatherOptions['yieldToPull'];
   readonly mode: GatherOptions['mode'];
   readonly onBatch: GatherOptions['onBatch'];
@@ -139,6 +141,7 @@ function pause(ms: number, signal: AbortSignal | undefined): Promise<void> {
 
 async function turn(session: GatherSession, sink: GatherSink, options: GatherOptions): Promise<TurnSummary> {
   const ctx: Ctx = {
+    digestPriority: options.reason === 'background' ? options.digestPriority : undefined,
     yieldToPull: options.yieldToPull,
     mode: options.mode,
     onBatch: options.onBatch,
@@ -163,7 +166,8 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
     // continuation so it does not run on both sides of the head request.
     const handoff = (ctx.mode === 'recent' && outcome === 'done') ||
       (ctx.yieldToPull?.() && (outcome === 'out_of_budget' || outcome === 'done'));
-    const counts = handoff ? null : await sink.readReleaseDateCounts();
+    const skipCount = ctx.reason === 'background' && (ctx.digestPriority === 'final' || outOfBudget(ctx));
+    const counts = handoff || skipCount ? null : await sink.readReleaseDateCounts();
     const after = await sink.readGatherState();
     summary = {
       reason: options.reason,
@@ -186,13 +190,13 @@ async function turn(session: GatherSession, sink: GatherSink, options: GatherOpt
 }
 
 /**
- * iOS freezes JS in the background, so a turn can wake long past its deadline: its budget restarts from the wake.
+ * A foreground turn frozen by iOS may restart its budget on return. A background wake has a fixed deadline.
  * `reserveMs` ends a step early, keeping that much for the steps after it.
  */
 function outOfBudget(ctx: Ctx, reserveMs = 0): boolean {
   if (ctx.signal?.aborted === true || ctx.yieldToPull?.()) return true;
   const at = ctx.now();
-  if (at - ctx.deadline > ctx.budgetMs) ctx.deadline = at + ctx.budgetMs;
+  if (ctx.reason !== 'background' && at - ctx.deadline > ctx.budgetMs) ctx.deadline = at + ctx.budgetMs;
   return at >= ctx.deadline - reserveMs;
 }
 
@@ -260,19 +264,21 @@ async function askFeed<T>(ctx: Ctx, request: () => Promise<BandcampAnswer<T>>): 
   if (ctx.rechecked) return unexplained(answer);
   ctx.rechecked = true;
   warnAnswer('feed request before the recheck', answer);
+  if (ctx.reason === 'background' && outOfBudget(ctx)) return unexplained(answer);
   const probe = await probeIdentity(ctx);
   if (probe.kind !== 'ok') return probe;
+  if (ctx.reason === 'background' && outOfBudget(ctx, FEED_RETRY_AFTER_MS)) return unexplained(answer);
   await ctx.wait(FEED_RETRY_AFTER_MS);
+  if (ctx.reason === 'background' && outOfBudget(ctx)) return unexplained(answer);
   ctx.feedRetried = true;
   const again = await ask();
   return suspect(again) ? unexplained(again) : again;
 }
 
-async function store(ctx: Ctx, doc: BandcampDocument): Promise<boolean> {
-  const { deduped } = await ctx.sink.putRaw(doc);
+async function store(ctx: Ctx, doc: BandcampDocument): Promise<void> {
+  await ctx.sink.putRaw(doc);
   // The walk's pages and the depth probe's answers share the endpoint; the poke's page does not.
   if (doc.endpoint === FEED_UPDATES_ENDPOINT) ctx.feedReadAt = ctx.now();
-  return deduped;
 }
 
 async function gather(ctx: Ctx): Promise<TurnOutcome> {
@@ -324,12 +330,29 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   const walkPending = !state.initialWalkDone || held?.kind === 'feed_walk';
   // Recover a missing follow list before a long or failed poll can strand the picker (ADR-0031).
   // Once complete, routine follow refreshes keep their usual place after the poll.
-  const recover = state.initialWalkDone && !listComplete(state.followsStatus);
-  if (recover && (await runFollows(ctx, identity, state)) === 'paused') return 'paused';
+  const priority = ctx.reason === 'background' && (!state.initialWalkDone || ctx.digestPriority !== undefined);
+  const recover = (state.initialWalkDone || priority) && !listComplete(state.followsStatus);
+  const headReserve = priority ? 2 * RELEASE_PAGE_RESERVE_MS : 0;
+  if (recover && (await runFollows(ctx, identity, state, undefined, headReserve)) === 'paused') return 'paused';
+  const headOnly = priority && (!state.initialWalkDone || ctx.digestPriority !== 'fresh');
+  // A new poll can use its first page for both jobs. A held cursor cannot (ADR-0029).
+  if (headOnly || (priority && held && held.pagesDone > 0)) {
+    if (outOfBudget(ctx)) return 'out_of_budget';
+    const recent = await recentFeed(ctx, identity);
+    if (recent !== 'done') return recent;
+    if (outOfBudget(ctx)) return 'out_of_budget';
+    if (headOnly) {
+      const quota = ctx.digestPriority === 'final' ? 1 : ctx.digestPriority === 'urgent' ? PRE_WALK_SWEEP : SWEEP_TURN_MAX;
+      await runSweep(ctx, quota);
+      return outOfBudget(ctx) ? 'out_of_budget' : 'done';
+    }
+    // Only the resumed poll can update lastSuccessAt for recovery after a sign-out.
+    ctx.feedReadAt = null;
+  }
   const firstCollection = state.collection?.fetchedAt == null;
   if (state.initialWalkDone && firstCollection) await runCollection(ctx, identity, state);
   let swept = 0;
-  if (walkPending) {
+  if (walkPending && !priority) {
     const firstCatalog = async () => {
       if (!outOfBudget(ctx)) swept = await runSweep(ctx, 1);
     };
@@ -339,7 +362,7 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
 
   // A poll is a few pages, so only a walk, which spends the whole budget, holds time back for release pages.
   const dating = walkPending ? RELEASE_PAGES_WALKING : RELEASE_PAGES_CAUGHT_UP;
-  const queued = walkPending
+  const queued = walkPending && !priority
     ? Math.min(dating, new Set((await releasePageQueues(ctx, dating)).flat().map((page) => `${page.key.itemType}:${page.key.itemId}`)).size)
     : 0;
   // The head was just read. Resume an interrupted poll or first walk at its
@@ -350,10 +373,11 @@ async function gather(ctx: Ctx): Promise<TurnOutcome> {
   if (feed === 'unreachable' || feed === 'error') return 'failed';
   if (ctx.feedReadAt !== null) await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
 
+  if (priority && !outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX);
   if (!walkPending && (await runLists(ctx, identity, recover)) === 'paused') return 'paused';
   if (state.initialWalkDone && !firstCollection) await runCollection(ctx, identity, state);
-  if (!outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
-  if (!outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
+  if (!priority && !outOfBudget(ctx)) await runReleasePages(ctx, state.repair === null ? dating : RELEASE_PAGES_WALKING);
+  if (!priority && !outOfBudget(ctx)) await runSweep(ctx, SWEEP_TURN_MAX - swept);
   if (state.repair !== null && feed === 'done') {
     // The current poll gets first use of every wake. History never advances its high-water mark.
     const history = await runFeed(ctx, identity, 0, state.repair);
@@ -384,12 +408,20 @@ async function recentFeed(ctx: Ctx, identity: Identity): Promise<TurnOutcome> {
   if (page.kind !== 'ok') return refuse(page, 'feed_page');
   await store(ctx, page.value.document);
   await sink.afterDocuments();
-  await sink.patchGatherState({ lastSuccessAt: ctx.feedReadAt });
-  const { releases } = parseFeedUpdates(page.value.document.payload);
-  if (releases.length > 0 && !outOfBudget(ctx)) {
-    await runReleasePages(ctx, RELEASE_PAGES_CAUGHT_UP, releases);
-  }
+  await checkHead(ctx, page.value.document);
   return 'done';
+}
+
+async function checkHead(ctx: Ctx, document: BandcampDocument) {
+  const manual = ctx.mode === 'recent';
+  if (ctx.feedReadAt !== null) await ctx.sink.patchGatherState({
+    recentHeadAt: ctx.feedReadAt, ...(manual ? { lastSuccessAt: ctx.feedReadAt } : {}),
+  });
+  if (outOfBudget(ctx)) return;
+  const head = parseFeedUpdates(document.payload);
+  if (!manual || head.releases.length) {
+    await runReleasePages(ctx, manual ? RELEASE_PAGES_CAUGHT_UP : RELEASE_PAGES_WALKING, head);
+  }
 }
 
 function planWalk(state: GatherState, identity: Identity, nowMs: number): WalkState {
@@ -433,7 +465,8 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
   if (walk.kind === 'feed_walk' && walk.samples === undefined) {
     walk = { ...walk, samples: await sink.readFeedSamples(walk.startedAt, walk.olderThan) };
   }
-  let storiesSoFar = resumed === null ? 0 : state.storiesSoFar;
+  let storiesSoFar = resumed === null ? 0 : walk.storiesSoFar ?? state.storiesSoFar;
+  if (catchingUp) walk = { ...walk, storiesSoFar };
 
   await save(walk);
   await sink.patchGatherState({ phase: 'walking', ...(catchingUp ? { storiesSoFar } : {}) });
@@ -477,16 +510,19 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
     }
 
     const { entryCount, oldestStoryDate: oldest, newestStoryDate } = page.value;
-    const deduped = await store(ctx, page.value.document);
-    // A page the depth probe already landed is new to the walk: it counts, and neither extends nor breaks a dedup run. Its bytes match the probe's when the probe's cursor fell in the gap above that page. Its date leaves
-    // `probeOldest` before the count is written, so a turn killed before the cursor moves does not count it again.
-    const probedPage = deduped && oldest !== null && walk.probeOldest.includes(oldest);
-    if (probedPage) {
-      walk = { ...walk, probeOldest: walk.probeOldest.filter((date) => date !== oldest) };
-      await save(walk);
+    await store(ctx, page.value.document);
+    if (!history && resumed === null && walk.pagesDone === 0 && ctx.feedReadAt !== null) {
+      if (ctx.digestPriority === 'fresh') {
+        await sink.afterDocuments();
+        await checkHead(ctx, page.value.document);
+        await sink.patchGatherState({ phase: 'walking' });
+      } else await sink.patchGatherState({ recentHeadAt: ctx.feedReadAt });
     }
-    if (catchingUp && (!deduped || probedPage)) {
+    // Depth probes and independent head reads can have stored any number of consecutive pages.
+    // Count each descending step at its cursor, even when its document repeats (ADR-0030).
+    if (catchingUp && entryCount > 0 && (oldest === null || oldest < walk.olderThan)) {
       storiesSoFar += entryCount;
+      walk = { ...walk, storiesSoFar };
       await sink.patchGatherState({ storiesSoFar });
     }
 
@@ -496,7 +532,6 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
       ...(sample === null ? {} : { recent: [...(walk.recent ?? []), sample].slice(-RATE_PAGES) }),
       pagesDone: walk.pagesDone + 1,
       ...(history ? { recovered: (walk.recovered ?? 0) + entryCount } : {}),
-      dedupedRun: probedPage ? walk.dedupedRun : deduped ? walk.dedupedRun + 1 : 0,
       newestSeen:
         newestStoryDate === null ? walk.newestSeen : Math.max(walk.newestSeen ?? newestStoryDate, newestStoryDate),
     };
@@ -508,9 +543,6 @@ async function runFeed(ctx: Ctx, identity: Identity, reserveMs: number, repair: 
       // Bandcamp replayed the same window; following it never ends. Nor would a feed that goes on past its own start.
       oldest >= walk.olderThan ||
       oldest <= DEPTH_PROBE_LOWER ||
-      // A manual pull can have stored isolated pages above the last complete poll.
-      // Keep following a known boundary even when those pages repeat.
-      (catchingUp && !history && walk.dedupedRun >= DEDUP_STOP_RUN) ||
       // Older than the newest Story a finished walk reached (server feed.ts, stop condition 3).
       (walk.sinceTs !== null && oldest <= walk.sinceTs);
     if (oldest === null || reachedKnown) {
@@ -672,12 +704,12 @@ async function runCollection(ctx: Ctx, { fanId }: Identity, state: GatherState) 
   }
 }
 
-async function runFollows(ctx: Ctx, identity: Identity, state: GatherState, firstCatalog?: () => Promise<void>): Promise<Step> {
+async function runFollows(ctx: Ctx, identity: Identity, state: GatherState, firstCatalog?: () => Promise<void>, reserveMs = 0): Promise<Step> {
   const { fanId, username } = identity;
   const fetchedAt = listComplete(state.followsStatus) ? state.followsFetchedAt : null;
   if (!username || !listDue(ctx, fetchedAt, state.followsAskedAt) || outOfBudget(ctx)) return 'go';
   await ctx.sink.patchGatherState({ phase: 'lists' });
-  return runList(ctx, 'follows', (receive) => ctx.session.fetchFollowingBands(fanId, username, receive, ctx.signal, () => !outOfBudget(ctx)),
+  return runList(ctx, 'follows', (receive) => ctx.session.fetchFollowingBands(fanId, username, receive, ctx.signal, () => !outOfBudget(ctx, reserveMs)),
     !state.initialWalkDone && state.followsFetchedAt === null ? async () => {
       await firstCatalog?.();
       await ctx.sink.patchGatherState({ phase: 'lists' });
@@ -761,14 +793,19 @@ function tracks(owed: readonly OwedTrackPage[]): DuePage[] {
 }
 
 /** The same due queues govern the walk's reserved time and the bounded enrichment pass. */
-async function releasePageQueues(ctx: Ctx, quota: number, keys?: readonly ReleaseKey[]): Promise<ReleasePageQueues> {
+async function releasePageQueues(ctx: Ctx, quota: number, head?: ParsedFeedUpdates): Promise<ReleasePageQueues> {
   if (backedOff(await ctx.sink.readBackoff('release_page'), ctx.now())) return [[], [], [], []];
-  const undated = await ctx.sink.readUndatedReleases(ctx.now(), quota, keys);
-  const owed = await ctx.sink.readOwedTrackPages(ctx.now(), quota, undefined, keys);
-  const upcoming = await ctx.sink.readUpcomingDue(ctx.now(), quota, undefined, keys);
+  const keys = head?.releases;
+  const announcements = head && ctx.reason === 'background'
+    ? await ctx.sink.readHeadChecks(ctx.now(), quota, head.stories.filter((story) => story.storyType === 'new_release'))
+    : [];
+  const final = ctx.digestPriority === 'final';
+  const undated = final ? [] : await ctx.sink.readUndatedReleases(ctx.now(), quota, keys);
+  const owed = final || ctx.digestPriority === 'urgent' ? [] : await ctx.sink.readOwedTrackPages(ctx.now(), quota, undefined, keys);
+  const upcoming = final ? [] : await ctx.sink.readUpcomingDue(ctx.now(), quota, undefined, keys);
   // A pull during history only dates the recent feed. The resumed queue handles reminders.
-  const checks = keys ? [] : await ctx.sink.readReminderChecks(ctx.now());
-  return [undated.map(release), tracks(owed), upcoming.map(release), checks.map((due) => ({ ...release(due), what: 'reminder check' }))];
+  const checks = ctx.mode === 'recent' ? [] : await ctx.sink.readReminderChecks(ctx.now());
+  return [[...announcements, ...undated].map(release), tracks(owed), upcoming.map(release), checks.map((due) => ({ ...release(due), what: 'reminder check' }))];
 }
 
 /**
@@ -777,9 +814,9 @@ async function releasePageQueues(ctx: Ctx, quota: number, keys?: readonly Releas
  * allowance without crowding out planned pages. The store's attempt book gates every dependency too. A page left by
  * quota or budget stays due next pass; one refused request ends the pass (ADR-0001).
  */
-async function runReleasePages(ctx: Ctx, quota: number, keys?: readonly ReleaseKey[]): Promise<void> {
+async function runReleasePages(ctx: Ctx, quota: number, head?: ParsedFeedUpdates): Promise<void> {
   const { sink } = ctx;
-  const queues = await releasePageQueues(ctx, quota, keys);
+  const queues = await releasePageQueues(ctx, quota, head);
   if (queues.every((queue) => queue.length === 0)) return;
   await sink.patchGatherState({ phase: 'dating' });
   let asked = 0;
@@ -828,6 +865,7 @@ async function runReleasePages(ctx: Ctx, quota: number, keys?: readonly ReleaseK
     if (read === 'refused') break;
     if (read === 'none') continue;
     await sink.afterDocuments();
+    if (ctx.digestPriority === 'final' || ctx.digestPriority === 'urgent') continue;
     if (page.key.itemType === 'a') {
       for (const track of tracks(await sink.readOwedTrackPages(ctx.now(), quota, page.key.itemId))) enqueue(queues[1], track);
     } else {

@@ -5,12 +5,12 @@ import { registerHooks } from 'node:module';
 import { beforeEach, test } from 'node:test';
 
 import {
-  BAND_ID, bandDetailsPayload, discographyItem, feedPayload, PREORDER_ITEM_ID as album,
-  PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload,
+  BAND_ID, bandDetailsPayload, discographyItem, feedPayload, ITEM_ID, nrEntry, PREORDER_ITEM_ID as album,
+  PREORDER_URL, preorderNrEntry, preorderTralbumBlob, releasePagePayload, tralbumBlob,
 } from '../../test/fixtures';
 import type { BandcampDocument } from '../bandcamp/wire';
 import { DAY_MS, HOUR_MS } from '../lib/time';
-import { readFacts } from '../notifications/facts';
+import { deliveryFacts, readFacts } from '../notifications/facts';
 import { changed, save, selection } from '../notifications/preferences';
 import { rebuild } from '../store/projection';
 import { eligibleAlbum } from '../wishlist/reminders';
@@ -24,7 +24,8 @@ registerHooks({
     return next(name, context);
   },
 });
-const { at, FAN, followBands, ok, resetRig, rig, session, turn } = await import('../../test/gatherRig');
+const { at, FAN, feedAnswer, followBands, ok, resetRig, rig, session, stories, turn } = await import('../../test/gatherRig');
+const { runGatherTurn } = await import('./turn');
 const { readReminderChecks } = await import('../store/wishlistChecks');
 
 beforeEach(resetRig);
@@ -75,6 +76,7 @@ test('the first wishlist and catalog are available before wishlist page two, wit
   assert.deepEqual(rig.bandDetailsAsked, [BAND_ID]);
   assert.deepEqual(rig.releasePages, []);
   assert.equal((await readFacts(rig.db, rig.clock)).filter((fact) => fact.wishlisted).length, 1201);
+  assert.deepEqual(await deliveryFacts(rig.db, rig.clock, 0), []);
 });
 
 test('only a clean snapshot can report an empty list, including after interrupted paging', async (t) => {
@@ -120,6 +122,24 @@ async function hold(ids = [album]) {
   await choose('ask', { [key]: true });
   rig.releasePage = () => ok({ kind: 'page', document: release() });
 }
+
+test('a final wake checks the reminder and confirms a dated announcement before one spare catalog', async (t) => {
+  await hold();
+  rig.clock = day;
+  rig.followed = [BAND_ID, 2, 3];
+  rig.bandDetails = ok({ kind: 'gone', status: 404 });
+  const entries = stories(2, ITEM_ID);
+  t.mock.method(session, 'fetchFeedUpdates', async () => feedAnswer(entries, at(), (item_id) =>
+    nrEntry({ item_id, new_date: at(), story_date: at() })));
+  await rig.sink.markReleasePageAttempt({ itemType: 'a', itemId: ITEM_ID + 1 }, 'failed', rig.clock);
+  const tralbum = tralbumBlob({ current: { id: ITEM_ID, release_date: at(), publish_date: at() }, album_release_date: at() });
+  rig.releasePage = (id) => ok({ kind: 'page', document: id === album ? release(false) :
+    { endpoint: 'release_page', fetchedAt: at(), payload: releasePagePayload({ tralbum }) } });
+  await runGatherTurn(session, rig.sink, { reason: 'background', now: () => rig.clock, budgetMs: 20_000, digestPriority: 'final' });
+  assert.deepEqual(rig.releasePages, [album, ITEM_ID]);
+  assert.ok((await readFacts(rig.db, rig.clock)).find((fact) => fact.key === `a:${ITEM_ID}`)?.releasedAt);
+  assert.equal(rig.bandDetailsAsked.length, 1);
+});
 
 test('check on the prior day and again on release day, back off, stop on explicit release and replay', async () => {
   await hold();

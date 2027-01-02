@@ -58,9 +58,18 @@ test('a run with no screens mounted lands the new Stories in the store, and the 
   assert.equal(rig.probes, probes);
 });
 
+test('a background head keeps up during initial history without finishing it or bypassing the interval', async () => {
+  await writeKv(db, GATHER_KEY, { ...caughtUp, initialWalkDone: false });
+  assert.equal(await gatherInBackground(), 'ran');
+  assert.equal(await landed(), 3);
+  const state = await readKv<GatherState>(db, GATHER_KEY);
+  assert.deepEqual([state?.initialWalkDone, state?.recentHeadAt, state?.newestStoryDate], [false, START, null]);
+  assert.equal(await gatherInBackground(), 'skipped');
+});
+
 const skips: Record<string, () => Promise<unknown>> = {
   'a Projection rebuild is due': () => writeKv(db, PROJECTION_VERSION_KEY, PROJECTION_VERSION - 1),
-  'the first walk is unfinished': () => writeKv(db, GATHER_KEY, { ...caughtUp, initialWalkDone: false }),
+  'the first walk just ran': () => writeKv(db, GATHER_KEY, { ...caughtUp, initialWalkDone: false, lastTurnAt: START }),
   'history is pending but the last turn is recent': () => writeKv(db, GATHER_KEY, { ...caughtUp, historyBefore: START / 1000, lastTurnAt: START - 60_000 }),
   'the last turn is recent': () => writeKv(db, GATHER_KEY, { ...caughtUp, lastTurnAt: START - 60_000 }),
   'the Fan signed out from Settings': () => writeKv(db, GATHER_KEY, { ...caughtUp, pausedReason: 'not_connected' }),
