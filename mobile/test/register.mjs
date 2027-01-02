@@ -1,19 +1,20 @@
 /**
  * Lets `node --test` load the app's TypeScript as Metro would: Node strips the types, and this hook resolves the `@/`
- * alias and extensionless imports to `.ts` files. `expo-sqlite` is the native module a store import reaches; its
- * stand-in refuses to open and to delete, since tests hand the store a `node:sqlite` database (test/nodeDb.ts), unless
- * a test sets `globalThis.__openDatabaseAsync` or `__deleteDatabaseAsync` to answer as the native module would. The
- * Bandcamp session reaches `react-native` for `Platform.select`, whose stand-in answers the `default` case; the gather
- * runner reaches it for `AppState`, whose `currentState` a test may move and whose listener it may call as `heard`, and reaches `expo-keep-awake`, stood in as a
- * no-op. The accessibility settings (lib/a11y.ts) name `AccessibilityInfo` only inside the closures a test replaces,
- * so its stand-in is empty. Metro's `__DEV__` global is set false here as in a release bundle.
+ * alias and extensionless imports to `.ts` files. A store import reaches `expo-sqlite`, whose stand-in refuses to open
+ * and to delete, since tests hand the store a `node:sqlite` database (test/nodeDb.ts), unless a test sets
+ * `globalThis.__openDatabaseAsync` or `__deleteDatabaseAsync`. The Bandcamp session reaches `react-native` for
+ * `Platform.select`, whose stand-in answers the `default` case; the gather runner reaches it for `AppState`, whose
+ * `currentState` a test may move and whose listener it may call as `heard`; `expo-keep-awake` is a no-op. The
+ * accessibility settings (lib/a11y.ts) name `AccessibilityInfo` only in closures a test replaces, so its stand-in is
+ * empty. Metro's `__DEV__` is false. Each test process shares Node's compile cache; coverage is less exact with it.
  */
 import { existsSync } from 'node:fs';
-import { registerHooks } from 'node:module';
+import { enableCompileCache, registerHooks } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src');
+if (!process.env.NODE_V8_COVERAGE) enableCompileCache(resolve(SRC, '../node_modules/.cache/node-compile'));
 const NATIVE = new Map([
   ['expo-sqlite', "export function openDatabaseAsync(name) { if (globalThis.__openDatabaseAsync) return globalThis.__openDatabaseAsync(name); throw new Error('tests open their store with test/nodeDb.ts'); } export async function deleteDatabaseAsync(name) { if (globalThis.__deleteDatabaseAsync) return globalThis.__deleteDatabaseAsync(name); throw new Error('tests delete their store files with node:fs'); }"],
   ['react-native', 'export const Platform = { OS: "web", select: (cases) => cases.default }; export const AppState = { currentState: "active", addEventListener: (_, heard) => { AppState.heard = heard; } }; export const AccessibilityInfo = {}; export const Settings = { get() {} };'],
